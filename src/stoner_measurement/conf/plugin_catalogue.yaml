@@ -35,6 +35,8 @@ items:
     label: Reconfigure
   - plugin: run_again
     label: Run Again
+  - plugin: evaluate_expression
+    label: Evaluate Expression
   - plugin: if_command
     label: If
   - plugin: counter

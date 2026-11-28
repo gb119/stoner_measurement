@@ -122,6 +122,7 @@ run_parallel = "stoner_measurement.plugins.sequence.containers:RunParallelPlugin
 run_sequentially = "stoner_measurement.plugins.sequence.containers:RunSequentiallyPlugin"
 details = "stoner_measurement.plugins.command.details:DetailsCommand"
 edit_function_scan = "stoner_measurement.plugins.command.edit_function_scan:EditFunctionScanCommand"
+evaluate_expression = "stoner_measurement.plugins.command.evaluate_expression:EvaluateExpressionCommand"
 reconfigure = "stoner_measurement.plugins.command.reconfigure:ReconfigureCommand"
 run_again = "stoner_measurement.plugins.command.run_again:RunAgainCommand"
 make_safe = "stoner_measurement.plugins.command.make_safe:MakeSafeCommand"

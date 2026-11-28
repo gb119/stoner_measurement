@@ -197,6 +197,20 @@ in the value selectors and collection table. Trace outputs include
 is logged and produces NaN results, so check the fitted values and messages
 before interpreting the plotted parameters.
 
+Evaluate Expression
+-------------------
+
+Add **Evaluate Expression** from **Sequence Execution** to calculate a value
+from earlier steps or current sequence variables. In **General**, enter a Python
+expression such as ``np.abs(curve_fit.Ic)`` to take the magnitude of a fitted
+parameter. The expression is evaluated each time the step runs, including on
+each visit inside a loop.
+
+The result is available to later expressions as ``evaluate_expression.value``
+when the step has its default instance name. For numeric results, select
+``evaluate_expression:Value`` in Plot Points or in the collection table of an
+enclosing scan or sweep.
+
 Plot Points and Plot Trace
 --------------------------
 

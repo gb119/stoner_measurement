@@ -26,6 +26,7 @@ from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.plugins.command.daqmx_set import DaqmxSetCommand
 from stoner_measurement.plugins.command.details import DetailsCommand
 from stoner_measurement.plugins.command.edit_function_scan import EditFunctionScanCommand
+from stoner_measurement.plugins.command.evaluate_expression import EvaluateExpressionCommand
 from stoner_measurement.plugins.command.if_command import IfCommand
 from stoner_measurement.plugins.command.keithley_set import (
     Keithley2400SetCommand,
@@ -83,6 +84,7 @@ __all__ = [
     "DaqmxSetCommand",
     "DetailsCommand",
     "EditFunctionScanCommand",
+    "EvaluateExpressionCommand",
     "IfCommand",
     "MakeSafeCommand",
     "NetworkAnalyserSetCommand",

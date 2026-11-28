@@ -177,6 +177,7 @@ Command plugins
    stoner_measurement.plugins.command.daqmx_set.DaqmxSetSettingsWidget
    stoner_measurement.plugins.command.details.DetailsCommand
    stoner_measurement.plugins.command.edit_function_scan.EditFunctionScanCommand
+   stoner_measurement.plugins.command.evaluate_expression.EvaluateExpressionCommand
    stoner_measurement.plugins.command.if_command.IfCommand
    stoner_measurement.plugins.command.keithley_set.Keithley2400SetCommand
    stoner_measurement.plugins.command.keithley_set.Keithley6221SetCommand
