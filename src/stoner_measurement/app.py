@@ -38,7 +38,8 @@ from stoner_measurement.app_config import (
     toolbar_icon_size_setting,
 )
 from stoner_measurement.core.plugin_manager import PluginManager
-from stoner_measurement.core.sequence_engine import SequenceEngine
+from stoner_measurement.core.sequence_engine import ScriptFailure, SequenceEngine
+from stoner_measurement.qt_compat import pyqtSlot
 from stoner_measurement.resources import (
     find_predefined_sequence,
     find_sequence_template,
@@ -63,6 +64,7 @@ from stoner_measurement.ui.icons import (
 )
 from stoner_measurement.ui.log_viewer import LogViewerWindow
 from stoner_measurement.ui.main_window import MainWindow
+from stoner_measurement.ui.script_error_dialog import ScriptErrorDialog
 from stoner_measurement.ui.settings_dialog import SettingsDialog
 from stoner_measurement.ui.theme import (
     apply_application_font,
@@ -246,6 +248,7 @@ class MeasurementApp(QMainWindow):
         self._wire_engine_activity_status()
         self._show_status_message("Ready")
         self._engine.status_changed.connect(self._on_engine_status_changed)
+        self._engine.script_failed.connect(self._show_script_failure)
         self._engine.execution_progress.connect(self._on_engine_status_changed)
         self._engine.measurement_details_changed.connect(self._on_measurement_details_changed)
         self._selection_script_pane = None
@@ -721,6 +724,15 @@ class MeasurementApp(QMainWindow):
             # a later successful run discard them.
             self._selection_script_pane = None
         self._show_status_message(status, background_colour)
+
+    @pyqtSlot(object)
+    def _show_script_failure(self, failure: ScriptFailure) -> None:
+        """Present the engine's diagnostic on the GUI thread."""
+        if self._shutdown_in_progress:
+            return
+        dialog = ScriptErrorDialog(failure, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.open()
 
     def _build_file_actions(self, style: QStyle) -> None:
         """Create file-related QAction instances."""
@@ -2431,6 +2443,7 @@ class MeasurementApp(QMainWindow):
         settings.setValue("mainWindow/geometry", self.saveGeometry())
 
         for widget in (
+            *self.findChildren(ScriptErrorDialog),
             self._main_window,
             self._data_manager,
             self._value_watch,

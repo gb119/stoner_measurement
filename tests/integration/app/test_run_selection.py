@@ -2,10 +2,11 @@
 
 import pytest
 from qtpy.QtCore import QPoint, Qt
-from qtpy.QtWidgets import QMenu
+from qtpy.QtWidgets import QLabel, QMenu
 
 from stoner_measurement.plugins.command import WaitCommand
 from stoner_measurement.plugins.sequence import RunSequentiallyPlugin
+from stoner_measurement.ui.script_error_dialog import ScriptErrorDialog
 
 
 def _step(name):
@@ -113,6 +114,12 @@ def test_failed_selection_kept_after_later_success(managed_measurement_app, monk
     assert failed_text
     assert any("selection failure" in message for message in errors)
     assert app._selection_script_pane is None
+    qtbot.waitUntil(lambda: app.findChild(ScriptErrorDialog) is not None)
+    dialog = app.findChild(ScriptErrorDialog)
+    assert any(
+        label.text() == "Sequence step: failure (Wait)" for label in dialog.findChildren(QLabel)
+    )
+    dialog.close()
     with qtbot.waitSignal(app._engine.script_finished):
         app._engine.run_script("pass")
     assert script_tab.current_pane() is failed_pane

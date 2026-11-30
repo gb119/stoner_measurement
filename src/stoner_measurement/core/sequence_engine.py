@@ -49,6 +49,7 @@ import threading
 import time
 import traceback
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import dataclass
 from io import TextIOBase
 from subprocess import SubprocessError, run  # nosec B404
 from typing import TYPE_CHECKING, Any, Literal, overload
@@ -82,12 +83,23 @@ _SM_MARKER_LINE_RE = re.compile(r"^\s*#\s*__SM_(\d+)__\s*$")
 _SM_MARKER_END_RE = re.compile(r"^\s*#\s*__SM_END__\s*$")
 _DEFAULT_PLOT_READY_TIMEOUT_SECONDS = 5.0
 _DEFAULT_PLOT_READY_POLL_SECONDS = 0.01
+_SCRIPT_TRACEBACK_LOCK = threading.Lock()
 
 #: Python interpreter internals that are always present in a namespace dict and
 #: should not be overwritten when merging one namespace into another.
 _INTERPRETER_INTERNALS = frozenset(
     {"__builtins__", "__name__", "__doc__", "__package__", "__spec__", "__loader__"}
 )
+
+
+@dataclass(frozen=True)
+class ScriptFailure:
+    """A script exception and its traceback, detached from live Python frames."""
+
+    message: str
+    traceback_text: str
+    frames: tuple[traceback.FrameSummary, ...]
+    step: str | None = None
 
 
 def _format_syntax_error_message(
@@ -287,6 +299,8 @@ class _EngineThread(QThread):
         ``"Paused"``, ``"Stopped"``, ``"Idle"``, ``"Error"``.
     script_finished():
         Emitted when a script runs to completion without error.
+    script_failed(ScriptFailure):
+        Emitted after an uncaught exception ends a script.
 
     Args:
         namespace (dict):
@@ -301,6 +315,7 @@ class _EngineThread(QThread):
     status_changed = pyqtSignal(str)
     execution_progress = pyqtSignal(str)
     script_finished = pyqtSignal()
+    script_failed = pyqtSignal(object)
 
     def __init__(
         self,
@@ -515,6 +530,7 @@ class _EngineThread(QThread):
         self._pause_event.set()
         self.status_changed.emit("Running")
 
+        failure = None
         try:
             compiled = compile(code_str, "<sequence>", "exec")
             old_tracer = sys.gettrace()
@@ -530,106 +546,61 @@ class _EngineThread(QThread):
         except KeyboardInterrupt:
             self.parent().notify_namespace_updated()  # type: ignore[union-attr]
             self.status_changed.emit("Stopped")
-        except SyntaxError as exc:
-            self.error_output.emit(
-                _format_syntax_error_message(exc, customised=customised, line_map=line_map)
+        except BaseException as exc:  # pylint: disable=broad-exception-caught
+            # A script can raise SystemExit. Keep the worker available for the next run.
+            failure = self._report_script_failure(
+                exc, code_str, customised=customised, line_map=line_map
             )
-            self.status_changed.emit("Error")
-        except Exception:  # pylint: disable=broad-exception-caught
-            exc_type, exc_value, exc_tb = sys.exc_info()
-            self._emit_script_error(
-                exc_type, exc_value, exc_tb, code_str, customised=customised, line_map=line_map
-            )
-            self.status_changed.emit("Error")
         finally:
             self.parent().notify_namespace_updated()  # type: ignore[union-attr]
             self._running_script = False
 
-    def _emit_script_error(  # pylint: disable=too-many-arguments
+        if failure is not None:
+            self.status_changed.emit("Error")
+            self.script_failed.emit(failure)
+
+    def _report_script_failure(
         self,
-        exc_type: type,
-        exc_value: BaseException,
-        exc_tb: object,
+        exc: BaseException,
         code_str: str,
         *,
         customised: bool,
-        line_map: dict[int, BasePlugin] | None,
-    ) -> None:
-        """Format and emit an error arising from script execution.
-
-        The output format depends on whether the script has been customised by
-        the user or is still the auto-generated version:
-
-        * **Customised** — emits a traceback filtered to frames inside the
-          script (``"<sequence>"``), populated with actual source lines from
-          *code_str* so the user can see exactly which line failed.
-        * **Auto-generated** — looks up the errant line number in *line_map*
-          to identify the responsible sequence-step plugin, and emits a concise
-          ``"Error in sequence step: …"`` message.  Falls back to a full
-          traceback when attribution is not available (e.g. the error occurred
-          in the connect/configure/disconnect infrastructure).
-
-        Args:
-            exc_type (type):
-                The exception class (from :func:`sys.exc_info`).
-            exc_value (BaseException):
-                The exception instance.
-            exc_tb (object):
-                The traceback object (from :func:`sys.exc_info`).
-            code_str (str):
-                The script source, used to populate :mod:`linecache` for
-                customised-script tracebacks.
-            customised (bool):
-                Whether the script has been user-edited.
-            line_map (dict[int, BasePlugin] | None):
-                Line-number → plugin mapping for auto-generated scripts.
-        """
-        if customised:
-            # Populate linecache so traceback.format_list can show source lines.
-            # Cache entry format: (size, mtime, lines, fullname) — see linecache docs.
-            source_lines = code_str.splitlines(True)
-            linecache.cache["<sequence>"] = (len(code_str), None, source_lines, "<sequence>")
+        line_map: dict[int, BasePlugin] | None = None,
+    ) -> ScriptFailure:
+        """Keep the console's error format and return the full diagnostic for the UI."""
+        with _SCRIPT_TRACEBACK_LOCK:
+            # All sequence scripts use the same virtual filename in the source cache.
+            previous = linecache.cache.get("<sequence>")
+            linecache.cache["<sequence>"] = (
+                len(code_str), None, code_str.splitlines(keepends=True), "<sequence>"
+            )
             try:
-                seq_frames = []
-                cur_tb = exc_tb
-                while cur_tb is not None:
-                    if cur_tb.tb_frame.f_code.co_filename == "<sequence>":  # type: ignore[union-attr]
-                        seq_frames.append((cur_tb.tb_frame, cur_tb.tb_lineno))  # type: ignore[union-attr]
-                    cur_tb = cur_tb.tb_next  # type: ignore[union-attr]
-
-                if seq_frames:
-                    stack = traceback.StackSummary.extract(seq_frames, lookup_lines=True)
-                    parts: list[str] = ["Traceback (in sequence script):\n"]
-                    parts.extend(traceback.format_list(stack))
-                    parts.extend(traceback.format_exception_only(exc_type, exc_value))
-                    self.error_output.emit("".join(parts).rstrip())
-                else:
-                    self.error_output.emit(traceback.format_exc().rstrip())
-            finally:
-                linecache.cache.pop("<sequence>", None)
-        else:
-            # Auto-generated script — find the innermost <sequence> frame and
-            # look up the responsible plugin in the line map.
-            responsible_plugin = None
-            if line_map:
-                seq_lineno: int | None = None
-                cur_tb = exc_tb
-                while cur_tb is not None:
-                    if cur_tb.tb_frame.f_code.co_filename == "<sequence>":  # type: ignore[union-attr]
-                        seq_lineno = cur_tb.tb_lineno  # type: ignore[union-attr]
-                    cur_tb = cur_tb.tb_next  # type: ignore[union-attr]
-                if seq_lineno is not None:
-                    responsible_plugin = line_map.get(seq_lineno)
-
-            if responsible_plugin is not None:
-                exc_str = "".join(traceback.format_exception_only(exc_type, exc_value)).rstrip()
-                msg = (
-                    f"Error in sequence step: {responsible_plugin.instance_name}"
-                    f" ({responsible_plugin.name})\n{exc_str}"
+                diagnostic = traceback.TracebackException.from_exception(
+                    exc, max_group_width=sys.maxsize, max_group_depth=sys.maxsize
                 )
-                self.error_output.emit(msg)
-            else:
-                self.error_output.emit(traceback.format_exc().rstrip())
+                full_traceback = "".join(diagnostic.format()).rstrip()
+            finally:
+                if previous is None:
+                    linecache.cache.pop("<sequence>", None)
+                else:
+                    linecache.cache["<sequence>"] = previous
+
+        message = "".join(diagnostic.format_exception_only()).rstrip()
+        script_frames = [frame for frame in diagnostic.stack if frame.filename == "<sequence>"]
+        plugin = line_map.get(script_frames[-1].lineno) if not customised and line_map and script_frames else None
+        step = f"{plugin.instance_name} ({plugin.name})" if plugin is not None else None
+        if isinstance(exc, SyntaxError):
+            console_text = _format_syntax_error_message(exc, customised=customised, line_map=line_map)
+            message = f"{type(exc).__name__}: {exc.msg}"
+        elif step:
+            console_text = f"Error in sequence step: {step}\n{message}"
+        elif customised and script_frames:
+            script_traceback = "".join(traceback.format_list(script_frames))
+            console_text = f"Traceback (in sequence script):\n{script_traceback}{message}"
+        else:
+            console_text = full_traceback
+        self.error_output.emit(console_text)
+        return ScriptFailure(message, full_traceback, tuple(diagnostic.stack), step)
 
     def _exec_command(
         self,
@@ -731,6 +702,9 @@ class SequenceEngine(QObject):
         Validated user, project and sample from an executed Details command.
     script_finished():
         Emitted when a script runs to completion without raising an exception.
+    script_failed(ScriptFailure):
+        Exception summary, full traceback and any step attribution for a failed
+        script. Interactive console errors are reported through ``error_output``.
 
     Args:
         parent (QObject | None):
@@ -754,6 +728,7 @@ class SequenceEngine(QObject):
     namespace_updated = pyqtSignal()
     measurement_details_changed = pyqtSignal(str, str, str)
     script_finished = pyqtSignal()
+    script_failed = pyqtSignal(object)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -795,6 +770,7 @@ class SequenceEngine(QObject):
         self._thread.status_changed.connect(self.status_changed)
         self._thread.execution_progress.connect(self.execution_progress)
         self._thread.script_finished.connect(self.script_finished)
+        self._thread.script_failed.connect(self.script_failed)
         self._thread.start()
 
     # ------------------------------------------------------------------
