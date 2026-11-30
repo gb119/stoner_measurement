@@ -88,6 +88,22 @@ Find the steps for your subsystem under
 :doc:`Rig Control in Sequence commands </_generated/sequence_commands/group-rig-control>`.
 Use :doc:`sequence_execution` for the order of child actions and collection.
 
+Wait for a controller condition
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use **Wait Until** from **Sequence Execution** to delay the next action until a
+monitor reports the required state. For example, name a temperature monitor
+``temp_monitor`` and enable stability reporting for loop 1. Set the preceding
+**Set Temperature** step's **Wait expression** to ``False`` so it returns after
+starting the ramp. In **Wait Until**, enter ``temp_monitor.stable_1`` as the
+condition and ``5 * 60`` as the timeout expression for a five-minute limit.
+For a magnet monitor named ``magnet_monitor``, use ``magnet_monitor.at_target``
+to wait for the field to reach its target.
+
+The command checks the latest monitor state without requesting extra controller
+polls. The sequence continues when the flag becomes true. An expired timeout
+raises an error and stops the sequence.
+
 Recording controller charts
 ---------------------------
 

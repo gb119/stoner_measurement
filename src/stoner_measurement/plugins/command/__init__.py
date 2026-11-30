@@ -11,6 +11,7 @@ Exports :class:`CommandPlugin` (abstract base) from
 :class:`PlotClearCommand` from
 :mod:`stoner_measurement.plugins.command.plot_clear`,
 :class:`WaitCommand` from :mod:`stoner_measurement.plugins.command.wait`,
+:class:`WaitUntilCommand` from :mod:`stoner_measurement.plugins.command.wait_until`,
 :class:`StatusCommand` from :mod:`stoner_measurement.plugins.command.status`,
 :class:`AlertCommand` from :mod:`stoner_measurement.plugins.command.alert`,
 :class:`IfCommand` from :mod:`stoner_measurement.plugins.command.if_command`,
@@ -71,6 +72,7 @@ from stoner_measurement.plugins.command.set_position import SetPositionCommand
 from stoner_measurement.plugins.command.set_temperature import SetTemperatureCommand
 from stoner_measurement.plugins.command.status import StatusCommand
 from stoner_measurement.plugins.command.wait import WaitCommand
+from stoner_measurement.plugins.command.wait_until import WaitUntilCommand
 
 __all__ = [
     "Keithley2400SetCommand",
@@ -107,4 +109,5 @@ __all__ = [
     "SetTemperatureCommand",
     "StatusCommand",
     "WaitCommand",
+    "WaitUntilCommand",
 ]

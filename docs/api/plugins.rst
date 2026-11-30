@@ -219,3 +219,4 @@ Command plugins
    stoner_measurement.plugins.command.set_temperature.SetTemperatureCommand
    stoner_measurement.plugins.command.status.StatusCommand
    stoner_measurement.plugins.command.wait.WaitCommand
+   stoner_measurement.plugins.command.wait_until.WaitUntilCommand

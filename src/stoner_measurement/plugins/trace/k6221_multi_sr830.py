@@ -441,7 +441,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         _waveform_frequency (float):
             Fixed sine-wave frequency in hertz when frequency is not the
             scanned quantity.
-        _compliance_mode (ComplianceMode):
+        _compliance_mode (stoner_measurement.plugins.trace.k6221_2182a.ComplianceMode):
             Fixed voltage or resistance-based peak-current limit.
         _compliance (float | str):
             Fixed voltage in volts or a runtime expression.
