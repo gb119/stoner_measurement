@@ -84,6 +84,22 @@ docstring to change its description in the reference.
 Validate executable examples, including generated actions and persistence,
 rather than only syntax-highlighting their source.
 
+.. _measurement-reference-release-check:
+
+Measurement Reference release check
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Before publishing a release, build Sphinx from a clean copy of the release
+commit. Compare **Measurement reference > Sequence commands** in the rendered
+guide with the application's default **Available sequence commands** tree.
+Check added, renamed, moved and removed commands for matching labels, groups
+and topics. Open each new topic from its generated group page. For example,
+confirm **Wait Until** opens under **Sequence Execution**.
+
+Correct plugin registrations in ``pyproject.toml``, the default tree in
+``src/stoner_measurement/conf/plugin_catalogue.yaml`` or the class docstrings
+as needed, then rebuild. The reference is generated from those sources.
+
 Bundled Windows help
 ----------------------
 

@@ -28,11 +28,16 @@ The release script builds the guide before invoking `python -m build` and stops
 on failure. Setuptools package data and MANIFEST.in include the staged CHM in
 the wheel and sdist. Before building the existing Conda recipe from a checkout,
 run the documentation build so its pip install includes the same package data.
-Plain development installs and ordinary builds may omit help; use the release
-script for packages promising offline documentation. Generated CHMs are ignored
-by Git. Online site builds remain independent.
+Plain development installs and ordinary builds may omit help. Use the release
+script for packages promising offline documentation. Commit the rebuilt CHM at
+its package-data path. Keep generated HTML outside Git.
 
 ## Release checks
+
+Before tagging, complete the [Measurement Reference release check](../docs/contributing.rst#measurement-reference-release-check).
+Compare the clean Sphinx build with the default command tree, including links
+from the execution and controller guides. Rebuild Windows help after any
+corrections.
 
 `.github/workflows/release.yml` runs when a GitHub release is published, or
 manually through Actions. Its Windows job installs the pinned Chocolatey
@@ -40,6 +45,12 @@ manually through Actions. Its Windows job installs the pinned Chocolatey
 builds the CHM, and only then builds the wheel and source distribution.
 Both archives must contain exactly the freshly compiled guide; missing or
 different help fails the job before any release assets are uploaded.
+
+The release packaging run starts `.github/workflows/docs.yml` on `main`.
+Check the Pages run log for the published release tag and its commit. The docs
+workflow builds that commit after checking that the tag is published and that
+its commit is in `main`'s history. For a retry, run the docs workflow on `main`
+with the published tag in **release_tag**.
 
 Successful builds retain the packages and standalone CHM in the
 `release-packages` Actions artifact. A published GitHub release or prerelease

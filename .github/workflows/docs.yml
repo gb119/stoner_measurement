@@ -1,14 +1,19 @@
 name: Build and Deploy Documentation
 
 on:
-  release:
-    types: [published]
+  # A workflow_run uses the default branch for the Pages environment check.
+  workflow_run:
+    workflows: [Package Release with Offline Help]
+    types: [requested]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published release tag to rebuild (blank builds the selected revision)
+        type: string
+        required: false
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -16,11 +21,53 @@ concurrency:
 
 jobs:
   build:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'release' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.path == '.github/workflows/release.yml')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select published release source
+        if: github.event_name == 'workflow_run' || inputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch || inputs.release_tag }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [[ "$GITHUB_REF" != 'refs/heads/main' ]]; then
+            echo 'Select a release from the approved main branch.' >&2
+            exit 1
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]; then
+            echo 'Expected a version tag such as v0.10.0b4.' >&2
+            exit 1
+          fi
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" \
+            --jq '.draft == false and .published_at != null')
+          if [[ "$published" != 'true' ]]; then
+            echo 'The release must already be published.' >&2
+            exit 1
+          fi
+          source_sha=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
+          if [[ -n "$RELEASE_SHA" && "$source_sha" != "$RELEASE_SHA" ]]; then
+            echo 'The release tag no longer points to the packaging workflow commit.' >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$source_sha" HEAD; then
+            echo 'The release commit is outside the history of main.' >&2
+            exit 1
+          fi
+          git checkout --detach "$source_sha"
+          printf 'Building documentation for %s at %s\n' "$RELEASE_TAG" "$source_sha"
+
       - name: Install system libraries for headless docs build
         run: |
           sudo apt-get update
@@ -60,6 +107,10 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
