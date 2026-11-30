@@ -99,6 +99,100 @@ arbitrary action calls. Reconnecting begins a new session and may reset
 per-run state. In particular, finish an incremental Save before cleanup if it
 must retain the original destination; see :doc:`data_workflows`.
 
+Reading the generated script
+----------------------------
+
+Open a sequence on **Measurement**, choose **Generate Code**, then switch to
+**Script Editor**. The Python shows the order in which the configured steps
+will run. You can save or edit the script independently. To change the
+sequence, edit its tree or step settings and generate the code again.
+
+The script has four parts.
+
+1. **Display and step instances.** The script selects the plot display, then
+   binds each enabled step to a Python variable named after its instance in
+   the tree. It reuses instances already in the engine's namespace and
+   reconstructs missing ones from the configuration embedded in the script.
+   Each enabled instance receives a ``start()`` call to prepare for a new run.
+   The script relies on the engine for services such as display selection,
+   logging and access to other steps' outputs.
+2. **Validation and setup.** The script validates enabled steps before
+   opening connections. Lifecycle-managed steps normally all connect first,
+   then configure, in tree order. If :ref:`Reconfigure <sequence-reconfiguration>`
+   delays startup setup for a step, the script still checks ``require_ready()``
+   before that step's action runs.
+3. **Measurement actions.** Top-level steps run in tree order. Children of a
+   scan or sweep run inside its loop. An **If** controls whether its children
+   run, and **Run Sequentially** and **Run Parallel** can put children in
+   helper functions passed to the container. A trace step typically assigns
+   the result of ``measure({})`` to its ``.data`` attribute. Commands such
+   as **Save** appear as calls to their named instances.
+4. **Cleanup.** The action block's ``finally`` runs when that block exits,
+   including when an exception interrupts it. It runs any generated cleanup
+   actions and calls ``disconnect()`` on lifecycle-managed steps in reverse
+   order.
+
+The following extract is from the downloadable scan-and-save sequence in
+:doc:`data_workflows`. The Counter instance ``scan`` contains the simulated
+trace ``iv``, fitting and plotting steps, and the incremental Save
+``save_live``. The final Save ``save_complete`` is a top-level step.
+The ellipses mark omitted lines.
+
+.. code-block:: python
+
+   from stoner_measurement.core.sequence_hooks import sequence_hook_scope as _sequence_hook_scope
+
+   try:
+       with _sequence_hook_scope(None, "root"):
+           ...  # Details step
+           scan.require_ready()
+           with scan.sequence_hook_scope():
+               ...
+               for scan.ix, scan.value, scan.meas_flag, scan.stage in scan.scan_points():
+                   with scan.point_hook_scope():
+                       wait_for_plot_ready()
+                       scan.ramp_to(float(scan.value))
+                       ...
+                       iv.require_ready()
+                       iv.data = iv.measure({})
+                       ...  # Fitting, plotting and per-trace Save
+                       save_live.require_ready()
+                       save_live()
+
+           save_complete.require_ready()
+           save_complete()
+   finally:
+       ...
+       iv.disconnect()
+       scan.disconnect()
+
+When deferred work runs
+~~~~~~~~~~~~~~~~~~~~~~~
+
+``sequence_hook_scope`` is a context manager that gives steps a place to
+queue work for later in the same run. The outer
+``_sequence_hook_scope(None, "root")`` covers the whole action block and
+handles work that has no nearer matching scope. A container's
+``sequence_hook_scope()`` handles end-of-sequence work for that invocation.
+In the example, the scan's scope finishes after the last point and before
+``save_complete()``. A scan or sweep also opens a fresh
+``point_hook_scope()`` for end-of-iteration work at each point.
+
+On normal exit from a point, the scope first collects the row if collection
+is enabled and the point passes its collection conditions. It then runs
+deferred work in queue order. In the example, ``save_live()`` requests an
+incremental write of ``scan.data`` from inside the loop. The write waits
+until the point scope exits, so it can include the row just collected.
+``save_complete()`` runs after the loop and sees the completed table.
+
+**Break If** and **Continue If** leave the point scope normally, so work
+already queued can finish. Use **Skip Collection** before either command
+when the current point should be excluded. If an exception or cancellation
+unwinds a scope, it discards its pending work, and the script's cleanup
+still runs. When editing the generated code, keep operations within the
+corresponding scope to preserve when they run relative to collection and
+cleanup.
+
 Selecting a plot display
 -------------------------
 
