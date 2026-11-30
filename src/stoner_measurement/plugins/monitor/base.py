@@ -24,6 +24,23 @@ from stoner_measurement.plugins.base_plugin import BasePlugin, _ABCQObjectMeta
 from stoner_measurement.qt_compat import pyqtSignal
 
 
+class _CallableReading(float):
+    """Numeric reading that also accepts the previous no-argument syntax."""
+
+    def __call__(self) -> float:
+        return float(self)
+
+
+def _reading_property(method: Callable[..., float]) -> property:
+    """Expose a scalar getter as an attribute while preserving existing calls."""
+
+    @wraps(method)
+    def get_reading(self) -> float:
+        return _CallableReading(method(self))
+
+    return property(get_reading)
+
+
 def _cached_monitor_read(method: Callable) -> Callable:
     """Cache and publish the outermost successful call to a monitor read hook."""
 

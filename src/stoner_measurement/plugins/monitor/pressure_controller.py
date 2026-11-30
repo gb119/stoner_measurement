@@ -47,14 +47,26 @@ class PressureMonitorPlugin(MonitorPlugin):
 
     Connection opens the preferred pressure controller and/or MFC if needed
     and starts monitoring. Disconnect stops this monitor while leaving shared
-    controllers connected. Outputs use names such as ``pressure_1`` and
-    ``flow_actual_1`` in ``last_reading``. Pressure and flow units come from the
-    controller; enabled flags are 1 or 0 and unavailable readings are NaN.
+    controllers connected. In Evaluate Expression, use an attribute such as
+    ``pressure_monitor.pressure_1`` or ``pressure_monitor.flow_actual_1``. The
+    suffix is the configured channel number. These attributes use
+    :attr:`last_reading`, which is updated by the sequence step and the monitor
+    timer. A selected channel returns NaN until its first reading is available.
 
     The **General** tab sets the instance name and comment. Measurement
     selection and polling options are on **Settings**.
 
     Attributes:
+        pressure_1 (float):
+            Measured pressure for gauge channel 1 in the controller's units.
+        gauge_enabled_1 (float):
+            1.0 when gauge channel 1 is enabled or 0.0 when disabled.
+        flow_setpoint_1 (float):
+            Requested flow for MFC channel 1 in the controller's flow units.
+        flow_actual_1 (float):
+            Measured flow for MFC channel 1 in the controller's flow units.
+        target_pressure_1 (float):
+            Target pressure for MFC channel 1 in the controller's units.
         pressure_channels (list[int] | None):
             Gauge channels; None selects known channels.
         mfc_channels (list[int] | None):
@@ -90,11 +102,12 @@ class PressureMonitorPlugin(MonitorPlugin):
 
     Examples:
         With an instance named ``pressure_monitor`` in the sequence, use the
-        QtConsole to inspect or edit it before running. Substitute your
-        instance name if different; result data reflects completed steps::
+        QtConsole to select channels before running and inspect the readings
+        once the monitor has polled::
 
             pressure_monitor.pressure_channels = [1, 2]
             pressure_monitor.mfc_channels = [1]
+            pressure_monitor.pressure_1
             pressure_monitor.last_reading
     """
 
@@ -240,6 +253,23 @@ class PressureMonitorPlugin(MonitorPlugin):
                 )
         return result
 
+    def __getattr__(self, name: str) -> float:
+        """Expose configured channel readings from the latest monitor snapshot."""
+        quantity, _, channel = name.rpartition("_")
+        quantities = {
+            "pressure",
+            "gauge_enabled",
+            "flow_setpoint",
+            "flow_actual",
+            "target_pressure",
+        }
+        if channel.isdecimal() and quantity in quantities and name in self.quantity_names:
+            return self._last_reading.get(name, math.nan)
+        try:
+            return super().__getattr__(name)
+        except AttributeError:
+            raise AttributeError(f"{type(self).__name__} has no attribute {name!r}") from None
+
     def declared_outputs(self) -> PluginOutputs:
         """Declare configured outputs and their physical units together."""
         var = self.instance_name
@@ -247,7 +277,7 @@ class PressureMonitorPlugin(MonitorPlugin):
         return PluginOutputs(
             values={
                 f"{var}:{quantity.replace('_', ' ').title()}": ScalarOutput(
-                    f"{var}.last_reading[{quantity!r}]", units.get(quantity, "")
+                    f"{var}.{quantity}", units.get(quantity, "")
                 )
                 for quantity in self.quantity_names
             }

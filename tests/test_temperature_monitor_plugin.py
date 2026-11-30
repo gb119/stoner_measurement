@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ from stoner_measurement.plugins.monitor.temperature_controller import (
     _parse_channel_list,
     _parse_int_list,
 )
+from stoner_measurement.temperature_control.references import ChannelRef, LoopRef
 from stoner_measurement.temperature_control.types import (
     EngineStatus,
     TemperatureChannelReading,
@@ -425,15 +427,40 @@ def test_reported_values_all_parameters(monkeypatch, qapp):
 
     vals = plugin.reported_values()
     assert f"{var}:Setpoint loop 1" in vals
-    assert vals[f"{var}:Setpoint loop 1"] == f"{var}.setpoint(1)"
+    assert vals[f"{var}:Setpoint loop 1"] == f"{var}.setpoint_1"
     assert f"{var}:Temperature A" in vals
-    assert vals[f"{var}:Temperature A"] == f"{var}.temperature('A')"
+    assert vals[f"{var}:Temperature A"] == f"{var}.temperature_a"
     assert f"{var}:Heater loop 1" in vals
-    assert vals[f"{var}:Heater loop 1"] == f"{var}.heater(1)"
+    assert vals[f"{var}:Heater loop 1"] == f"{var}.heater_1"
     assert f"{var}:Rate A" in vals
-    assert vals[f"{var}:Rate A"] == f"{var}.rate('A')"
+    assert vals[f"{var}:Rate A"] == f"{var}.rate_a"
     assert f"{var}:Stable loop 1" in vals
-    assert vals[f"{var}:Stable loop 1"] == f"{var}.stable(1)"
+    assert vals[f"{var}:Stable loop 1"] == f"{var}.stable_1"
+
+
+def test_reading_attributes_distinguish_secondary_and_colliding_channels(monkeypatch, engine):
+    state = replace(
+        _make_state(channels=["A", "Input 3", "INPUT-3"]),
+        secondary=_make_state(channels=["B", "A"]),
+    )
+    controller = _FakeEngine(state)
+    plugin = _make_plugin(controller, monkeypatch)
+    plugin.instance_name = "temp"
+    plugin.sensor_channels = ["A", "Input 3", "INPUT-3", ChannelRef("secondary", "A")]
+    plugin.control_loops = [1, LoopRef("secondary", 1)]
+    engine.add_plugin("temperature_monitor", plugin)
+    engine.update_step_plugin_catalog([plugin])
+
+    assert engine.evaluate_expression("temp.temperature_secondary_a - temp.temperature_a") == 10.0
+    assert plugin.setpoint_secondary_1 == 296.0
+    first = engine.values_catalog["temp:Temperature Input 3"].expression
+    second = engine.values_catalog["temp:Temperature INPUT-3"].expression
+    assert engine.evaluate_expression(first) == 310.0
+    assert engine.evaluate_expression(second) == 320.0
+
+    controller._state = replace(state, secondary=None)
+    assert math.isnan(plugin.temperature_secondary_a)
+    assert plugin.temperature_a == 300.0
 
 
 def test_reported_values_honours_flags(monkeypatch, qapp):
@@ -450,6 +477,7 @@ def test_reported_values_honours_flags(monkeypatch, qapp):
     assert f"{var}:Setpoint loop 1" not in vals
     assert f"{var}:Heater loop 1" not in vals
     assert f"{var}:Temperature A" in vals
+    assert not hasattr(plugin, "setpoint_1")
 
 
 # ---------------------------------------------------------------------------

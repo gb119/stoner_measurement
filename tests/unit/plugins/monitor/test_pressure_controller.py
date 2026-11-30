@@ -237,9 +237,30 @@ def test_reported_values_use_instance_name_and_catalog(monkeypatch, qapp):
     plugin.mfc_channels = []
 
     assert plugin.reported_values() == {
-        "vacuum:Pressure 1": "vacuum.last_reading['pressure_1']",
-        "vacuum:Gauge Enabled 1": "vacuum.last_reading['gauge_enabled_1']",
+        "vacuum:Pressure 1": "vacuum.pressure_1",
+        "vacuum:Gauge Enabled 1": "vacuum.gauge_enabled_1",
     }
+
+
+def test_reading_attributes_follow_the_monitor_snapshot(monkeypatch, engine):
+    controller = _FakeEngine(_make_state())
+    plugin = _make_plugin(controller, monkeypatch)
+    plugin.instance_name = "vacuum"
+    plugin.pressure_channels = [1]
+    plugin.mfc_channels = [1]
+    engine.add_plugin("pressure_monitor", plugin)
+
+    expression = "vacuum.pressure_1 * vacuum.gauge_enabled_1"
+    assert math.isnan(engine.evaluate_expression(expression))
+    first_reading = plugin.read()
+    assert {name: getattr(plugin, name) for name in first_reading} == first_reading
+    assert engine.evaluate_expression(expression) == pytest.approx(1e-3)
+
+    controller._state.gauge_channel_enabled[1] = False
+    assert engine.evaluate_expression(expression) == pytest.approx(1e-3)
+    plugin.read()
+    assert engine.evaluate_expression(expression) == 0.0
+    assert not hasattr(plugin, "pressure_2")
 
 
 def test_json_round_trip_restores_channel_and_report_configuration(monkeypatch, qapp):

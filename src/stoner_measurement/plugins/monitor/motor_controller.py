@@ -14,7 +14,7 @@ from qtpy.QtWidgets import (
 
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.motor_control.engine import MotorControllerEngine
-from stoner_measurement.plugins.monitor.base import MonitorPlugin
+from stoner_measurement.plugins.monitor.base import MonitorPlugin, _reading_property
 
 
 class MotorAngleMonitorPlugin(MonitorPlugin):
@@ -48,7 +48,25 @@ class MotorAngleMonitorPlugin(MonitorPlugin):
     The **General** tab sets the instance name and comment. Measurement
     selection and polling options are on **Settings**.
 
+    In Evaluate Expression, use the instance name followed by a reading
+    attribute, for example ``motor_angle_monitor.angle``. These attributes use
+    the latest state published by the shared controller without requesting a
+    hardware poll. Reporting checkboxes select which readings appear in the
+    value catalogue and in :attr:`last_reading`.
+
     Attributes:
+        angle (float):
+            Measured angle in degrees.
+        target_angle (float):
+            Target angle in degrees.
+        moving (float):
+            1.0 while moving or 0.0 while idle.
+        angular_rate (float):
+            Measured angular rate in degrees per second.
+        at_target (float):
+            1.0 when the motor is at its target, otherwise 0.0.
+        stable (float):
+            1.0 when the controller reports a stable position, otherwise 0.0.
         report_angle (bool):
             Publish the measured angle in degrees.
         report_target_angle (bool):
@@ -83,10 +101,10 @@ class MotorAngleMonitorPlugin(MonitorPlugin):
 
     Examples:
         With an instance named ``motor_angle_monitor`` in the sequence, use the
-        QtConsole to inspect or edit it before running. Substitute your
-        instance name if different; result data reflects completed steps::
+        QtConsole to configure polling and inspect the available readings::
 
             motor_angle_monitor.force_fresh_poll = False
+            motor_angle_monitor.angle
             motor_angle_monitor.last_reading
     """
 
@@ -197,34 +215,40 @@ class MotorAngleMonitorPlugin(MonitorPlugin):
 
         return result
 
+    @_reading_property
     def angle(self) -> float:
         """Return the latest measured motor angle in degrees."""
         state = self._current_state()
         reading = state.reading
         return math.nan if reading is None else float(reading.angle)
 
+    @_reading_property
     def target_angle(self) -> float:
         """Return the current target angle in degrees, if known."""
         state = self._current_state()
         return math.nan if state.target_angle is None else float(state.target_angle)
 
+    @_reading_property
     def moving(self) -> float:
         """Return ``1.0`` while moving, ``0.0`` when idle, or NaN if unknown."""
         state = self._current_state()
         reading = state.reading
         return math.nan if reading is None else (1.0 if reading.moving else 0.0)
 
+    @_reading_property
     def angular_rate(self) -> float:
         """Return the estimated angular rate in degrees per second."""
         state = self._current_state()
         reading = state.reading
         return math.nan if reading is None else float(reading.angular_rate)
 
+    @_reading_property
     def at_target(self) -> float:
         """Return ``1.0`` when the engine reports at-target, else ``0.0``."""
         state = self._current_state()
         return 1.0 if state.at_target else 0.0
 
+    @_reading_property
     def stable(self) -> float:
         """Return ``1.0`` when the engine reports stable, else ``0.0``."""
         state = self._current_state()
@@ -236,14 +260,14 @@ class MotorAngleMonitorPlugin(MonitorPlugin):
         units = self.units
         return PluginOutputs(
             values={
-                f"{var}:{label}": ScalarOutput(f"{var}.{method}()", units.get(quantity, ""))
-                for flag, label, method, quantity in [
-                    ("angle", "Angle", "angle", "angle"),
-                    ("target_angle", "Target Angle", "target_angle", "target_angle"),
-                    ("moving", "Moving", "moving", "moving"),
-                    ("angular_rate", "Angular Rate", "angular_rate", "angular_rate"),
-                    ("at_target", "At Target", "at_target", "at_target"),
-                    ("stability", "Stable", "stable", "stable"),
+                f"{var}:{label}": ScalarOutput(f"{var}.{quantity}", units.get(quantity, ""))
+                for flag, label, quantity in [
+                    ("angle", "Angle", "angle"),
+                    ("target_angle", "Target Angle", "target_angle"),
+                    ("moving", "Moving", "moving"),
+                    ("angular_rate", "Angular Rate", "angular_rate"),
+                    ("at_target", "At Target", "at_target"),
+                    ("stability", "Stable", "stable"),
                 ]
                 if getattr(self, "report_" + flag)
             }

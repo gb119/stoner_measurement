@@ -792,4 +792,4 @@ def test_motor_angle_monitor_plugin_reports_engine_values(monkeypatch, qapp):
         "at_target": 1.0,
         "stable": 0.0,
     }
-    assert plugin.reported_values()["motor_angle_monitor:Angle"] == "motor_angle_monitor.angle()"
+    assert plugin.reported_values()["motor_angle_monitor:Angle"] == "motor_angle_monitor.angle"

@@ -8,6 +8,8 @@ the plugin instance.
 from __future__ import annotations
 
 import math
+import re
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from qtpy.QtWidgets import (
@@ -102,13 +104,11 @@ class TemperatureMonitorPlugin(MonitorPlugin):
     added to the sequence value catalogue and can then be plotted, saved,
     displayed, or used by other sequence steps.
 
-    In the configuration panel, choose which control loops and sensor channels
-    should be monitored, and then select which quantities to report. You can
-
     The **General** tab sets the instance name and comment. Measurement
     selection and polling options are on **Settings**.
 
-    enable any combination of:
+    Choose which control loops and sensor channels to monitor, then enable any
+    combination of:
 
     * **Setpoint**
     * **Temperature**
@@ -122,21 +122,35 @@ class TemperatureMonitorPlugin(MonitorPlugin):
     temperature-controller engine. A **force fresh poll** option is also
     available when each read should explicitly refresh the controller state.
 
-    For more technical use, the selected parameters are exposed both via
-    :meth:`read` / :attr:`last_reading` and as typed accessor methods on the instance itself
-    (:meth:`setpoint`, :meth:`temperature`, :meth:`heater`,
-    :meth:`rate`, :meth:`stable`) so that they can be referenced directly in
-    sequence scripts.
+    In Evaluate Expression, use an attribute such as
+    ``temperature_monitor.temperature_a`` for sensor A or
+    ``temperature_monitor.setpoint_1`` for loop 1. The attributes use the latest
+    state published by the shared controller without requesting a hardware
+    poll. Only selected quantities and channels have attributes. Channel names
+    are lowercased with separators converted to underscores. If two channel
+    names give the same attribute, their catalogue expressions use distinct
+    attribute names with an encoded channel suffix.
 
     Use the catalogue pickers to combine readings from both controllers. Editable
     lists accept ``1, secondary:1`` for loops and ``A, secondary:A`` for sensors.
     Unqualified entries keep their primary meaning. Secondary is optional and is
-    never required for an existing primary-only configuration. Explicit missing
-    targets are reported as unavailable rather than replaced by another sensor.
-    Console accessors also accept dictionaries such as
+    never required for an existing primary-only configuration. Use attributes
+    such as ``temperature_secondary_a`` or ``setpoint_secondary_1`` for the
+    secondary controller. Selected readings are NaN when unavailable.
+    The channel and loop methods also accept dictionaries such as
     ``{"controller_id": "secondary", "channel": "A"}``.
 
     Attributes:
+        temperature_a (float):
+            Measured temperature of sensor A in kelvin.
+        rate_a (float):
+            Rate of change for sensor A in kelvin per minute.
+        setpoint_1 (float):
+            Temperature setpoint for loop 1 in kelvin.
+        heater_1 (float):
+            Heater output for loop 1 as a percentage.
+        stable_1 (float):
+            1.0 when loop 1 is stable or 0.0 when unstable.
         control_loops (list[int]):
             Control loop numbers whose setpoint, heater output, and stability are
             reported.  Defaults to ``[1]``.
@@ -175,11 +189,11 @@ class TemperatureMonitorPlugin(MonitorPlugin):
 
     Examples:
         With an instance named ``temperature_monitor`` in the sequence, use the
-        QtConsole to inspect or edit it before running. Substitute your
-        instance name if different; result data reflects completed steps::
+        QtConsole to select loop 1 and sensor A and inspect their readings::
 
             temperature_monitor.control_loops = [1]
-            temperature_monitor.sensor_channels = None
+            temperature_monitor.sensor_channels = ["A"]
+            temperature_monitor.temperature_a
             temperature_monitor.last_reading
     """
 
@@ -502,7 +516,7 @@ class TemperatureMonitorPlugin(MonitorPlugin):
         return result
 
     # ------------------------------------------------------------------
-    # Typed accessor methods (expose parameters as instance attributes)
+    # Typed accessor methods
     # ------------------------------------------------------------------
 
     def setpoint(self, loop: int) -> float:
@@ -629,23 +643,57 @@ class TemperatureMonitorPlugin(MonitorPlugin):
     # Sequence namespace integration
     # ------------------------------------------------------------------
 
-    def declared_outputs(self) -> PluginOutputs:
-        """Declare configured outputs and their physical units together."""
-        var = self.instance_name
-        outputs = PluginOutputs()
+    def _output_attributes(self):
+        """Map configured reading attributes to catalogue labels and accessors."""
+        readings = {}
+        channels = self._active_channels()
+        loops = self._active_loops()
         for enabled, items, label, method, unit in (
-            (self.report_setpoints, self._active_loops(), "Setpoint loop", "setpoint", "K"),
-            (self.report_temperatures, self._active_channels(), "Temperature", "temperature", "K"),
-            (self.report_heater, self._active_loops(), "Heater loop", "heater", "%"),
-            (self.report_rate, self._active_channels(), "Rate", "rate", "K/min"),
-            (self.report_stability, self._active_loops(), "Stable loop", "stable", ""),
+            (self.report_setpoints, loops, "Setpoint loop", "setpoint", "K"),
+            (self.report_temperatures, channels, "Temperature", "temperature", "K"),
+            (self.report_heater, loops, "Heater loop", "heater", "%"),
+            (self.report_rate, channels, "Rate", "rate", "K/min"),
+            (self.report_stability, loops, "Stable loop", "stable", ""),
         ):
             if enabled:
                 for reference in items:
-                    outputs.values[f"{var}:{label} {reference}"] = ScalarOutput(
-                        f"{var}.{method}({reference_json(reference)!r})", unit
+                    selection = selection_text(reference)
+                    suffix = re.sub(r"[^a-z0-9]+", "_", selection.lower()).strip("_")
+                    readings[method, reference] = (
+                        f"{method}_{suffix}",
+                        f"{label} {reference}",
+                        unit,
                     )
+        counts = Counter(attribute for attribute, *_ in readings.values())
+        outputs = {}
+        for (method, reference), (attribute, label, unit) in readings.items():
+            if counts[attribute] > 1:
+                encoded_reference = repr(reference_json(reference)).encode().hex()
+                attribute = f"{attribute}__{encoded_reference}"
+            outputs[attribute] = (label, method, reference, unit)
         return outputs
+
+    def __getattr__(self, name: str) -> float:
+        """Expose selected channel and loop readings as scalar attributes."""
+        if name.startswith(("setpoint_", "temperature_", "heater_", "rate_", "stable_")):
+            output = self._output_attributes().get(name)
+            if output is not None:
+                _, method, reference, _ = output
+                return getattr(self, method)(reference)
+        try:
+            return super().__getattr__(name)
+        except AttributeError:
+            raise AttributeError(f"{type(self).__name__} has no attribute {name!r}") from None
+
+    def declared_outputs(self) -> PluginOutputs:
+        """Declare configured outputs and their physical units together."""
+        var = self.instance_name
+        return PluginOutputs(
+            values={
+                f"{var}:{label}": ScalarOutput(f"{var}.{attribute}", unit)
+                for attribute, (label, _, _, unit) in self._output_attributes().items()
+            }
+        )
 
     # ------------------------------------------------------------------
     # JSON serialisation

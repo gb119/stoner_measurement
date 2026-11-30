@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ from stoner_measurement.magnet_control.types import (
     MagnetReading,
 )
 from stoner_measurement.plugins.base_plugin import BasePlugin
+from stoner_measurement.plugins.command.evaluate_expression import EvaluateExpressionCommand
 from stoner_measurement.plugins.monitor import magnet_controller as mc_module
 from stoner_measurement.plugins.monitor.magnet_controller import (
     MagneticFieldMonitorPlugin,
@@ -320,15 +322,38 @@ def test_reported_values_all_parameters(monkeypatch):
     var = plugin.instance_name
 
     values = plugin.reported_values()
-    assert values[f"{var}:Field"] == f"{var}.field()"
-    assert values[f"{var}:Target Field"] == f"{var}.target_field()"
-    assert values[f"{var}:Current"] == f"{var}.current()"
-    assert values[f"{var}:Voltage"] == f"{var}.voltage()"
-    assert values[f"{var}:Field Rate"] == f"{var}.field_rate()"
-    assert values[f"{var}:Target Field Rate"] == f"{var}.target_field_rate()"
-    assert values[f"{var}:Heater"] == f"{var}.heater()"
-    assert values[f"{var}:At Target"] == f"{var}.at_target()"
-    assert values[f"{var}:Stable"] == f"{var}.stable()"
+    assert values[f"{var}:Field"] == f"{var}.field"
+    assert values[f"{var}:Target Field"] == f"{var}.target_field"
+    assert values[f"{var}:Current"] == f"{var}.current"
+    assert values[f"{var}:Voltage"] == f"{var}.voltage"
+    assert values[f"{var}:Field Rate"] == f"{var}.field_rate"
+    assert values[f"{var}:Target Field Rate"] == f"{var}.target_field_rate"
+    assert values[f"{var}:Heater"] == f"{var}.heater"
+    assert values[f"{var}:At Target"] == f"{var}.at_target"
+    assert values[f"{var}:Stable"] == f"{var}.stable"
+
+
+def test_evaluate_expression_reads_live_magnet_values_and_propagates_quench(monkeypatch, engine):
+    initial = _make_state()
+    controller = _FakeEngine(initial)
+    plugin = _make_plugin(controller, monkeypatch)
+    plugin.instance_name = "magnet"
+    plugin.force_fresh_poll = True
+    engine.add_plugin("magnetic_field_monitor", plugin)
+    command = EvaluateExpressionCommand()
+    engine.add_plugin("evaluate_expression", command)
+    command.expression = "magnet.field * magnet.at_target"
+    command.execute()
+    assert command.value == pytest.approx(1.25)
+
+    controller._state = replace(initial, at_target=False)
+    command.execute()
+    assert command.value == 0.0
+    assert controller.poll_calls == 0
+
+    controller._state = replace(initial, reading=replace(initial.reading, quench_detected=True))
+    with pytest.raises(RuntimeError, match="quench"):
+        command.execute()
 
 
 def test_reported_values_honours_flags(monkeypatch):

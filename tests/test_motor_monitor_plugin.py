@@ -290,19 +290,24 @@ def test_connect_raises_without_connected_controller(monkeypatch):
         plugin.connect()
 
 
-def test_reported_values_all_parameters(monkeypatch):
+def test_reported_values_all_parameters(monkeypatch, engine):
     """All enabled outputs are exported to the sequence namespace."""
-    engine = _FakeEngine(_make_state())
-    plugin = _make_plugin(engine, monkeypatch)
+    plugin = _make_plugin(_FakeEngine(_make_state()), monkeypatch)
     var = plugin.instance_name
+    engine.add_plugin("motor_angle_monitor", plugin)
 
     values = plugin.reported_values()
-    assert values[f"{var}:Angle"] == f"{var}.angle()"
-    assert values[f"{var}:Target Angle"] == f"{var}.target_angle()"
-    assert values[f"{var}:Moving"] == f"{var}.moving()"
-    assert values[f"{var}:Angular Rate"] == f"{var}.angular_rate()"
-    assert values[f"{var}:At Target"] == f"{var}.at_target()"
-    assert values[f"{var}:Stable"] == f"{var}.stable()"
+    assert values[f"{var}:Angle"] == f"{var}.angle"
+    assert values[f"{var}:Target Angle"] == f"{var}.target_angle"
+    assert values[f"{var}:Moving"] == f"{var}.moving"
+    assert values[f"{var}:Angular Rate"] == f"{var}.angular_rate"
+    assert values[f"{var}:At Target"] == f"{var}.at_target"
+    assert values[f"{var}:Stable"] == f"{var}.stable"
+    readings = {
+        quantity: engine.evaluate_expression(f"{var}.{quantity}")
+        for quantity in plugin.quantity_names
+    }
+    assert readings == plugin.read()
 
 
 def test_reported_values_honours_flags(monkeypatch):

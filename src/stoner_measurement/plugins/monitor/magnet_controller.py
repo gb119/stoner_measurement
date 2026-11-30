@@ -21,7 +21,7 @@ from qtpy.QtWidgets import (
 
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
-from stoner_measurement.plugins.monitor.base import MonitorPlugin
+from stoner_measurement.plugins.monitor.base import MonitorPlugin, _reading_property
 
 if TYPE_CHECKING:
     from stoner_measurement.magnet_control.types import MagnetEngineState
@@ -59,13 +59,31 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
     cases where each read should actively request an updated hardware state
     from the controller engine instead of relying on cached values.
 
-    For more technical use, the selected parameters are exposed both via
-    :meth:`read` / :attr:`last_reading` and as typed accessor methods on the instance itself
-    (:meth:`field`, :meth:`target_field`, :meth:`current`, :meth:`voltage`,
-    :meth:`field_rate`, :meth:`heater`, :meth:`at_target`, :meth:`stable`) so
-    that they can be referenced directly in sequence scripts.
+    In Evaluate Expression, use the instance name followed by a reading
+    attribute, for example ``magnetic_field_monitor.at_target``. Reading
+    attributes use the latest state published by the shared controller without
+    requesting a hardware poll. The reporting checkboxes select which readings
+    appear in the value catalogue and in :attr:`last_reading`.
 
     Attributes:
+        field (float):
+            Measured field in tesla.
+        target_field (float):
+            Target field in tesla.
+        current (float):
+            Measured current in amperes.
+        voltage (float):
+            Measured voltage in volts.
+        field_rate (float):
+            Measured field ramp rate in tesla per minute.
+        target_field_rate (float):
+            Programmed field ramp rate in tesla per minute.
+        heater (float):
+            Persistent-switch heater state, 1.0 when on or 0.0 when off.
+        at_target (float):
+            1.0 when the field is at its target, otherwise 0.0.
+        stable (float):
+            1.0 when the controller reports a stable field, otherwise 0.0.
         report_field (bool):
             When ``True``, the measured field is included in every reading.
         report_target_field (bool):
@@ -108,11 +126,11 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
             Optional Qt parent object.
 
     Examples:
-        With a sequence instance named ``magnetic_field_monitor``, use
-        the QtConsole to inspect or edit it before running. Substitute your
-        instance name if different; result data reflects completed steps::
+        With a sequence instance named ``magnetic_field_monitor``, use the
+        QtConsole to configure polling and inspect the available readings::
 
             magnetic_field_monitor.force_fresh_poll = False
+            magnetic_field_monitor.at_target
             magnetic_field_monitor.last_reading
     """
 
@@ -347,6 +365,7 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
 
         return result
 
+    @_reading_property
     def field(self) -> float:
         """Return the current magnetic field in tesla.
 
@@ -359,6 +378,7 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
         reading = state.reading
         return math.nan if reading is None or reading.field is None else float(reading.field)
 
+    @_reading_property
     def target_field(self) -> float:
         """Return the current target magnetic field in tesla.
 
@@ -372,6 +392,7 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
         value = state.target_field
         return math.nan if value is None else float(value)
 
+    @_reading_property
     def current(self) -> float:
         """Return the current magnet current in amps.
 
@@ -384,6 +405,7 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
         reading = state.reading
         return math.nan if reading is None else float(reading.current)
 
+    @_reading_property
     def voltage(self) -> float:
         """Return the current magnet voltage in volts.
 
@@ -396,6 +418,7 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
         reading = state.reading
         return math.nan if reading is None or reading.voltage is None else float(reading.voltage)
 
+    @_reading_property
     def field_rate(self) -> float:
         """Return the field ramp rate in tesla per minute.
 
@@ -408,6 +431,7 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
         reading = state.reading
         return math.nan if reading is None else float(reading.field_rate)
 
+    @_reading_property
     def heater(self) -> float:
         """Return the persistent-switch heater state.
 
@@ -423,6 +447,7 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
             return math.nan
         return 1.0 if reading.heater_on else 0.0
 
+    @_reading_property
     def target_field_rate(self) -> float:
         """Return the programmed field ramp rate in tesla per minute."""
         state = self._current_state()
@@ -430,6 +455,7 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
         value = state.ramp_rate_field
         return math.nan if value is None else float(value)
 
+    @_reading_property
     def at_target(self) -> float:
         """Return whether the magnet is at its target field.
 
@@ -441,6 +467,7 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
         self._raise_if_quenched(state)
         return 1.0 if state.at_target else 0.0
 
+    @_reading_property
     def stable(self) -> float:
         """Return whether the magnetic field is stable.
 
@@ -458,22 +485,17 @@ class MagneticFieldMonitorPlugin(MonitorPlugin):
         units = self.units
         return PluginOutputs(
             values={
-                f"{var}:{label}": ScalarOutput(f"{var}.{method}()", units.get(quantity, ""))
-                for flag, label, method, quantity in [
-                    ("field", "Field", "field", "field"),
-                    ("target_field", "Target Field", "target_field", "target_field"),
-                    ("current", "Current", "current", "current"),
-                    ("voltage", "Voltage", "voltage", "voltage"),
-                    ("field_rate", "Field Rate", "field_rate", "field_rate"),
-                    (
-                        "target_field_rate",
-                        "Target Field Rate",
-                        "target_field_rate",
-                        "target_field_rate",
-                    ),
-                    ("heater", "Heater", "heater", "heater"),
-                    ("at_target", "At Target", "at_target", "at_target"),
-                    ("stability", "Stable", "stable", "stable"),
+                f"{var}:{label}": ScalarOutput(f"{var}.{quantity}", units.get(quantity, ""))
+                for flag, label, quantity in [
+                    ("field", "Field", "field"),
+                    ("target_field", "Target Field", "target_field"),
+                    ("current", "Current", "current"),
+                    ("voltage", "Voltage", "voltage"),
+                    ("field_rate", "Field Rate", "field_rate"),
+                    ("target_field_rate", "Target Field Rate", "target_field_rate"),
+                    ("heater", "Heater", "heater"),
+                    ("at_target", "At Target", "at_target"),
+                    ("stability", "Stable", "stable"),
                 ]
                 if getattr(self, "report_" + flag)
             }
