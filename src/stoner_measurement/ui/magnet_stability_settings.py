@@ -70,7 +70,7 @@ class MagnetStabilitySettingsWidget(QWidget):
             actions.addWidget(button)
         actions.addStretch()
         apply_button = QPushButton("Apply Stability Table", self)
-        apply_button.clicked.connect(lambda: self.apply_requested.emit())
+        apply_button.clicked.connect(self.apply_requested)
         actions.addWidget(apply_button)
         layout.addLayout(actions)
         layout.addStretch()
