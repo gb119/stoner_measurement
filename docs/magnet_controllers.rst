@@ -14,8 +14,8 @@ connect. **Save Settings to YAML** preserves the rig's connection settings.
 The status-bar **Magnet** indicator can subsequently connect using those saved
 settings without opening the panel.
 
-**Configuration** contains the magnet constant, limits, compliance, ramp and
-stability settings supported by the selected driver, alongside live controls.
+**Configuration** contains the magnet constant, limits, compliance and ramp
+settings supported by the selected driver, alongside live controls.
 Check the magnet constant and field/current conversion for the actual magnet
 before applying a target. Field, current, ramp and persistent-switch options
 depend on the driver and connected power supply.
@@ -36,6 +36,23 @@ only when the driver supports them. **Chart** shows the controller's live
 history; closing or hiding the panel leaves the shared engine connected.
 Use **Disconnect** on the connection page or the main-window status indicator
 when you intend to end the session.
+
+Field stability
+---------------
+
+Use **Stability** to set a field tolerance, maximum drift rate and settling
+window for each band. The table is checked from top to bottom. The first row
+whose **Max abs. field (T)** is at least the magnitude of the target applies, so
+the same row applies to +2 T and −2 T. The last row also covers targets above
+its upper limit. Use **Move Up** and **Move Down** to change priority.
+
+The field must stay within the band's tolerance for its full window and the
+estimated drift must be below its maximum rate when stability is checked.
+**Unstable holdoff** sets how long the criteria can fail before the Stable
+indicator clears. It applies to every band. **Apply Stability Table** takes
+effect immediately. **Connection > Save Settings to YAML** also applies the
+table and saves it with the other magnet settings. Existing single-limit
+configurations open as a one-row table.
 
 Sequences and results
 ---------------------

@@ -18,7 +18,7 @@ import math
 import threading
 import time
 from collections import deque
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -52,6 +52,7 @@ from stoner_measurement.instruments.transport import (
 from stoner_measurement.magnet_control.config import (
     load_magnet_controller_config,
     save_magnet_controller_config,
+    stability_config_from_mapping,
 )
 from stoner_measurement.magnet_control.pubsub import MagnetPublisher
 from stoner_measurement.magnet_control.types import (
@@ -179,23 +180,7 @@ class MagnetControllerEngine(QObject):
         stability = config.get("stability")
         if isinstance(stability, dict):
             self.set_stability_config(
-                MagnetStabilityConfig(
-                    tolerance_t=float(
-                        stability.get("tolerance_t", self._stability_config.tolerance_t)
-                    ),
-                    window_s=float(
-                        stability.get("window_s", self._stability_config.window_s)
-                    ),
-                    min_rate=float(
-                        stability.get("min_rate", self._stability_config.min_rate)
-                    ),
-                    unstable_holdoff_s=float(
-                        stability.get(
-                            "unstable_holdoff_s",
-                            self._stability_config.unstable_holdoff_s,
-                        )
-                    ),
-                )
+                stability_config_from_mapping(stability, self._stability_config)
             )
 
         targets = config.get("targets")
@@ -589,6 +574,7 @@ class MagnetControllerEngine(QObject):
         self._preferred_address = value
 
     def configuration_dict(self) -> dict:
+        stability = self._stability_config
         return {
             "poll_interval_ms": self._timer.interval(),
             "polling_rate_hz": self._polling_rate_hz,
@@ -613,10 +599,11 @@ class MagnetControllerEngine(QObject):
                 "max_ramp_rate": None if self._limits is None else self._limits.max_ramp_rate,
             },
             "stability": {
-                "tolerance_t": self._stability_config.tolerance_t,
-                "window_s": self._stability_config.window_s,
-                "min_rate": self._stability_config.min_rate,
-                "unstable_holdoff_s": self._stability_config.unstable_holdoff_s,
+                "tolerance_t": stability.tolerance_t,
+                "window_s": stability.window_s,
+                "min_rate": stability.min_rate,
+                "unstable_holdoff_s": stability.unstable_holdoff_s,
+                "bands": [asdict(band) for band in stability.bands],
             },
         }
 
@@ -877,10 +864,14 @@ class MagnetControllerEngine(QObject):
             config (MagnetStabilityConfig):
                 New stability configuration to apply immediately.
         """
-        self._stability_config = config
-        self._at_target_since = None
-        self._unstable_since = None
-        self._stable = False
+        with self._engine_lock:
+            self._stability_config = config
+            self._mark_target_pending()
+
+    @property
+    def stability_config(self) -> MagnetStabilityConfig:
+        """Return the active field stability configuration."""
+        return self._stability_config
 
     def set_poll_interval(self, ms: int) -> None:
         """Set the polling interval.
@@ -1111,6 +1102,8 @@ class MagnetControllerEngine(QObject):
             target_field = 0.0
             target_current = 0.0
 
+        if target_field != self._target_field:
+            self._mark_target_pending()
         self._target_field = target_field
         self._target_current = target_current
         self._ramp_rate_field = ramp_rate_field
@@ -1130,7 +1123,8 @@ class MagnetControllerEngine(QObject):
             MagnetState.UNKNOWN,
         }
         if field_val is not None and target_field is not None:
-            field_tolerance = max(abs(target_field) * 0.01, self._stability_config.tolerance_t)
+            band = self._stability_config.band_for_target(target_field)
+            field_tolerance = max(abs(target_field) * 0.01, band.tolerance_t)
             self._is_at_target = healthy_state and abs(field_val - target_field) <= field_tolerance
         else:
             self._is_at_target = healthy_state and current_is_at_target(
@@ -1211,7 +1205,8 @@ class MagnetControllerEngine(QObject):
             self._try_clear_stable(now, cfg)
             return
 
-        currently_at = abs(field - self._target_field) < cfg.tolerance_t
+        band = cfg.band_for_target(self._target_field)
+        currently_at = abs(field - self._target_field) < band.tolerance_t
         self._is_at_target = currently_at
         field_rate = _compute_rate(self._history)
 
@@ -1219,8 +1214,8 @@ class MagnetControllerEngine(QObject):
             if self._at_target_since is None:
                 self._at_target_since = now
             elapsed = (now - self._at_target_since).total_seconds()
-            rate_ok = abs(field_rate) < cfg.min_rate
-            if elapsed >= cfg.window_s and rate_ok:
+            rate_ok = abs(field_rate) < band.min_rate
+            if elapsed >= band.window_s and rate_ok:
                 self._unstable_since = None
                 self._stable = True
             else:

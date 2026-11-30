@@ -5,16 +5,17 @@ window that lets the user configure and monitor a magnet controller through
 the :class:`~stoner_measurement.magnet_control.engine.MagnetControllerEngine`
 singleton.
 
-The panel has three sections arranged in a :class:`~PyQt6.QtWidgets.QTabWidget`:
+The panel has four sections:
 
 * **Connection** — driver type, transport type, address, Connect/Disconnect.
 * **Configuration** — target field/current, ramp rates, persistent switch heater,
   magnet constants, and ramp control.
+* **Stability** — field bands for tolerance, drift and settling time.
 * **Chart** — live scrolling pyqtgraph plot of field, current, voltage, and
   heater state.
 
 A status bar at the bottom shows the last-updated timestamp, engine status,
-and at-target indicator.
+and at-target and stable indicators.
 
 Closing the window only hides it; the engine keeps running.
 """
@@ -67,6 +68,7 @@ from stoner_measurement.qt_compat import pyqtSlot
 from stoner_measurement.ui.chart_trace_controls import ChartTraceControls
 from stoner_measurement.ui.font_aware_tabs import FontAwareTabWidget
 from stoner_measurement.ui.icons import make_magnet_icon
+from stoner_measurement.ui.magnet_stability_settings import MagnetStabilitySettingsWidget
 from stoner_measurement.ui.plot_widget import PlotWidget, configure_chart_legend
 from stoner_measurement.ui.theme import (
     colour,
@@ -281,6 +283,9 @@ class MagnetControlPanel(QWidget):
         self._tabs = FontAwareTabWidget(self)
         self._tabs.addTab(self._build_connection_tab(), "Connection")
         self._tabs.addTab(self._build_config_tab(), "Configuration")
+        self._stability_settings = MagnetStabilitySettingsWidget(self._engine.stability_config)
+        self._stability_settings.apply_requested.connect(self._on_apply_stability)
+        self._tabs.addTab(self._stability_settings, "Stability")
         self._tabs.addTab(self._build_chart_tab(), "Chart")
 
         status_bar = self._build_status_bar()
@@ -1221,9 +1226,20 @@ class MagnetControlPanel(QWidget):
         self._sync_existing_connection_state(apply_limits=True)
 
     @pyqtSlot()
+    def _on_apply_stability(self) -> None:
+        """Apply the edited stability table to the shared engine."""
+        try:
+            config = self._stability_settings.configuration(self._engine.stability_config)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Stability Table", str(exc))
+            return
+        self._engine.set_stability_config(config)
+
+    @pyqtSlot()
     def _on_save_configuration(self) -> None:
         """Persist the current panel and engine settings to the YAML config."""
         try:
+            stability = self._stability_settings.configuration(self._engine.stability_config)
             transport_name, address = selected_transport(self, self._transport_combo.currentIndex())
             self._engine.preferred_driver_name = self._driver_combo.currentText()
             self._engine.preferred_transport_name = transport_name
@@ -1243,6 +1259,8 @@ class MagnetControlPanel(QWidget):
                 )
             )
             self._engine.set_compliance_voltage(self._compliance_voltage_spin.value())
+            if stability != self._engine.stability_config:
+                self._engine.set_stability_config(stability)
             path = self._engine.save_configuration()
         except Exception as exc:
             QMessageBox.critical(

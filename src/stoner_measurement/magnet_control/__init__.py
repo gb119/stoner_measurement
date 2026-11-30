@@ -12,6 +12,7 @@ from stoner_measurement.magnet_control.types import (
     MagnetEngineState,
     MagnetEngineStatus,
     MagnetReading,
+    MagnetStabilityBand,
     MagnetStabilityConfig,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "MagnetEngineStatus",
     "MagnetPublisher",
     "MagnetReading",
+    "MagnetStabilityBand",
     "MagnetStabilityConfig",
 ]

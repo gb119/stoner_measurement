@@ -7,6 +7,7 @@ and its subscribers (UI panels, sequence plugins, monitoring plugins).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -163,24 +164,51 @@ class MagnetEngineState:
     engine_status: MagnetEngineStatus = field(default=MagnetEngineStatus.DISCONNECTED)
 
 
+@dataclass(frozen=True)
+class MagnetStabilityBand:
+    """Criteria for a range of absolute target fields.
+
+    Attributes:
+        max_field_t (float): Inclusive upper limit for the target magnitude in tesla.
+        tolerance_t (float): Maximum deviation from the target in tesla.
+        min_rate (float): Maximum absolute field drift in tesla per minute.
+        window_s (float): Minimum time within the field tolerance in seconds.
+    """
+
+    max_field_t: float = 1.0
+    tolerance_t: float = 0.001
+    min_rate: float = 0.0001
+    window_s: float = 10.0
+
+    def __post_init__(self) -> None:
+        for label, value in (
+            ("Maximum absolute field", self.max_field_t),
+            ("Tolerance", self.tolerance_t),
+            ("Maximum drift rate", self.min_rate),
+            ("Window", self.window_s),
+        ):
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{label} must be finite and non-negative.")
+
+
 @dataclass
 class MagnetStabilityConfig:
-    """Configuration parameters defining what "at target" means for a magnet.
+    """Ordered criteria and holdoff for magnet field stability.
 
     Attributes:
         tolerance_t (float):
-            Maximum permissible deviation from the target field in tesla for
-            the field to be considered *at target*.  Defaults to ``0.001``.
+            Legacy field tolerance in tesla, used for the default band and the
+            persistent-switch field-matching check. Defaults to ``0.001``.
         window_s (float):
-            Minimum time in seconds that the field must be continuously *at
-            target* before *stable* is declared.  Defaults to ``10.0``.
+            Default band window in seconds, initially ``10.0``.
         min_rate (float):
-            Maximum permissible absolute rate of change in tesla per minute
-            for stability to be declared.  Defaults to ``0.0001``.
+            Default band drift limit in tesla per minute, initially ``0.0001``.
         unstable_holdoff_s (float):
-            Hysteresis: the *stable* flag must remain ``False`` for at least
-            this many seconds before it can be set to ``True`` again after
-            being cleared.  Defaults to ``2.0``.
+            Delay before clearing an established stable flag in seconds,
+            initially ``2.0``.
+        bands (tuple[MagnetStabilityBand, ...]):
+            Table in priority order. The first matching upper limit applies.
+            The last band also covers higher targets.
 
     Examples:
         >>> from stoner_measurement.magnet_control.types import MagnetStabilityConfig
@@ -197,3 +225,21 @@ class MagnetStabilityConfig:
     window_s: float = 10.0
     min_rate: float = 0.0001
     unstable_holdoff_s: float = 2.0
+    bands: tuple[MagnetStabilityBand, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.unstable_holdoff_s) or self.unstable_holdoff_s < 0:
+            raise ValueError("Unstable holdoff must be finite and non-negative.")
+        self.bands = tuple(self.bands) or (
+            MagnetStabilityBand(
+                tolerance_t=self.tolerance_t, min_rate=self.min_rate, window_s=self.window_s
+            ),
+        )
+
+    def band_for_target(self, target_field: float) -> MagnetStabilityBand:
+        """Return the first matching band for the absolute target in tesla."""
+        magnitude = abs(target_field)
+        for band in self.bands:
+            if magnitude <= band.max_field_t:
+                return band
+        return self.bands[-1]

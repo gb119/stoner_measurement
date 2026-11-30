@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections import deque
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
 
 import pytest
 
@@ -28,6 +29,7 @@ from stoner_measurement.magnet_control.types import (
     MagnetEngineState,
     MagnetEngineStatus,
     MagnetReading,
+    MagnetStabilityBand,
     MagnetStabilityConfig,
 )
 from stoner_measurement.ui.widgets.visa_resource_widget import VisaResourceStatus
@@ -1001,6 +1003,83 @@ class TestCommandApiNoOpsWhenDisconnected:
 
 
 class TestEngineStabilityEvaluation:
+    @pytest.mark.parametrize("sign", [1, -1])
+    def test_field_tolerance_uses_the_absolute_target_band(self, qapp, sign):
+        engine = MagnetControllerEngine()
+        driver = _make_fake_driver(field=sign * 1.005, current=sign * 10)
+        engine._driver = driver  # noqa: SLF001
+        engine.set_stability_config(
+            MagnetStabilityConfig(
+                bands=(
+                    MagnetStabilityBand(max_field_t=1.0, tolerance_t=0.01, window_s=0.0),
+                    MagnetStabilityBand(max_field_t=2.0, tolerance_t=0.001, window_s=0.0),
+                ),
+            )
+        )
+        try:
+            state = engine.read_controller_state()
+            assert state is not None
+            assert state.stable
+
+            # Simulate the power supply receiving a different target externally.
+            driver.set_target_field(sign * 3.0)
+            driver.ramp_to_field(sign * 3.005)
+            state = engine.read_controller_state()
+            assert state is not None
+            assert state.at_target
+            assert not state.stable
+        finally:
+            engine.shutdown()
+
+    def test_band_window_and_drift_limit_both_apply(self, qapp):
+        engine = MagnetControllerEngine()
+        engine.set_stability_config(
+            MagnetStabilityConfig(
+                bands=(
+                    MagnetStabilityBand(max_field_t=1.0),
+                    MagnetStabilityBand(max_field_t=2.0, min_rate=0.002, window_s=3.0),
+                ),
+            )
+        )
+        engine.set_target_field(-2.0)
+        start = datetime.now(tz=UTC)
+        try:
+            engine._evaluate_stability(-2.0, start)
+            engine._evaluate_stability(-2.0, start + timedelta(seconds=2))
+            assert not engine.get_engine_state().stable
+
+            later = start + timedelta(seconds=3)
+            engine._history.extend(((start, -2.0), (later, -2.0002)))
+            engine._evaluate_stability(-2.0002, later)
+            assert not engine.get_engine_state().stable  # 0.004 T/min exceeds the limit
+
+            later += timedelta(seconds=1)
+            engine._history.clear()
+            engine._history.extend(((start, -2.0), (later, -2.0001)))
+            engine._evaluate_stability(-2.0001, later)
+            assert engine.get_engine_state().stable  # 0.0015 T/min satisfies the limit
+            engine.set_stability_config(MagnetStabilityConfig())
+            assert not engine.get_engine_state().stable
+        finally:
+            engine.shutdown()
+
+    def test_band_tolerance_does_not_relax_persistent_switch_check(self, qapp):
+        engine = MagnetControllerEngine()
+        driver = Mock()
+        driver.status.persistent = True
+        driver.status.heater_state.value = "off"
+        driver.status.persistent_field = 1.0
+        driver.status.field = 1.01
+        engine._driver = driver  # noqa: SLF001
+        engine.set_stability_config(
+            MagnetStabilityConfig(tolerance_t=0.001, bands=(MagnetStabilityBand(tolerance_t=0.1),))
+        )
+        try:
+            engine.heater_on()
+            driver.heater_on.assert_not_called()
+        finally:
+            engine.shutdown()
+
     def test_engine_state_reports_at_target_before_stable(self, qapp):
         engine = MagnetControllerEngine()
         engine._stability_config = MagnetStabilityConfig(
