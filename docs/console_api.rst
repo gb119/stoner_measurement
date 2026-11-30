@@ -99,6 +99,32 @@ arbitrary action calls. Reconnecting begins a new session and may reset
 per-run state. In particular, finish an incremental Save before cleanup if it
 must retain the original destination; see :doc:`data_workflows`.
 
+.. _script-error-dialog:
+
+Reporting an unexpected script failure
+--------------------------------------
+
+If an uncaught exception ends a run from **Measurement** or **Script Editor**,
+the **Script failed** dialog shows the exception type and message at the top.
+For a generated script, it also names the sequence step when the failing line
+can be matched to the tree.
+
+Expand a row on **Frames** to inspect its location and any available source
+line. Use **Full traceback** to read the complete Python traceback, including any
+exception that led to the one shown at the top. **Copy report** puts that
+text and any sequence-step attribution on the clipboard, ready to paste into
+a bug report.
+
+.. figure:: _static/screenshots/script-error-dialog.png
+   :alt: Script failed dialog showing a voltage reading error above the traceback, with the failing frame expanded and Copy report beside Close.
+   :width: 680px
+
+   The **Frames** tab of the error dialog after a simulated voltage reading fails.
+
+Choose **Close** to return to the editor or sequence. The console keeps its
+execution messages, including the error. For errors from commands entered
+interactively, inspect the console directly.
+
 Reading the generated script
 ----------------------------
 

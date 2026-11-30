@@ -89,9 +89,14 @@ a sequence; external plugin classes must still be importable.
 Inspecting failures
 --------------------
 
-Use the status bar, Log Viewer and script console together. Generated-script
-errors can identify the responsible step; edited scripts use Python traceback
-locations. Inspect expression values and output availability in the console
-while idle. Some numerical processing steps deliberately log a failed result
-and publish NaNs so a sequence can continue; continuing is not evidence of a
-successful fit. See :doc:`console_api` for inspection and refresh commands.
+When an uncaught exception ends a run, **Script failed** shows the exception
+message and, where available, the sequence step. Expand the traceback frames
+to locate the error, or choose **Copy report** to share the complete diagnostic.
+See :ref:`script-error-dialog` for details.
+
+Use the status bar, Log Viewer and script console to inspect the events
+leading up to the failure. While idle, use the console to check expression
+values and output availability. Some numerical processing steps deliberately
+log a failed result and publish NaNs so the sequence can continue. Check the
+fit outputs or log to confirm that a fit succeeded. See :doc:`console_api`
+for inspection and refresh commands.
