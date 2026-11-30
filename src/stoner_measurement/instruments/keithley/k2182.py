@@ -85,8 +85,8 @@ class Keithley2182A(KeithleyScpiDataFormatMixin, Nanovoltmeter):
         ``*CLS`` from clearing the condition. The sequence follows the 2182A
         manual: clear status, issue ``*RST;*OPC?``, verify completion, and
         clear any reset-time events before restoring normal error checking.
-        Available queued errors are drained and logged at ERROR level before
-        each clear so their diagnostics are preserved.
+        Before each clear, the shared SCPI queue-draining helper logs available
+        errors at ERROR level, preserving diagnostics from before and during reset.
 
         Raises:
             ConnectionError:
