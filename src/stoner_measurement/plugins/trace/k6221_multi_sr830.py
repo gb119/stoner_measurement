@@ -23,6 +23,7 @@ from qtpy.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
     QLineEdit,
     QPushButton,
     QSpinBox,
@@ -55,6 +56,7 @@ from stoner_measurement.instruments.signal_recovery import SR7265, SR7265Status
 from stoner_measurement.instruments.srs.sr830 import SRS830, SRS830LIAStatus
 from stoner_measurement.instruments.transport.gpib_transport import GpibTransport
 from stoner_measurement.plugins.trace.base import TracePlugin, TraceStatus
+from stoner_measurement.plugins.trace.k6221_2182a import ComplianceMode
 from stoner_measurement.qt_compat import pyqtSignal
 from stoner_measurement.scan import FunctionScanGenerator, ListScanGenerator, SteppedScanGenerator
 from stoner_measurement.ui.aspect_ratio_widget import set_table_visible_row_count
@@ -400,9 +402,15 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
     **Reset Lockin** defaults to enabled for each instrument and controls resets
     during both connect and configure. Temporary settings readback and auto-offset
     actions preserve the instrument settings. If overload remains at the end of
-    configuration, the plugin waits for the longer of three time constants and
-    the read cooldown, clears status where supported, and checks once more before
-    reporting a persistent overload.
+    configuration, the plugin allows up to ten recovery checks separated by
+    three time constants, or the read cooldown if longer. Each SR830 cycle
+    checks status, clears it, waits 0.1 seconds and checks again. Two consecutive
+    clear cycles confirm recovery. SR830 status is read and cleared at each observation;
+    the 7265 uses its native live status without a clear command.
+
+    Source compliance can use a fixed voltage or a resistance-based limit:
+    `(|offset| + |amplitude|) × resistance` at each scan point. Both levels
+    accept runtime expressions.
 
     The scan generator defines the swept values. The plugin returns one
     shared-x trace named **Signals**, with columns named from lock-in labels
@@ -433,6 +441,12 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         _waveform_frequency (float):
             Fixed sine-wave frequency in hertz when frequency is not the
             scanned quantity.
+        _compliance_mode (ComplianceMode):
+            Fixed voltage or resistance-based peak-current limit.
+        _compliance (float | str):
+            Fixed voltage in volts or a runtime expression.
+        _compliance_resistance (float | str):
+            Resistance in ohms or a runtime expression.
         _phase_marker_tlink (int):
             Trigger-link output line used by the 6221 phase marker.
         _time_constant (float):
@@ -510,6 +524,9 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         self._waveform_amplitude: float | str = 1e-3
         self._waveform_offset: float | str = 0.0
         self._waveform_frequency: float | str = 367.0
+        self._compliance_mode = ComplianceMode.VOLTAGE
+        self._compliance: float | str = 10.0
+        self._compliance_resistance: float | str = 1000.0
         self._phase_marker_tlink: int = 4
 
         self._time_constant: float = 0.3
@@ -873,7 +890,11 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             if self._scan_mode is WaveformScanMode.FREQUENCY and np.any(self._sweep_values <= 0.0):
                 raise ValueError("Frequency scans require every scan point to be positive.")
 
+            for value in self._sweep_values:
+                self._compliance_voltage(float(value))
+            initial_compliance = self._compliance_voltage()
             self._k6221.reset()
+            self._k6221.set_compliance_voltage(initial_compliance)
             self._k6221.set_waveform(CurrentWaveform.SINE)
             self._k6221.set_waveform_amplitude(self.eval_float(self._waveform_amplitude))
             self._k6221.set_offset_current(self.eval_float(self._waveform_offset))
@@ -962,50 +983,60 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         if wait_time > 0.0:
             time.sleep(wait_time)
 
+    def _configuration_overload_interval(self) -> float:
+        """Wait three time constants, or the read cooldown if longer."""
+        return max(3.0, self.eval_float(self._read_rate_multiple)) * self._time_constant
+
     def _clear_configuration_lia_status(self) -> None:
-        """Clear setup status and allow one settling retry for overloads."""
-        sr830s = [
-            lockin
-            for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True)
-            if entry.model is LockInModel.SR830
-        ]
-        for lockin in sr830s:
-            lockin.clear()
-        if sr830s:
-            # Allow a fresh status observation after clearing latched setup events.
-            time.sleep(0.1)
+        """Confirm persistent overload only after bounded, fresh recovery checks."""
         for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True):
-            if entry.model is LockInModel.SR7265:
-                sr7265 = cast(SR7265, lockin)
-                status_7265 = sr7265.read_status()
-                if isinstance(status_7265, SR7265Status) and status_7265 & SR7265Status.OVERLOAD:
-                    self._wait_for_offset_stability()
-                    # The 7265 has live status and no equivalent of *CLS.
-                    status_7265 = sr7265.read_status()
-                sr7265.check_measurement_status(status_7265)
-                if isinstance(status_7265, SR7265Status) and status_7265:
-                    self._log.debug(
-                        "Cleared 7265 %s configuration status: %s",
-                        entry.resource,
-                        status_7265.name or int(status_7265),
-                    )
-                continue
-            status = cast(SRS830, lockin).read_lia_status()
-            if isinstance(status, SRS830LIAStatus) and status.has_overload:
-                self._wait_for_offset_stability()
+            is_sr830 = entry.model is LockInModel.SR830
+            if is_sr830:
                 lockin.clear()
                 time.sleep(0.1)
-                status = cast(SRS830, lockin).read_lia_status()
-            if isinstance(status, SRS830LIAStatus) and status.has_overload:
-                message = f"SR830 {entry.resource} is overloaded after configuration: {status.name or int(status)}"
-                self._log.error(message)
-                raise RuntimeError(message)
-            if status:
-                self._log.debug(
-                    "Cleared SR830 %s configuration LIA status: %s",
+
+            def read_status():
+                if is_sr830:
+                    return cast(SRS830, lockin).read_lia_status()
+                return cast(SR7265, lockin).read_status()
+
+            def overloaded(status):
+                if is_sr830:
+                    return isinstance(status, SRS830LIAStatus) and status.has_overload
+                return isinstance(status, SR7265Status) and bool(status & SR7265Status.OVERLOAD)
+
+            status = read_status()
+            if overloaded(status):
+                interval = self._configuration_overload_interval()
+                self._log.warning(
+                    "%s %s overloaded after setup; checking recovery every %.3g s",
+                    entry.model.display_name,
                     entry.resource,
-                    status.name or int(status),
+                    interval,
                 )
+                clean_checks = 0
+                for _attempt in range(10):
+                    time.sleep(interval)
+                    status = read_status()
+                    window_overload = overloaded(status)
+                    if is_sr830:
+                        lockin.clear()
+                        time.sleep(0.1)
+                        status = read_status()
+                    clean_checks = 0 if window_overload or overloaded(status) else clean_checks + 1
+                    if clean_checks >= 2:
+                        break
+                else:
+                    message = (
+                        f"{entry.model.display_name} {entry.resource} is overloaded after configuration: "
+                        f"recovery not confirmed after ten settling cycles of {interval:.3g} s "
+                        f"(two consecutive clear checks required; final status: {status.name or int(status)})"
+                    )
+                    self._log.error(message)
+                    raise RuntimeError(message)
+            if not is_sr830:
+                # Preserve reference-unlock and other native measurement errors.
+                cast(SR7265, lockin).check_measurement_status(status)
 
     @staticmethod
     def _configure_one_lockin_offsets(entry: LockInEntry, lockin: SupportedLockIn) -> None:
@@ -1124,6 +1155,9 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             {
                 "resource_6221": self._6221_resource,
                 "scan_mode": self._scan_mode.value,
+                "compliance_mode": self._compliance_mode.value,
+                "compliance": self._compliance,
+                "compliance_resistance": self._compliance_resistance,
                 "waveform_amplitude": self._waveform_amplitude,
                 "waveform_offset": self._waveform_offset,
                 "waveform_frequency": self._waveform_frequency,
@@ -1150,6 +1184,14 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             self._scan_mode,
             "scan_mode",
         )
+        self._compliance_mode = self._parse_enum(
+            ComplianceMode,
+            data.get("compliance_mode", self._compliance_mode.value),
+            self._compliance_mode,
+            "compliance_mode",
+        )
+        self._compliance = data.get("compliance", self._compliance)
+        self._compliance_resistance = data.get("compliance_resistance", self._compliance_resistance)
         self._waveform_amplitude = data.get("waveform_amplitude", self._waveform_amplitude)
         self._waveform_offset = data.get("waveform_offset", self._waveform_offset)
         self._waveform_frequency = data.get("waveform_frequency", self._waveform_frequency)
@@ -1268,6 +1310,46 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
         source_form.addRow("6221 resource:", resource_6221)
         source_form.addRow("Scan parameter:", scan_mode_combo)
+        # -- compliance mode selector --
+        comp_mode_combo = QComboBox()
+        comp_mode_combo.addItem("Fixed voltage", ComplianceMode.VOLTAGE)
+        comp_mode_combo.addItem("Resistance (V = |I|×R)", ComplianceMode.RESISTANCE)
+        comp_mode_combo.setCurrentIndex(0 if self._compliance_mode is ComplianceMode.VOLTAGE else 1)
+        comp_mode_combo.setObjectName("compliance_mode")
+        comp_mode_combo.setToolTip(
+            "Voltage: a fixed compliance voltage is applied to every sweep point.\n"
+            "Resistance: compliance is (|offset| + |amplitude|) × resistance."
+        )
+
+        is_voltage_compliance = self._compliance_mode is ComplianceMode.VOLTAGE
+        compliance_level_label = QLabel("Level (V):" if is_voltage_compliance else "Level (Ω):")
+        compliance_level_label.setObjectName("compliance_level_label")
+        compliance_level_sb = SISpinBox(
+            allow_expressions=True,
+            suffix="V" if is_voltage_compliance else "Ω",
+            value=self._compliance if is_voltage_compliance else self._compliance_resistance,
+        )
+        compliance_level_sb.setObjectName("compliance_level")
+        compliance_level_sb.setMinimum(0.1)
+        compliance_level_sb.setMaximum(105.0 if is_voltage_compliance else 1e9)
+
+        compliance_group = QGroupBox("Compliance")
+        compliance_group.setObjectName("compliance_group")
+        compliance_layout = QHBoxLayout(compliance_group)
+        compliance_layout.addWidget(QLabel("Mode:"))
+        compliance_layout.addWidget(comp_mode_combo)
+        compliance_layout.addWidget(compliance_level_label)
+        compliance_layout.addWidget(compliance_level_sb)
+
+        comp_mode_combo.currentIndexChanged.connect(
+            lambda index: self._set_compliance_mode(
+                comp_mode_combo.itemData(index), compliance_level_label, compliance_level_sb
+            )
+        )
+
+        compliance_level_sb.valueChanged.connect(self._set_compliance_level)
+        source_form.addRow(compliance_group)
+
         source_form.addRow("Sine amplitude:", amplitude_sb)
         source_form.addRow("Sine offset:", offset_sb)
         source_form.addRow("Sine frequency:", frequency_sb)
@@ -1590,6 +1672,24 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
         root_layout.addWidget(tab_widget)
         return root
+
+    def _set_compliance_mode(self, mode: ComplianceMode, label: QLabel, level: SISpinBox) -> None:
+        """Switch the shared compliance editor between voltage and resistance."""
+        self._compliance_mode = mode
+        is_voltage = mode is ComplianceMode.VOLTAGE
+        level.blockSignals(True)
+        label.setText("Level (V):" if is_voltage else "Level (Ω):")
+        level.setSuffix("V" if is_voltage else "Ω")
+        level.setMaximum(105.0 if is_voltage else 1e9)
+        level.setValue(self._compliance if is_voltage else self._compliance_resistance)
+        level.blockSignals(False)
+
+    def _set_compliance_level(self, value: float) -> None:
+        """Store a compliance editor value in the active mode's setting."""
+        if self._compliance_mode is ComplianceMode.VOLTAGE:
+            self._compliance = value
+        else:
+            self._compliance_resistance = value
 
     def _set_scan_mode(self, mode: Any) -> None:
         """Store a valid scan mode and update the scan generator units."""
@@ -2100,9 +2200,30 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
         return x_values, channel_values, specs
 
+    def _compliance_voltage(self, scan_value: float | None = None) -> float:
+        """Resolve voltage compliance from the waveform peak including DC offset."""
+        if self._compliance_mode is ComplianceMode.VOLTAGE:
+            voltage = self.eval_float(self._compliance)
+        else:
+            amplitude = self.eval_float(self._waveform_amplitude)
+            offset = self.eval_float(self._waveform_offset)
+            if scan_value is not None:
+                if self._scan_mode is WaveformScanMode.AMPLITUDE:
+                    amplitude = scan_value
+                elif self._scan_mode is WaveformScanMode.OFFSET:
+                    offset = scan_value
+            resistance = self.eval_float(self._compliance_resistance)
+            if not np.isfinite(resistance) or resistance <= 0.0:
+                raise ValueError("Compliance resistance must be finite and positive.")
+            voltage = (abs(amplitude) + abs(offset)) * resistance
+        if not np.isfinite(voltage) or not 0.0 <= voltage <= 105.0:
+            raise ValueError("Compliance voltage must be finite and in the range 0..105 V.")
+        return voltage
+
     def _apply_scan_value(self, value: float) -> None:
         if self._k6221 is None:
             raise RuntimeError("Not connected — call connect() before execute().")
+        self._k6221.set_compliance_voltage(self._compliance_voltage(value))
         if self._scan_mode is WaveformScanMode.AMPLITUDE:
             self._k6221.set_waveform_amplitude(value)
         elif self._scan_mode is WaveformScanMode.OFFSET:

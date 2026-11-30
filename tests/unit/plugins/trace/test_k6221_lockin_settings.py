@@ -157,43 +157,6 @@ def test_readback_updates_each_instrument_without_overwriting_its_neighbour(qapp
     assert plugin._lockin_entries[1].filter_slope == 24
 
 
-@pytest.mark.parametrize("fresh", [SRS830LIAStatus.NONE, SRS830LIAStatus.FILTER_OVERLOAD])
-def test_clear_stale_overload_then_check_reasserted_status(qapp, fresh):
-    plugin = Keithley6221_MultiSR830Plugin()
-    events = []
-    state = {"status": SRS830LIAStatus.INPUT_OR_RESERVE_OVERLOAD}
-    lockin = MagicMock()
-
-    def clear():
-        events.append("*CLS")
-        state["status"] = SRS830LIAStatus.NONE
-
-    def advance(delay):
-        events.append("wait")
-        assert delay > 0
-        state["status"] = fresh
-
-    def read():
-        events.append("read")
-        return state["status"]
-
-    lockin.clear.side_effect = clear
-    lockin.read_lia_status.side_effect = read
-    plugin._lockins = [lockin]
-    with patch(
-        "stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep", side_effect=advance
-    ):
-        if fresh.has_overload:
-            with pytest.raises(RuntimeError, match="overloaded after configuration"):
-                plugin._clear_configuration_lia_status()
-        else:
-            plugin._clear_configuration_lia_status()
-    expected = ["*CLS", "wait", "read"]
-    if fresh.has_overload:
-        expected += ["wait", "*CLS", "wait", "read"]
-    assert events == expected
-
-
 @pytest.mark.parametrize("model", list(LockInModel))
 @pytest.mark.parametrize("reset", [False, True])
 def test_reset_option_controls_connection_and_configuration(qapp, model, reset):
@@ -219,52 +182,61 @@ def test_reset_option_controls_connection_and_configuration(qapp, model, reset):
     lockin.set_time_constant.assert_called_once_with(plugin._time_constant)
 
 
-@pytest.mark.parametrize("multiple, delay", [(0.0, 0.3), (5.0, 0.5)])
-@pytest.mark.parametrize("persistent", [False, True])
-def test_sr830_overload_waits_then_clears_and_rechecks(qapp, multiple, delay, persistent):
+@pytest.mark.parametrize("model", list(LockInModel))
+@pytest.mark.parametrize(
+    "observations, fails",
+    [
+        ([True, False, False], False),
+        ([True, True, True, False, False], False),
+        ([True, False, True, False, False], False),
+        ([True] * 11, True),
+        ([True] * 10 + [False], True),
+        ([True] * 9 + [False, False], False),
+        ([False], False),
+    ],
+)
+def test_configuration_overload_requires_confirmed_recovery(qapp, model, observations, fails):
     plugin = Keithley6221_MultiSR830Plugin()
+    plugin._lockin_entries[0].model = model
     plugin._time_constant = 0.1
-    plugin._read_rate_multiple = multiple
     lockin = MagicMock()
-    events = []
-    overload = SRS830LIAStatus.FILTER_OVERLOAD
-    statuses = iter([overload, overload if persistent else SRS830LIAStatus.NONE])
-    lockin.clear.side_effect = lambda: events.append("clear")
-
-    def read():
-        events.append("read")
-        return next(statuses)
-
-    lockin.read_lia_status.side_effect = read
+    if model is LockInModel.SR830:
+        bad, good = SRS830LIAStatus.FILTER_OVERLOAD, SRS830LIAStatus.NONE
+        read = lockin.read_lia_status
+    else:
+        bad, good = SR7265Status.OVERLOAD, SR7265Status(0)
+        read = lockin.read_status
+    statuses = [bad if overloaded else good for overloaded in observations]
+    if model is LockInModel.SR830:
+        statuses = statuses[:1] + [status for value in statuses[1:] for status in (value, value)]
+    read.side_effect = statuses
     plugin._lockins = [lockin]
-    with patch(
-        "stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep", side_effect=events.append
-    ):
-        if persistent:
+    with patch("stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep") as sleep:
+        if fails:
             with pytest.raises(RuntimeError, match="overloaded after configuration"):
                 plugin._clear_configuration_lia_status()
         else:
             plugin._clear_configuration_lia_status()
-    assert events == ["clear", 0.1, "read", pytest.approx(delay), "clear", 0.1, "read"]
-
-
-@pytest.mark.parametrize("persistent", [False, True])
-def test_7265_overload_rechecks_native_status_after_settling(qapp, persistent):
-    plugin = Keithley6221_MultiSR830Plugin()
-    plugin._lockin_entries[0].model = LockInModel.SR7265
-    plugin._time_constant = 0.1
-    plugin._read_rate_multiple = 5.0
-    lockin = MagicMock()
-    final = SR7265Status.OVERLOAD if persistent else SR7265Status(0)
-    lockin.read_status.side_effect = [SR7265Status.OVERLOAD, final]
-    plugin._lockins = [lockin]
-    with patch("stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep") as sleep:
-        plugin._clear_configuration_lia_status()
-    sleep.assert_called_once_with(0.5)
-    assert lockin.read_status.call_count == 2
-    lockin.check_measurement_status.assert_called_once_with(final)
-    lockin.clear.assert_not_called()
+    assert read.call_count == len(statuses)
+    waits = [call.args[0] for call in sleep.call_args_list]
+    expected = (
+        [0.1] + [value for _ in observations[1:] for value in (0.3, 0.1)]
+        if model is LockInModel.SR830
+        else [0.3] * (len(observations) - 1)
+    )
+    assert waits == pytest.approx(expected)
+    assert lockin.clear.call_count == (len(observations) if model is LockInModel.SR830 else 0)
     lockin.reset.assert_not_called()
+    if model is LockInModel.SR7265 and not fails:
+        lockin.check_measurement_status.assert_called_once_with(good)
+
+
+@pytest.mark.parametrize("multiple,expected", [(0, 3), (3, 3), (5, 5)])
+def test_configuration_recovery_respects_time_constant_and_cooldown(qapp, multiple, expected):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin._time_constant = 1.0
+    plugin._read_rate_multiple = multiple
+    assert plugin._configuration_overload_interval() == expected
 
 
 def test_7265_status_check_does_not_send_scpi_clear(qapp):

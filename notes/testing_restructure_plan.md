@@ -1,4 +1,25 @@
 # Testing Restructure Plan
+## 2026-11-30: Lock-in configuration overload recovery
+
+- Replaced the single overload retry with up to ten wait/check/clear/recheck
+  cycles, each waiting three time constants or the longer read cooldown.
+  SR830 recovery requires two consecutive cycles clear before and after its
+  status clear; SR7265 uses live status without unsupported clear commands.
+- Extended the focused settings tests for delayed/intermittent recovery, the
+  tenth-cycle boundary, persistent overload and cooldown timing. No tests moved.
+- All 152 focused lock-in settings, compliance and multi-lock-in tests passed
+  with Conda Python 3.14.10 / offscreen PyQt5. Ruff and whitespace checks passed.
+  Physical reset/recovery behaviour still requires bench verification.
+
+## 2026-11-30: 6221 lock-in trace compliance
+
+- Added focused compliance coverage for mode switching, expression persistence,
+  legacy defaults, waveform peak limits, invalid settings and configuration order.
+  No tests moved or removed.
+- Conda/offscreen Python 3.14.10 / PyQt5: all 143 tests passed across the new
+  compliance module, lock-in settings module and existing multi-lock-in suite.
+  Targeted Ruff checks and formatting passed. Real hardware was not exercised.
+
 
 ## 2026-11-26: Session-only Cartesian axes
 
