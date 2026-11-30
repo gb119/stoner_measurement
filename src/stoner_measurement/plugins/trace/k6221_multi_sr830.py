@@ -995,12 +995,12 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 lockin.clear()
                 time.sleep(0.1)
 
-            def read_status():
+            def read_status(lockin=lockin, is_sr830=is_sr830):
                 if is_sr830:
                     return cast(SRS830, lockin).read_lia_status()
                 return cast(SR7265, lockin).read_status()
 
-            def overloaded(status):
+            def overloaded(status, is_sr830=is_sr830):
                 if is_sr830:
                     return isinstance(status, SRS830LIAStatus) and status.has_overload
                 return isinstance(status, SR7265Status) and bool(status & SR7265Status.OVERLOAD)

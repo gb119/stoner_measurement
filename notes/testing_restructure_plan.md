@@ -1,4 +1,5 @@
 # Testing Restructure Plan
+
 ## 2026-11-30: Plot Points custom Y-axis labels
 
 - Plot Points now sends its configured Y label as axis metadata on both signal
@@ -14,9 +15,9 @@
 
 ## 2026-11-30: SCPI reset error-queue recovery
 
-- Shared status-aware SCPI resets drain queued errors before and after *RST,
+- Shared status-aware SCPI resets drain queued errors before and after `*RST`,
   logging each at ERROR level. The 6221 retains its 500 ms delay; the 2182A
-  drains before each existing *CLS. Checks are restored even after failure.
+  drains before each existing `*CLS`. Checks are restored even after failure.
 - Error-queue queries temporarily suppress low-level status rejection so GPIB
   STB 4 cannot prevent reading SYST:ERR?. Ordinary command failures still raise.
 - Added fake-VISA tests using the real GPIB transport for old/reset-time errors,
@@ -25,7 +26,7 @@
 - All 1,274 instrument and 6221 trace-workflow tests passed with Conda Python
   3.14.10 / offscreen PyQt5. Targeted Ruff and whitespace checks passed.
 - Evidence: [6220/6221 Reference Manual, section 11, Clearing registers and queues](https://download.tek.com/manual/622x-901-01%20%28C%20-%20Oct%202008%29%28Ref%29.pdf)
-  documents that *RST leaves queues intact and *CLS clears the error queue.
+  documents that `*RST` leaves queues intact and `*CLS` clears the error queue.
   Bench validation of real reset/error timing remains outstanding.
 
 ## 2026-11-30: Shared scan stability timeouts
@@ -60,7 +61,6 @@
 - Conda/offscreen Python 3.14.10 / PyQt5: all 143 tests passed across the new
   compliance module, lock-in settings module and existing multi-lock-in suite.
   Targeted Ruff checks and formatting passed. Real hardware was not exercised.
-
 
 ## 2026-11-26: Session-only Cartesian axes
 

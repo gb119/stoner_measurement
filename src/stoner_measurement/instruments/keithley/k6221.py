@@ -120,7 +120,7 @@ class Keithley6221(CurrentSource):
             [b'*RST\\n']
             >>> instr.disconnect()
         """
-        super().reset(slow=500)
+        self._reset_scpi(slow=500)
 
     def state(self)->_K6221_STATE:
         """Determine the state of the 6221 through status queries."""

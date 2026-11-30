@@ -531,6 +531,18 @@ class StateScanPlugin(StatePlugin):
             ("Data", _StateScanDataPage(self)),
         ]
 
+        settings_widget = self._settings_page(self._plugin_config_tabs())
+        tabs.append(("Settings", settings_widget))
+
+        about_tab = self._make_about_tab()
+        if about_tab is not None:
+            tabs.append(about_tab)
+
+        self._cached_config_tabs = tabs
+        return self._cached_config_tabs
+
+    def _settings_page(self, plugin_settings: QWidget | None) -> QWidget:
+        """Wrap plugin-specific controls with the shared per-point timeout."""
         settings_widget = QWidget()
         settings_layout = QVBoxLayout(settings_widget)
         timeout_form = QFormLayout()
@@ -547,18 +559,10 @@ class StateScanPlugin(StatePlugin):
         )
         timeout_form.addRow("Stability timeout:", timeout_spin)
         settings_layout.addLayout(timeout_form)
-        plugin_settings = self._plugin_config_tabs()
         if plugin_settings is not None:
             settings_layout.addWidget(plugin_settings, 0, Qt.AlignmentFlag.AlignTop)
         settings_layout.addStretch()
-        tabs.append(("Settings", settings_widget))
-
-        about_tab = self._make_about_tab()
-        if about_tab is not None:
-            tabs.append(about_tab)
-
-        self._cached_config_tabs = tabs
-        return self._cached_config_tabs
+        return settings_widget
 
     def _plugin_config_tabs(self) -> QWidget | None:
         """Return the settings widget for the *Settings* tab, or ``None``.

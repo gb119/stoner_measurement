@@ -705,7 +705,7 @@ class BaseInstrument(ABC):
         """
         return self.query("*IDN?")
 
-    def reset(self, *, slow: int | None = None) -> None:
+    def reset(self) -> None:
         """Send the standard IEEE 488.2 reset command (``*RST``).
 
         Instruments that do not support ``*RST`` should override this method.
@@ -713,10 +713,6 @@ class BaseInstrument(ABC):
         ERROR level before and after reset. Status rejection is suspended only
         for this locked recovery transaction; I/O and queue-drain failures
         still propagate. No clear command is added implicitly.
-
-        Keyword Parameters:
-            slow (int | None):
-                Optional post-command delay in milliseconds.
 
         Raises:
             ConnectionError:
@@ -734,6 +730,10 @@ class BaseInstrument(ABC):
             [b'*RST\\n']
             >>> instr.disconnect()
         """
+        self._reset_scpi()
+
+    def _reset_scpi(self, *, slow: int | None = None) -> None:
+        """Send reset with optional delay and scoped SCPI queue recovery."""
         if not isinstance(self.protocol, ScpiProtocol):
             self.write("*RST", slow=slow)
             return
