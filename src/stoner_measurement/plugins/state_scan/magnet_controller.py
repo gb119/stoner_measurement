@@ -22,13 +22,17 @@ class MagnetControllerScanPlugin(MagnetControllerPluginMixin, StateScanPlugin):
     the target has been reached according to the underlying magnet-controller
     state logic.
 
-    **Settings** selects the ramp rate in tesla per minute (a number or
+    **Settings** selects the stability timeout in minutes (default 20),
+    the ramp rate in tesla per minute (a number or
     expression) and reported controller outputs.
     **Scan** defines targets in tesla; **Data** selects collected values and
     column roles. Target and stability status comes from the shared magnet
     engine. A reported quench stops execution.
 
     Attributes:
+        settle_timeout_minutes (float | str):
+            Maximum wait for each target, in minutes or a per-point expression.
+            Defaults to 20. After timeout, child steps run with timed_out set.
         ramp_rate (float | str):
             Ramp rate in tesla per minute or runtime expression.
         use_plugin_ramp_rate (bool):
@@ -69,6 +73,8 @@ class MagnetControllerScanPlugin(MagnetControllerPluginMixin, StateScanPlugin):
             magnet_controller_scan.collect_data = True
             magnet_controller_scan.data.df.head()
     """
+
+    _default_settle_timeout_minutes = 20.0
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)

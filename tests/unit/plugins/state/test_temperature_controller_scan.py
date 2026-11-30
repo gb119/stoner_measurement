@@ -43,14 +43,10 @@ def test_temperature_scan_reevaluates_timeout_for_each_setpoint(qapp, engine):
     assert second_timeout == 1200.0
 
 
-def test_temperature_scan_settings_expose_stability_timeout(
-    qapp, managed_qt_widget
-):
+def test_temperature_scan_settings_expose_stability_timeout(qapp, managed_plugin_config_tabs):
     plugin = TemperatureControllerScanPlugin()
-    settings = managed_qt_widget(plugin.config_tabs()[2][1])
-    timeout = settings.findChild(
-        SISpinBox, "temperature_settle_timeout_minutes"
-    )
+    settings = dict(managed_plugin_config_tabs(plugin))["Settings"]
+    timeout = settings.findChild(SISpinBox, "scan_settle_timeout_minutes")
 
     assert timeout is not None
     assert timeout.value() == 20.0

@@ -249,6 +249,14 @@ shows execution messages and supports interactive inspection of results.
 More complete measurement workflows
 ------------------------------------
 
+Every discrete scan provides **Stability timeout** on its **Settings** tab.
+The value is in minutes and covers reaching and settling at each target.
+Magnet and temperature scans default to 20 minutes; other scans default to
+one minute (60 seconds). You can enter an expression, evaluated separately
+at each point, for example ``30 if magnet_controller.value > 5 else 20``.
+When the timeout expires, the scan sets its ``timed_out`` flag and runs its
+child steps anyway. Saved sequences retain the selected timeout.
+
 See :doc:`data_workflows` for an illustrated scan/sweep workflow covering
 output selection and column roles, filtering, curve fitting, Plot Points,
 Plot Trace, complete-trace saving, and incremental saving of a growing table.

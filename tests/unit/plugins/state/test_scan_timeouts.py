@@ -1,0 +1,67 @@
+"""Shared per-point timeout settings for every built-in state scan."""
+
+import pytest
+
+from stoner_measurement.plugins import state_scan
+from stoner_measurement.plugins.base_plugin import BasePlugin
+from stoner_measurement.ui.widgets import SISpinBox
+
+SCAN_CLASSES = [
+    getattr(state_scan, name) for name in state_scan.__all__ if name != "StateScanPlugin"
+]
+
+
+@pytest.mark.parametrize("cls", SCAN_CLASSES)
+def test_shared_timeout_defaults_restore_and_controls(cls, qapp, managed_plugin_config_tabs):
+    plugin = cls()
+    expected_minutes = (
+        20.0
+        if cls
+        in (state_scan.MagnetControllerScanPlugin, state_scan.TemperatureControllerScanPlugin)
+        else 1.0
+    )
+    assert plugin.settle_timeout == 60.0 * expected_minutes
+    legacy = plugin.to_json()
+    legacy.pop("settle_timeout_minutes")
+    assert BasePlugin.from_json(legacy).settle_timeout == 60.0 * expected_minutes
+    settings = dict(managed_plugin_config_tabs(plugin))["Settings"]
+    editors = settings.findChildren(SISpinBox, "scan_settle_timeout_minutes")
+    assert len(editors) == 1
+    editor = editors[0]
+    assert editor.value() == expected_minutes
+    editor.setValue(7.5)
+    assert plugin.settle_timeout == 450.0
+    editor.setValue("scan.value + 1")
+    restored = BasePlugin.from_json(plugin.to_json())
+    assert restored.settle_timeout_minutes == "scan.value + 1"
+
+
+def test_timeout_expression_is_evaluated_per_point(qapp, engine):
+    plugin = state_scan.CounterPlugin()
+    engine.add_plugin("scan", plugin)
+    plugin.settle_timeout_minutes = "scan.value + 1"
+    plugin.value = 1.0
+    assert plugin.settle_timeout == 120.0
+    plugin.value = 2.0
+    assert plugin.settle_timeout == 180.0
+
+
+def test_wait_uses_configured_timeout_and_continues_on_expiry(qapp, monkeypatch):
+    plugin = state_scan.CounterPlugin()
+    plugin.settle_timeout_minutes = 2.0
+    monkeypatch.setattr(plugin, "is_at_target", lambda: False)
+    times = iter([0.0, 61.0, 61.0, 121.0])
+    monkeypatch.setattr(
+        "stoner_measurement.plugins.state_scan.base.time.monotonic", lambda: next(times)
+    )
+    monkeypatch.setattr("stoner_measurement.plugins.state_scan.base.time.sleep", lambda _: None)
+    errors = []
+    plugin.state_error.connect(errors.append)
+    plugin.ramp_to(3.0)
+    assert plugin.timed_out
+    assert len(errors) == 1
+    assert "120.0s" in errors[0]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "--pdb"]))

@@ -276,7 +276,8 @@ class PlotPointsCommand(CommandPlugin):
         y_entries (list[dict[str, str]]):
             Ordered list of y-series definitions.  Each entry is a dict with
             keys ``"key"`` (catalogue key), ``"label"`` (trace name shown
-            in the legend), ``"y_axis"`` (y-axis name; defaults to
+            in the legend and used for the Y-axis quantity label),
+            ``"y_axis"`` (y-axis name; defaults to
             ``"left"`` when absent), an optional ``"error_key"`` for Y
             uncertainty, and optional format keys ``"colour"``,
             ``"line_style"``, ``"point_style"``, ``"line_width"``, and
@@ -551,7 +552,7 @@ class PlotPointsCommand(CommandPlugin):
         """Evaluate each Y entry and submit points in configured order."""
         for entry in self.y_entries:
             y_key = entry.get("key", "")
-            label = entry.get("label", y_key)
+            label = entry.get("label", "").strip() or y_key
             x_axis = self.x_axis_name or _DEFAULT_X_AXIS
             y_axis = entry.get("y_axis", _DEFAULT_Y_AXIS) or _DEFAULT_Y_AXIS
             if not y_key:
@@ -563,6 +564,11 @@ class PlotPointsCommand(CommandPlugin):
                 )
                 continue
             y_expr = values[y_key]
+            y_label = _axis_label(y_key, y_expr)
+            custom_label = str(entry.get("label", "")).strip()
+            if custom_label:
+                custom_metadata = AxisLabel.coerce(custom_label)
+                y_label = AxisLabel(custom_metadata.label, custom_metadata.unit or y_label.unit)
             try:
                 y_val = float(self.eval(y_expr))
                 y_error = self._xy_uncertainty(values, entry.get("error_key", ""))
@@ -579,7 +585,7 @@ class PlotPointsCommand(CommandPlugin):
                 # (e.g. user stop requested).
                 return
             self.plot_ensure_x_axis.emit(x_axis, _axis_label(self.x_key, x_expr))
-            self.plot_ensure_y_axis.emit(y_axis, _axis_label(y_key, y_expr))
+            self.plot_ensure_y_axis.emit(y_axis, y_label)
             handled = (
                 self._submit_plot_operation(
                     xy_update(
@@ -589,7 +595,7 @@ class PlotPointsCommand(CommandPlugin):
                         x_error=[x_error] if x_error is not None else None,
                         y_error=[y_error] if y_error is not None else None,
                         x_label=_axis_label(self.x_key, x_expr),
-                        y_label=_axis_label(y_key, y_expr),
+                        y_label=y_label,
                         x_axis=x_axis,
                         y_axis=y_axis,
                         style=_entry_style_dict(entry),

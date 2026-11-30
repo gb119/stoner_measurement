@@ -1,4 +1,45 @@
 # Testing Restructure Plan
+## 2026-11-30: Plot Points custom Y-axis labels
+
+- Plot Points now sends its configured Y label as axis metadata on both signal
+  and plot-service paths, preserving catalogue units unless explicitly supplied
+  in the label. Blank labels fall back to catalogue metadata and a valid trace ID.
+- Extended existing command tests for custom/default axes, explicit units,
+  automatic and blank labels, and repeated points on a real PlotWidget.
+  No tests moved or removed.
+- Checked Plot Trace simple, advanced, custom-axis and transpose metadata paths;
+  no equivalent custom-label omission was found. Its existing tests remain.
+- All 136 Plot Points / Plot Trace tests passed with Conda Python 3.14.10 and
+  offscreen PyQt5. Targeted Ruff and whitespace checks passed.
+
+## 2026-11-30: SCPI reset error-queue recovery
+
+- Shared status-aware SCPI resets drain queued errors before and after *RST,
+  logging each at ERROR level. The 6221 retains its 500 ms delay; the 2182A
+  drains before each existing *CLS. Checks are restored even after failure.
+- Error-queue queries temporarily suppress low-level status rejection so GPIB
+  STB 4 cannot prevent reading SYST:ERR?. Ordinary command failures still raise.
+- Added fake-VISA tests using the real GPIB transport for old/reset-time errors,
+  both automatic-check modes, malformed replies, bounded draining, I/O failures
+  and restored normal rejection. No tests moved or removed.
+- All 1,274 instrument and 6221 trace-workflow tests passed with Conda Python
+  3.14.10 / offscreen PyQt5. Targeted Ruff and whitespace checks passed.
+- Evidence: [6220/6221 Reference Manual, section 11, Clearing registers and queues](https://download.tek.com/manual/622x-901-01%20%28C%20-%20Oct%202008%29%28Ref%29.pdf)
+  documents that *RST leaves queues intact and *CLS clears the error queue.
+  Bench validation of real reset/error timing remains outstanding.
+
+## 2026-11-30: Shared scan stability timeouts
+
+- Moved timeout persistence, expression evaluation and the Settings editor to
+  StateScanPlugin. Magnet and temperature default to 20 minutes; the other
+  seven built-in scans default to one minute. Temperature retains its saved key.
+- Added test_scan_timeouts.py for every built-in scan's defaults, legacy restore,
+  editor and expression round-trip, plus per-point evaluation and actual expiry.
+  Updated temperature's UI test to manage all pages. No tests moved or removed.
+- Conda/offscreen Python 3.14.10 / PyQt5: 214 tests passed across unit state
+  plugins, Keithley 2400 point scans and controller state commands. Targeted
+  Ruff and whitespace checks passed. Physical controllers were not exercised.
+
 ## 2026-11-30: Lock-in configuration overload recovery
 
 - Replaced the single overload retry with up to ten wait/check/clear/recheck

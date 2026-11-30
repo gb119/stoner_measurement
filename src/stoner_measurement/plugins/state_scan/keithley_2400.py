@@ -308,23 +308,6 @@ class Keithley2400PointScanPlugin(StateScanPlugin):
         """
         return "V" if self._source_mode is SweepSourceMode.VOLTAGE else "A"
 
-    @property
-    def settle_timeout(self) -> float:
-        """Return a practical timeout for externally triggered point acquisition.
-
-        Returns:
-            (float):
-                A timeout in seconds based on configured delays, with a
-                conservative minimum.
-        """
-        return max(
-            10.0,
-            self.eval_float(self._source_delay)
-            + self.eval_float(self._trigger_delay)
-            + self.eval_float(self._timer_interval)
-            + 5.0,
-        )
-
     def connect(self) -> None:
         """Open the SMU connection and verify its identity.
 

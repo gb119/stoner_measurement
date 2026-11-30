@@ -100,7 +100,9 @@ class Keithley6221(CurrentSource):
     def reset(self) -> None:
         """Send the standard IEEE 488.2 reset command (``*RST``).
 
-        Instruments that do not support ``*RST`` should override this method.
+        Wait 500 ms after the command. The shared SCPI reset path drains and
+        logs queued errors before and after reset without discarding them via
+        ``*CLS``. Normal status checks resume after recovery.
 
         Raises:
             ConnectionError:
@@ -118,7 +120,7 @@ class Keithley6221(CurrentSource):
             [b'*RST\\n']
             >>> instr.disconnect()
         """
-        self.write("*RST", slow=500)
+        super().reset(slow=500)
 
     def state(self)->_K6221_STATE:
         """Determine the state of the 6221 through status queries."""

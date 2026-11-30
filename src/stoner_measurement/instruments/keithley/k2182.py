@@ -85,6 +85,8 @@ class Keithley2182A(KeithleyScpiDataFormatMixin, Nanovoltmeter):
         ``*CLS`` from clearing the condition. The sequence follows the 2182A
         manual: clear status, issue ``*RST;*OPC?``, verify completion, and
         clear any reset-time events before restoring normal error checking.
+        Available queued errors are drained and logged at ERROR level before
+        each clear so their diagnostics are preserved.
 
         Raises:
             ConnectionError:
@@ -109,6 +111,7 @@ class Keithley2182A(KeithleyScpiDataFormatMixin, Nanovoltmeter):
                     # error queue and may take long enough to require *OPC?.
                     # Clear stale status first, wait for reset completion,
                     # then clear reset-time events before normal checked I/O.
+                    self._drain_reset_errors_if_available()
                     self.write("*CLS")
                     response = self.query("*RST;*OPC?", slow=500)
                     if response not in {"1", "+1"}:
@@ -116,6 +119,7 @@ class Keithley2182A(KeithleyScpiDataFormatMixin, Nanovoltmeter):
                             "Unexpected operation-complete response after "
                             f"2182A reset: {response!r}"
                         )
+                    self._drain_reset_errors_if_available()
                     self.write("*CLS")
             finally:
                 self.auto_check_errors = auto_check_errors

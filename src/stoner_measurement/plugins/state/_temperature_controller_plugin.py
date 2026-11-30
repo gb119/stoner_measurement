@@ -28,7 +28,6 @@ from stoner_measurement.ui.temperature_selectors import (
     parse_selection,
     selection_text,
 )
-from stoner_measurement.ui.widgets import SISpinBox
 
 if TYPE_CHECKING:
     from stoner_measurement.temperature_control.types import TemperatureEngineState
@@ -248,24 +247,6 @@ class _TemperatureControllerSettingsWidget(QWidget):
 
         self._loop_selector = TemperatureLoopSelector(self._plugin, self)
         form.addRow("Control loop:", self._loop_selector)
-
-        if hasattr(self._plugin, "settle_timeout_minutes"):
-            self._settle_timeout_spin = SISpinBox(self, allow_expressions=True)
-            self._settle_timeout_spin.setObjectName("temperature_settle_timeout_minutes")
-            self._settle_timeout_spin.setOpts(
-                bounds=(0.1, 1.0e6), decimals=3, step=1.0, suffix="min"
-            )
-            self._settle_timeout_spin.setValue(self._plugin.settle_timeout_minutes)
-            self._settle_timeout_spin.setToolTip(
-                "Maximum time to wait for the selected loop to satisfy the "
-                "temperature stability criteria before the scan continues. "
-                "Numbers are minutes; expressions are evaluated separately "
-                "at each temperature point."
-            )
-            self._settle_timeout_spin.sigValueChanged.connect(
-                lambda spin: setattr(self._plugin, "settle_timeout_minutes", spin.value())
-            )
-            form.addRow("Stability timeout:", self._settle_timeout_spin)
 
         self._sensor_edit = QLineEdit(
             ""

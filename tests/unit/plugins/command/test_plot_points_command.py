@@ -130,9 +130,7 @@ class TestPlotPointsCommand:
         command.y_entries = [{"key": "p:y", "label": "Y", "y_axis": "left"}]
         widget = managed_qt_widget(command.config_widget())
 
-        engine.values_catalog_changed.emit(
-            {"p:x": "p_x", "p:y": "p_y", "p:new": "p_new"}
-        )
+        engine.values_catalog_changed.emit({"p:x": "p_x", "p:y": "p_y", "p:new": "p_new"})
         qapp.processEvents()
 
         x_combo = widget.findChild(QComboBox, "plot_points_x_value")
@@ -342,7 +340,7 @@ class TestPlotPointsCommand:
 
         command.execute()
 
-        assert ensured_axes == [("left", AxisLabel("y0")), ("temp", AxisLabel("y1"))]
+        assert ensured_axes == [("left", AxisLabel("Series 0")), ("temp", AxisLabel("Series 1"))]
         assert assigned_trace_axes == [("Series 0", "freq", "left"), ("Series 1", "freq", "temp")]
 
     def test_execute_passes_catalogue_units_to_axis_labels(self, qapp, engine):
@@ -363,7 +361,7 @@ class TestPlotPointsCommand:
         command.execute()
 
         assert x_axes == [("bottom", AxisLabel("Current", "A"))]
-        assert y_axes == [("left", AxisLabel("Voltage", "V"))]
+        assert y_axes == [("left", AxisLabel("Reading", "V"))]
 
     def test_execute_skips_missing_x_key(self, qapp, engine):
         command = PlotPointsCommand()
@@ -762,7 +760,6 @@ class TestPlotPointsCommand:
         assert len(spinboxes) >= 2
 
 
-
 @pytest.mark.parametrize("form", ["polar", "xyz"])
 def test_additional_points_preserve_display_failures(qapp, engine, monkeypatch, form):
     from stoner_measurement.plugins.command import plot_forms, polar_forms
@@ -802,6 +799,56 @@ def test_additional_points_preserve_keyboard_interrupt(qapp, engine, monkeypatch
     monkeypatch.setattr(points, "eval", interrupt)
     with pytest.raises(KeyboardInterrupt):
         points.execute()
+
+
+@pytest.mark.parametrize("axis", ["left", "custom_y"])
+@pytest.mark.parametrize(
+    "custom,expected",
+    [
+        ("Sample voltage", AxisLabel("Sample voltage", "V")),
+        ("Sample voltage (mV)", AxisLabel("Sample voltage", "mV")),
+        ("Voltage (V)", AxisLabel("Voltage", "V")),
+        ("", AxisLabel("Voltage", "V")),
+    ],
+)
+def test_custom_y_label_reaches_signals_and_plot_client(
+    qapp, engine, monkeypatch, axis, custom, expected
+):
+    command = PlotPointsCommand()
+    engine.add_plugin("points", command)
+    engine._namespace["_values"] = {
+        "p:x": "1.0",
+        "p:Voltage": ValueCatalogEntry("2.0", "V"),
+    }
+    command.x_key = "p:x"
+    command.y_entries = [{"key": "p:Voltage", "label": custom, "y_axis": axis}]
+    operations = []
+    labels = []
+    command.plot_ensure_y_axis.connect(lambda name, label: labels.append((name, label)))
+    monkeypatch.setattr(command, "_wait_for_plot_ready", lambda **_: True)
+    monkeypatch.setattr(command, "_submit_plot_operation", lambda op: operations.append(op) or True)
+    engine.plot_client = object()
+    try:
+        command.execute()
+    finally:
+        engine.plot_client = None
+    assert labels == [(axis, expected)]
+    metadata = operations[0].data.metadata["y"]
+    assert (metadata.name, metadata.unit) == (expected.label, expected.unit)
+
+
+def test_custom_y_label_is_displayed_on_repeated_points(qapp, engine, managed_qt_widget):
+    widget = managed_qt_widget(PlotWidget())
+    engine.plot_widget = widget
+    command = PlotPointsCommand()
+    engine.add_plugin("points", command)
+    engine._namespace["_values"] = {"p:x": "1.0", "p:y": ValueCatalogEntry("2.0", "V")}
+    command.x_key = "p:x"
+    command.y_entries = [{"key": "p:y", "label": "Sample voltage", "y_axis": "sample"}]
+    command.execute()
+    command.execute()
+    assert widget._axis_items["sample"].axis_label == AxisLabel("Sample voltage", "V")
+    assert widget.y_data("Sample voltage") == [2.0, 2.0]
 
 
 if __name__ == "__main__":

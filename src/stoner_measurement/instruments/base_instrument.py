@@ -17,6 +17,7 @@ from stoner_measurement.display_names import class_display_name
 from stoner_measurement.instruments.errors import InstrumentError
 from stoner_measurement.instruments.lock_registry import get_instrument_lock
 from stoner_measurement.instruments.protocol.ieee488 import parse_ieee_block
+from stoner_measurement.instruments.protocol.scpi import ScpiProtocol
 
 if TYPE_CHECKING:
     from stoner_measurement.instruments.protocol.base import BaseProtocol
@@ -573,9 +574,35 @@ class BaseInstrument(ABC):
         if error_query is None:
             return ""
         payload = self.protocol.format_query(error_query)
-        self.transport.write(_coerce_to_bytes(payload))
-        raw = self.transport.read()
+        # Reading the queue must be possible while Error Available is set.
+        with self.transport.suppress_status_error_check():
+            self.transport.write(_coerce_to_bytes(payload))
+            raw = self.transport.read()
         return self.protocol.parse_response(raw, command=error_query)
+
+    def _drain_reset_errors_if_available(self) -> None:
+        """Log SCPI errors during reset, failing if the queue cannot be drained."""
+        if not isinstance(self.protocol, ScpiProtocol):
+            return
+        status = self.transport.read_status_byte()
+        mask = getattr(self.protocol, "status_error_mask", _IEEE488_ESB_BIT)
+        if status is None or mask is None or not status & mask:
+            return
+        # The 6221 queue holds 20 entries; leave room for larger SCPI queues,
+        # with an extra poll to confirm that the final entry was consumed.
+        for _ in range(65):
+            response = self._query_error_queue_once()
+            try:
+                self.protocol.check_error(response)
+            except InstrumentError as exc:
+                if exc.error_code == 0:
+                    return
+                if exc.error_code is None:
+                    raise
+                self._comms_logger.error("%s reset drained queued error: %s", type(self).__name__, exc)
+            else:
+                return
+        raise InstrumentError("SCPI error queue did not clear during reset after 65 polls")
 
     def _clear_error_queue(self, *, max_entries: int = 16) -> None:
         """Drain protocol error queue entries, logging each cleared error.
@@ -678,10 +705,18 @@ class BaseInstrument(ABC):
         """
         return self.query("*IDN?")
 
-    def reset(self) -> None:
+    def reset(self, *, slow: int | None = None) -> None:
         """Send the standard IEEE 488.2 reset command (``*RST``).
 
         Instruments that do not support ``*RST`` should override this method.
+        On status-aware SCPI links, queued errors are drained and logged at
+        ERROR level before and after reset. Status rejection is suspended only
+        for this locked recovery transaction; I/O and queue-drain failures
+        still propagate. No clear command is added implicitly.
+
+        Keyword Parameters:
+            slow (int | None):
+                Optional post-command delay in milliseconds.
 
         Raises:
             ConnectionError:
@@ -699,7 +734,23 @@ class BaseInstrument(ABC):
             [b'*RST\\n']
             >>> instr.disconnect()
         """
-        self.write("*RST")
+        if not isinstance(self.protocol, ScpiProtocol):
+            self.write("*RST", slow=slow)
+            return
+        with self._lock:
+            if self.transport.read_status_byte() is None:
+                # Preserve the existing polling policy on non-status-aware links.
+                self.write("*RST", slow=slow)
+                return
+            auto_check_errors = self.auto_check_errors
+            self.auto_check_errors = False
+            try:
+                with self.transport.suppress_status_error_check():
+                    self._drain_reset_errors_if_available()
+                    self.write("*RST", slow=slow)
+                    self._drain_reset_errors_if_available()
+            finally:
+                self.auto_check_errors = auto_check_errors
         
     def clear(self):
         """Send the IEEE 488.2 ``*CLS`` command."""

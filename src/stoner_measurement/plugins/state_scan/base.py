@@ -43,6 +43,7 @@ from stoner_measurement.scan import (
     RampScanGenerator,
     SteppedScanGenerator,
 )
+from stoner_measurement.ui.widgets import SISpinBox
 
 
 class _StateScanTabContainer(QWidget):
@@ -100,7 +101,9 @@ class _StateScanPage(QWidget):
         header_form = QFormLayout()
 
         name_edit = QLineEdit(plugin.instance_name)
-        name_edit.setToolTip("Python variable name used to access this plugin in the sequence engine")
+        name_edit.setToolTip(
+            "Python variable name used to access this plugin in the sequence engine"
+        )
         comment_edit = QLineEdit(plugin.comment)
         comment_edit.setToolTip("Optional short note shown alongside this step in the sequence.")
 
@@ -127,9 +130,7 @@ class _StateScanPage(QWidget):
 
         comment_changed_signal = getattr(plugin, "comment_changed", None)
         if comment_changed_signal is not None:
-            comment_changed_signal.connect(
-                lambda _old, _new: comment_edit.setText(plugin.comment)
-            )
+            comment_changed_signal.connect(lambda _old, _new: comment_edit.setText(plugin.comment))
 
         if len(type(plugin)._scan_generator_classes) > 1:
             self._add_generator_combo(plugin, header_form)
@@ -245,7 +246,9 @@ class _StateScanDataPage(QWidget):
             plugin.clear_on_start = bool(state)
 
         def _apply_collect_filter() -> None:
-            plugin.collect_filter = collect_filter_edit.text().strip() or f"{plugin.instance_name}.meas_flag"
+            plugin.collect_filter = (
+                collect_filter_edit.text().strip() or f"{plugin.instance_name}.meas_flag"
+            )
 
         def _apply_clear_filter() -> None:
             plugin.clear_filter = clear_filter_edit.text().strip() or "True"
@@ -299,6 +302,13 @@ class StateScanPlugin(StatePlugin):
       :class:`~stoner_measurement.plugins.state.base.StatePlugin`.
 
     Attributes:
+        settle_timeout_minutes (float | str):
+            Maximum wait at each target before running child steps anyway,
+            in minutes or as an expression evaluated at each point. Defaults
+            to one minute; magnet and temperature scans default to 20 minutes.
+            The Settings tab provides the shared Stability timeout editor.
+        timed_out (bool):
+            Whether the latest target wait expired before settling.
         _scan_generator_class (type[BaseScanGenerator]):
             Default scan generator class instantiated in :meth:`__init__`.
         _scan_generator_classes (list[type[BaseScanGenerator]]):
@@ -348,11 +358,13 @@ class StateScanPlugin(StatePlugin):
     ]
 
     scan_generator_changed = pyqtSignal()
+    _default_settle_timeout_minutes: ClassVar[float] = 1.0
 
     def __init__(self, parent: QObject | None = None) -> None:
         """Initialise the Qt object hierarchy and create the built-in scan generator."""
         super().__init__(parent)
         self.timed_out: bool = False
+        self.settle_timeout_minutes: float | str = self._default_settle_timeout_minutes
         self.scan_generator: BaseScanGenerator = self._scan_generator_class(parent=self)
 
     def default_measure_condition_step(self):
@@ -412,6 +424,7 @@ class StateScanPlugin(StatePlugin):
         """
         data = super().to_json()
         data["scan_generator"] = self.scan_generator.to_json()
+        data["settle_timeout_minutes"] = self.settle_timeout_minutes
         return data
 
     def _restore_from_json(self, data: dict[str, Any]) -> None:
@@ -422,6 +435,9 @@ class StateScanPlugin(StatePlugin):
                 Serialised plugin dict as produced by :meth:`to_json`.
         """
         super()._restore_from_json(data)
+        value = data.get("settle_timeout_minutes", self.settle_timeout_minutes)
+        if isinstance(value, (int, float, str)):
+            self.settle_timeout_minutes = value
         if "scan_generator" in data:
             gen = BaseScanGenerator.from_json(data["scan_generator"], parent=self)
             self.scan_generator = gen
@@ -515,7 +531,26 @@ class StateScanPlugin(StatePlugin):
             ("Data", _StateScanDataPage(self)),
         ]
 
-        settings_widget: QWidget = self._plugin_config_tabs() or QWidget()
+        settings_widget = QWidget()
+        settings_layout = QVBoxLayout(settings_widget)
+        timeout_form = QFormLayout()
+        timeout_spin = SISpinBox(settings_widget, allow_expressions=True)
+        timeout_spin.setObjectName("scan_settle_timeout_minutes")
+        timeout_spin.setOpts(bounds=(0.1, 1.0e6), decimals=3, step=1.0, suffix="min")
+        timeout_spin.setValue(self.settle_timeout_minutes)
+        timeout_spin.setToolTip(
+            "Maximum time to reach the target and settle before running child steps anyway. "
+            "Numbers are minutes; expressions are evaluated at each scan point."
+        )
+        timeout_spin.sigValueChanged.connect(
+            lambda spin: setattr(self, "settle_timeout_minutes", spin.value())
+        )
+        timeout_form.addRow("Stability timeout:", timeout_spin)
+        settings_layout.addLayout(timeout_form)
+        plugin_settings = self._plugin_config_tabs()
+        if plugin_settings is not None:
+            settings_layout.addWidget(plugin_settings, 0, Qt.AlignmentFlag.AlignTop)
+        settings_layout.addStretch()
         tabs.append(("Settings", settings_widget))
 
         about_tab = self._make_about_tab()
@@ -624,13 +659,17 @@ class StateScanPlugin(StatePlugin):
 
     @property
     def settle_timeout(self) -> float:
-        """Maximum time in seconds to wait for the state to reach its target.
+        """Resolve the per-point stability timeout from the setting in minutes.
 
         Returns:
             (float):
-                Timeout in seconds; default ``60.0``.
+                Timeout in seconds, with a minimum of six seconds. Defaults to
+                60 seconds, or 20 minutes for magnet and temperature scans.
         """
-        return 60.0
+        minutes = self.eval_float(self.settle_timeout_minutes)
+        if not math.isfinite(minutes):
+            raise ValueError("Stability timeout must be finite.")
+        return 60.0 * max(0.1, minutes)
 
     def ramp_to(self, value: float, poll_interval: float = 0.5) -> None:
         """Command hardware to *value* and block until settled or timed out.
@@ -690,7 +729,9 @@ class StateScanPlugin(StatePlugin):
         while True:
             if controller is not None and hasattr(controller, "get_engine_state"):
                 raise_for_controller_failure(
-                    controller.get_engine_state(), self.state_name, getattr(self, "controller_id", None)
+                    controller.get_engine_state(),
+                    self.state_name,
+                    getattr(self, "controller_id", None),
                 )
             if self.is_at_target():
                 break

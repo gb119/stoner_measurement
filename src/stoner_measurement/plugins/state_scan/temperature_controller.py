@@ -84,10 +84,11 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
             temperature_controller_scan.timed_out
     """
 
+    _default_settle_timeout_minutes = 20.0
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._init_temperature_controller_plugin()
-        self.settle_timeout_minutes: float | str = 20.0
 
     @property
     def name(self) -> str:
@@ -101,21 +102,11 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
     def units(self) -> str:
         return "K"
 
-    @property
-    def settle_timeout(self) -> float:
-        """Return the configured stability timeout in seconds."""
-        return 60.0 * max(0.1, self.eval_float(self.settle_timeout_minutes))
-
     def to_json(self) -> dict[str, object]:
         data = super().to_json()
         data.update(self._temperature_settings_to_json())
-        data["settle_timeout_minutes"] = self.settle_timeout_minutes
         return data
 
     def _restore_from_json(self, data: dict[str, object]) -> None:
         super()._restore_from_json(data)
         self._restore_temperature_settings(data)
-        if "settle_timeout_minutes" in data:
-            value = data["settle_timeout_minutes"]
-            if isinstance(value, (int, float, str)):
-                self.settle_timeout_minutes = value
