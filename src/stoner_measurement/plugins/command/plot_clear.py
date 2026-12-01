@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from qtpy.QtWidgets import QLabel, QWidget
+from qtpy.QtWidgets import QVBoxLayout, QWidget
 
 from stoner_measurement.core.plotting.contracts import ClearPlot
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.qt_compat import pyqtSignal
+from stoner_measurement.ui.widgets import WrappingLabel
 
 if TYPE_CHECKING:
     from stoner_measurement.core.sequence_engine import SequenceEngine
@@ -210,9 +211,12 @@ class PlotClearCommand(CommandPlugin):
             True
         """
         widget = QWidget(parent)
-        label = QLabel(
-            "<i>No configuration required.  When executed, all traces are removed from the plot window.</i>",
-            widget,
+        layout = QVBoxLayout(widget)
+        layout.addWidget(
+            WrappingLabel(
+                "<i>No configuration required.  When executed, all traces are removed from the plot window.</i>",
+                widget,
+            )
         )
-        label.setWordWrap(True)
+        layout.addStretch()
         return widget

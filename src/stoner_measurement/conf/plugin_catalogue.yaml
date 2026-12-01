@@ -37,6 +37,8 @@ items:
     label: Run Again
   - plugin: evaluate_expression
     label: Evaluate Expression
+  - plugin: wait
+    label: Wait
   - plugin: wait_until
     label: Wait Until
   - plugin: if_command

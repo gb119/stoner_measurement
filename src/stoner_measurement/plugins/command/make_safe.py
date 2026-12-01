@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from qtpy.QtWidgets import QCheckBox, QFormLayout, QLabel, QWidget
+from qtpy.QtWidgets import QCheckBox, QFormLayout, QWidget
 
 from stoner_measurement.core.controller_polling import raise_for_controller_failure
 from stoner_measurement.instruments.motor_controller import MotorMoveDirection
@@ -14,6 +14,7 @@ from stoner_measurement.magnet_control.engine import MagnetControllerEngine
 from stoner_measurement.motor_control.engine import MotorControllerEngine
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
+from stoner_measurement.ui.widgets import WrappingLabel
 
 
 class MakeSafeCommand(CommandPlugin):
@@ -186,7 +187,7 @@ class MakeSafeCommand(CommandPlugin):
             check.toggled.connect(lambda checked, attr=attribute: setattr(self, attr, checked))
             layout.addRow(f"{label}:", check)
         layout.addRow(
-            QLabel(
+            WrappingLabel(
                 "<i>Always make safe also runs this command at the start of the generated script's finally block.</i>",
                 widget,
             )

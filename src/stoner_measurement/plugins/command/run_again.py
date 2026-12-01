@@ -5,10 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from qtpy.QtWidgets import QCheckBox, QComboBox, QFormLayout, QLabel, QWidget
+from qtpy.QtWidgets import QCheckBox, QComboBox, QFormLayout, QWidget
 
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.command.base import CommandPlugin
+from stoner_measurement.ui.widgets import WrappingLabel
 
 
 class RunAgainCommand(CommandPlugin):
@@ -176,7 +177,7 @@ class _RunAgainWidget(QWidget):
         layout.addRow("Reconnect and configure:", self._reconnect_check)
 
         layout.addRow(
-            QLabel(
+            WrappingLabel(
                 "<i>The selected step's current configuration is reused.</i>",
                 self,
             )

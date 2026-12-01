@@ -11,10 +11,11 @@ from __future__ import annotations
 from typing import Any
 
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QFormLayout, QLabel, QLineEdit, QMessageBox, QWidget
+from qtpy.QtWidgets import QFormLayout, QLineEdit, QMessageBox, QWidget
 
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.qt_compat import pyqtSignal
+from stoner_measurement.ui.widgets import WrappingLabel
 
 
 class AlertCommand(CommandPlugin):
@@ -201,7 +202,7 @@ class AlertCommand(CommandPlugin):
         message_edit.editingFinished.connect(_apply)
         layout.addRow("Message expression:", message_edit)
         layout.addRow(
-            QLabel(
+            WrappingLabel(
                 "<i>Expression is evaluated at runtime in the sequence "
                 "engine namespace.  Result is shown in the alert dialog.</i>",
                 widget,

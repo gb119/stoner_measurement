@@ -74,6 +74,7 @@ from stoner_measurement.ui.trace_plot_style import (
     choose_trace_colour,
     trace_style_dict,
 )
+from stoner_measurement.ui.widgets import WrappingLabel
 
 if TYPE_CHECKING:
     from stoner_measurement.core.sequence_engine import SequenceEngine
@@ -946,12 +947,11 @@ class PlotTraceCommand(CommandPlugin):
         layout.addRow("Title expression:", title_edit)
         layout.addRow("X axis:", x_axis_combo)
         layout.addRow("Y axis:", y_axis_combo)
-        advanced_help = QLabel(
+        advanced_help = WrappingLabel(
             "<i>In advanced mode, x/y data and title expressions are "
             "evaluated at runtime in the engine namespace.</i>",
             widget,
         )
-        advanced_help.setWordWrap(True)
         layout.addRow(advanced_help)
         layout.addRow(QLabel("<b>Format (optional):</b>", widget))
         add_trace_style_controls(layout, self, choose_colour=self._choose_colour)

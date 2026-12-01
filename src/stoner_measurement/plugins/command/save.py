@@ -25,7 +25,6 @@ from qtpy.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QPushButton,
     QScrollArea,
@@ -40,6 +39,7 @@ from stoner_measurement.plugins.trace_catalog_ui import (
     bind_trace_catalog_updates,
     remap_catalog_text,
 )
+from stoner_measurement.ui.widgets import WrappingLabel
 
 #: Regex matching the start of a Python string literal (with optional prefix).
 _STRING_EXPR_RE = re.compile(r'^(?P<leading>\s*)(?P<prefix>[fFrRbBuU]*)(?P<quote>["\'])')
@@ -1151,7 +1151,7 @@ class SaveCommand(CommandPlugin):
                     )
                     traces_layout.addWidget(checkbox)
             else:
-                traces_layout.addWidget(QLabel("<i>No traces available.</i>", traces_container))
+                traces_layout.addWidget(WrappingLabel("<i>No traces available.</i>", traces_container))
             traces_layout.addStretch()
 
         traces_catalog: dict[str, str] = self.engine_namespace.get("_traces", {})

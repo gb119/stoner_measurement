@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from qtpy.QtWidgets import QFormLayout, QLabel, QLineEdit, QWidget
+from qtpy.QtWidgets import QFormLayout, QLineEdit, QWidget
 
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.qt_compat import pyqtSignal
+from stoner_measurement.ui.widgets import WrappingLabel
 
 if TYPE_CHECKING:
     from stoner_measurement.core.sequence_engine import SequenceEngine
@@ -268,7 +269,7 @@ class StatusCommand(CommandPlugin):
         status_edit.editingFinished.connect(_apply)
         layout.addRow("Status expression:", status_edit)
         layout.addRow(
-            QLabel(
+            WrappingLabel(
                 "<i>Expression is evaluated at runtime in the sequence "
                 "engine namespace.  Result is sent to the status bar.</i>",
                 widget,

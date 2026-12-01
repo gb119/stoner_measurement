@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any
 
 import asteval
 from qtpy.QtCore import QObject
-from qtpy.QtWidgets import QFormLayout, QLabel, QLineEdit, QTextBrowser, QWidget
+from qtpy.QtWidgets import QFormLayout, QLineEdit, QTextBrowser, QWidget
 
 from stoner_measurement.core.plugin_outputs import (
     PluginOutputs,
@@ -47,6 +47,7 @@ from stoner_measurement.core.plugin_outputs import (
 )
 from stoner_measurement.plugins.plugin_config import load_plugin_config
 from stoner_measurement.ui.theme import validation_error_lineedit_stylesheet
+from stoner_measurement.ui.widgets.wrapping_label import WrappingLabel
 
 if TYPE_CHECKING:
     from stoner_measurement.core.sequence_engine import SequenceEngine
@@ -1235,9 +1236,7 @@ class BasePlugin(ABC):
             >>> widget is not None
             True
         """
-        label = QLabel(f"<i>No configuration available for <b>{self.name}</b></i>")
-        label.setParent(parent)
-        return label
+        return WrappingLabel(f"<i>No configuration available for <b>{self.name}</b></i>", parent)
 
     def _about_html(self) -> str | None:
         """Return HTML generated from the concrete class docstring for the *About* tab.

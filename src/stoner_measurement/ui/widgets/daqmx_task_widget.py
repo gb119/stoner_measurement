@@ -27,6 +27,7 @@ from qtpy.QtWidgets import (
 from stoner_measurement.qt_compat import pyqtSignal
 from stoner_measurement.ui.widgets.si_combo_box import SIComboBox
 from stoner_measurement.ui.widgets.si_spinbox import SISpinBox
+from stoner_measurement.ui.widgets.wrapping_label import WrappingLabel
 
 
 class DaqmxTaskKind(StrEnum):
@@ -404,8 +405,7 @@ class DaqmxTaskDefinitionWidget(QWidget):
         self.pages.addWidget(self._build_saved_task_page())
         layout.addWidget(self.pages)
 
-        self.status_label = QLabel("Select Refresh to discover NI-DAQmx resources.", self)
-        self.status_label.setWordWrap(True)
+        self.status_label = WrappingLabel("Select Refresh to discover NI-DAQmx resources.", self)
         layout.addWidget(self.status_label)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         layout.activate()

@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from qtpy.QtWidgets import QFormLayout, QLabel, QLineEdit, QWidget
+from qtpy.QtWidgets import QFormLayout, QLineEdit, QWidget
 
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.pressure_control.engine import PressureControllerEngine
+from stoner_measurement.ui.widgets import WrappingLabel
 
 
 class PressureGaugeChannelCommand(CommandPlugin):
@@ -84,7 +85,7 @@ class PressureGaugeChannelCommand(CommandPlugin):
         layout.addRow("Channel expression:", channel_edit)
         layout.addRow("Enabled expression:", enabled_edit)
         layout.addRow(
-            QLabel(
+            WrappingLabel(
                 "<i>Expressions are evaluated when the command runs, so you can drive them from script variables.</i>",
                 widget,
             )

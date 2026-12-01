@@ -36,7 +36,7 @@ from stoner_measurement.core.plotting.regrid import regrid_trace
 from stoner_measurement.core.plotting.surfaces import prepare_surface
 from stoner_measurement.plugins.trace_catalog_ui import trace_channel_items
 from stoner_measurement.qt_compat import pyqtSlot
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import SISpinBox, WrappingLabel
 
 FORM_NAMES = {
     "xy": "XY",
@@ -462,8 +462,7 @@ class PlotFormPanel(QWidget):
         form_layout = QFormLayout()
         form_layout.addRow("Plot form:", self.forms)
         layout.addLayout(form_layout)
-        self.status = QLabel(self)
-        self.status.setWordWrap(True)
+        self.status = WrappingLabel(parent=self)
         layout.addWidget(self.status)
         self.options = QWidget(self)
         self.fields = QFormLayout(self.options)

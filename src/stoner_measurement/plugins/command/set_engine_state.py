@@ -7,12 +7,12 @@ import time
 from abc import abstractmethod
 from typing import Any
 
-from qtpy.QtWidgets import QFormLayout, QLabel, QLineEdit, QWidget
+from qtpy.QtWidgets import QFormLayout, QLineEdit, QWidget
 
 from stoner_measurement.core.controller_polling import raise_for_controller_failure
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.plugins.command.base import CommandPlugin
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import SISpinBox, WrappingLabel
 
 
 class SetEngineStateCommand(CommandPlugin):
@@ -179,7 +179,7 @@ class SetEngineStateCommand(CommandPlugin):
         )
         layout.addRow("Wait expression:", wait)
         layout.addRow(
-            QLabel(
+            WrappingLabel(
                 "<i>The final fresh engine state is published as this command's scalar outputs.</i>",
                 widget,
             )

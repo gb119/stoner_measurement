@@ -5,12 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from qtpy.QtWidgets import QCheckBox, QComboBox, QFormLayout, QLabel, QLineEdit, QWidget
+from qtpy.QtWidgets import QCheckBox, QComboBox, QFormLayout, QLineEdit, QWidget
 
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.plugins.state_scan.base import StateScanPlugin
 from stoner_measurement.plugins.trace.base import TracePlugin
 from stoner_measurement.scan.function_generator import FunctionScanGenerator, WaveformType
+from stoner_measurement.ui.widgets import WrappingLabel
 
 _NUMERIC_PARAMETERS = ("amplitude", "offset", "periods", "exponent", "phase")
 
@@ -260,7 +261,7 @@ class _EditFunctionScanWidget(QWidget):
         layout.addRow("Reconfigure scan plugin after editing:", self._reconfigure_check)
 
         layout.addRow(
-            QLabel(
+            WrappingLabel(
                 "<i>Blank fields retain the current generator setting. Non-blank fields are "
                 "evaluated when this command runs.</i>",
                 self,

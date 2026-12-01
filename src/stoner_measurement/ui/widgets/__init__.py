@@ -54,6 +54,7 @@ from stoner_measurement.ui.widgets.visa_resource_widget import (
     VisaResourceStatus,
     list_visa_resources,
 )
+from stoner_measurement.ui.widgets.wrapping_label import WrappingLabel
 
 __all__ = [
     "FILTER_ALL",
@@ -87,6 +88,7 @@ __all__ = [
     "SIComboBox",
     "SISpinBox",
     "StatusLineEdit",
+    "WrappingLabel",
     "load_connection_preferences",
     "restore_connection_address",
     "restore_preferred_address",

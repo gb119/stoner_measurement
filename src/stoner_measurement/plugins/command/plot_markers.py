@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from qtpy.QtWidgets import QFormLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QFormLayout, QLineEdit, QVBoxLayout, QWidget
 
 from stoner_measurement.core.plotting.contracts import AddMarker, RemoveMarkers
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.qt_compat import pyqtSignal
+from stoner_measurement.ui.widgets import WrappingLabel
 
 if TYPE_CHECKING:
     from stoner_measurement.core.sequence_engine import SequenceEngine
@@ -135,11 +136,10 @@ class AddPlotMarkerCommand(CommandPlugin):
             edit.textChanged.connect(lambda text, attr=attribute: setattr(self, attr, text))
             form.addRow(title, edit)
         layout.addLayout(form)
-        note = QLabel(
+        note = WrappingLabel(
             "<i>All fields are evaluated at runtime. Leave Label blank to use the default coordinate label.</i>",
             widget,
         )
-        note.setWordWrap(True)
         layout.addWidget(note)
         layout.addStretch()
         return widget
@@ -227,11 +227,10 @@ class RemovePlotMarkersCommand(CommandPlugin):
         """Return the informational configuration page."""
         widget = QWidget(parent)
         layout = QVBoxLayout(widget)
-        label = QLabel(
+        label = WrappingLabel(
             "<i>No configuration required. When executed, all data markers are removed; plot traces are unchanged.</i>",
             widget,
         )
-        label.setWordWrap(True)
         layout.addWidget(label)
         layout.addStretch()
         return widget

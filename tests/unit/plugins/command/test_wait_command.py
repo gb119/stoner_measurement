@@ -48,6 +48,28 @@ class TestWaitCommand:
         widget = WaitCommand().config_widget()
         assert len(widget.findChildren(SISpinBox)) == 1
 
+    def test_delay_hint_wraps_without_widening_tab(self, qapp, managed_plugin_config_tabs):
+        from qtpy.QtWidgets import QLabel
+
+        page = dict(managed_plugin_config_tabs(WaitCommand()))["General"]
+        hint = next(
+            label for label in page.findChildren(QLabel) if "sleep duration" in label.text()
+        )
+        minimum_width = page.minimumSizeHint().width()
+        preferred_width = page.sizeHint().width()
+
+        hint.hide()
+        assert page.minimumSizeHint().width() == minimum_width
+        assert page.sizeHint().width() == preferred_width
+        hint.show()
+
+        page.resize(minimum_width, 400)
+        page.show()
+        qapp.processEvents()
+        wrapped_height = hint.heightForWidth(hint.width())
+        assert wrapped_height > hint.fontMetrics().height()
+        assert hint.height() >= wrapped_height
+
     def test_config_widget_updates_delay_expr(self, qapp):
         from stoner_measurement.ui.widgets import SISpinBox
 

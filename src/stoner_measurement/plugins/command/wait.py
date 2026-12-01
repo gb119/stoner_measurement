@@ -10,10 +10,10 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from qtpy.QtWidgets import QFormLayout, QLabel, QWidget
+from qtpy.QtWidgets import QFormLayout, QWidget
 
 from stoner_measurement.plugins.command.base import CommandPlugin
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import SISpinBox, WrappingLabel
 
 
 class WaitCommand(CommandPlugin):
@@ -181,13 +181,12 @@ class WaitCommand(CommandPlugin):
 
         delay_edit.editingFinished.connect(_apply)
         layout.addRow("Delay expression:", delay_edit)
-        layout.addRow(
-            QLabel(
-                "<i>Expression is evaluated at runtime in the sequence "
-                "engine namespace.  Result is the sleep duration in seconds.</i>",
-                widget,
-            )
+        hint = WrappingLabel(
+            "<i>Expression is evaluated at runtime in the sequence "
+            "engine namespace.  Result is the sleep duration in seconds.</i>",
+            widget,
         )
+        layout.addRow(hint)
         widget.setLayout(layout)
         return widget
 
