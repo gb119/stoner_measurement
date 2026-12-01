@@ -270,8 +270,8 @@ def test_acquisition_arms_and_reads_secondary_meter(qapp):
 @pytest.mark.parametrize(
     ("mode", "expected_timeout"),
     [
-        (SecondaryTriggerMode.PARALLEL, 11.0),
-        (SecondaryTriggerMode.DAISY_CHAIN, 22.0),
+        (SecondaryTriggerMode.PARALLEL, 15.0),
+        (SecondaryTriggerMode.DAISY_CHAIN, 30.0),
     ],
 )
 def test_trigger_wiring_changes_sweep_timing_estimate(qapp, mode, expected_timeout):

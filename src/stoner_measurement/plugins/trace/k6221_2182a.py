@@ -94,7 +94,7 @@ from stoner_measurement.ui.widgets import (
 _POLL_INTERVAL: float = 0.1
 
 #: Safety factor applied to the theoretical sweep duration when computing timeout.
-_TIMEOUT_FACTOR: float = 1.1
+_TIMEOUT_FACTOR: float = 1.5
 
 #: Minimum timeout in seconds regardless of sweep duration.
 _TIMEOUT_MIN: float = 10.0
@@ -236,6 +236,10 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
     external trigger input. They may be wired in parallel, with the primary
     returning the meter-complete handshake, or daisy-chained so the primary
     triggers the secondary and the secondary advances the 6221.
+
+    The wait for the 6221 sweep-complete service request is at least 10 seconds
+    and allows 50% extra time over the estimated sweep duration, including the
+    source and trigger delays and the conversion time for each point.
 
     For more technical use, the 6221 is programmed with the full current list
     derived from the active scan generator and trigger-link handshaking keeps
@@ -1036,17 +1040,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             raise RuntimeError("Not configured — call configure() before execute().")
 
         n = len(self._sweep_values)
-        # Estimate a generous timeout: n points × (NPLC/50 + source_delay) × safety factor.
-        # Assumes 50 Hz mains frequency; the timeout is conservative enough to also
-        # cover 60 Hz installations without adjustment.
-        filter_conversions = (
-            self._filter_count if self._filter_type is DigitalFilterType.REPEAT else 1
-        )
-        point_time = (
-            self._nplc * _LINE_PERIOD * filter_conversions
-            + self.eval_float(self._source_delay)
-            + self.eval_float(self._trigger_delay)
-        )
+        point_time = self.eval_float(self._source_delay) + self._primary_measurement_time()
         if (
             self._secondary_enabled
             and self._secondary_trigger_mode is SecondaryTriggerMode.DAISY_CHAIN

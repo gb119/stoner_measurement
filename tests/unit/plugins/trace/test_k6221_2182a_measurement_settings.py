@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -122,6 +122,32 @@ def test_post_sweep_delay_only_counts_repeated_conversions(qapp, filter_type, ex
     plugin._filter_count = 4
 
     assert plugin._post_sweep_delay() == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("trigger_delay", "analog_filter", "expected_timeout"),
+    [
+        (0.0, False, 10.0),
+        (0.1, False, 18.3315),
+        (0.5, False, 78.9315),
+        (0.1, True, 21.3615),
+    ],
+)
+def test_srq_timeout_accounts_for_measurement_timing(qapp, trigger_delay, analog_filter, expected_timeout):
+    plugin = _configured_plugin()
+    plugin._trigger_delay = trigger_delay
+    plugin._analog_filter = analog_filter
+    plugin.scan_generator.generate.return_value = np.linspace(-1e-3, 1e-3, 101)
+    plugin._k6221.wait_for_sweep_complete_srq.return_value = True
+    plugin._k2182a.read_buffer.return_value = (1e-3,) * 101
+    plugin.configure()
+
+    with patch("stoner_measurement.plugins.trace.k6221_2182a.time.sleep"):
+        plugin.measure({})
+
+    plugin._k6221.wait_for_sweep_complete_srq.assert_called_once_with(
+        pytest.approx(expected_timeout)
+    )
 
 
 def test_measurement_controls_update_plugin_and_use_paired_rows(qapp):
