@@ -14,6 +14,39 @@ Source and common settings
 
    Source setup and settings shared by the lock-ins.
 
+**Source range** offers three policies:
+
+* **Auto** lets the 6221 choose a range for each setting. At each scan point,
+  the plugin stops and re-arms the waveform, then waits for the read cooldown
+  after restarting the output.
+* **Best Fixed** chooses the smallest range that covers the startup waveform
+  and every scan point. For a sine wave, the peak absolute current is the
+  amplitude plus the magnitude of the DC offset.
+* **Fixed** holds the range selected in **Fixed range**. Configuration rejects
+  a scan whose peak current exceeds the selected range's capacity.
+
+In **Settings → Source & Common**, tick **Enable auto-ranging** on the frame
+to activate its controls. Set **Low ratio** and **High ratio** as fractions of
+the current full-scale sensitivity. Set **Min. range** and **Max. range** in
+the dropdowns beside those ratios. Select a lock-in to edit its bounds when
+more than one is configured. Both limits default to the extremes supported by
+the selected model and input.
+
+Before recording a point, the plugin compares the lock-in magnitude (R)
+with its full-scale sensitivity. It steps to the next larger range above the
+high ratio or when the lock-in reports overload. It steps down below the low
+ratio when there is no overload. Both adjustments stay within the
+configured bounds. After each change it waits for five time constants or the
+configured read cooldown, whichever is longer. If an SR830 overload prompted
+the change, it then clears the latched status and waits 100 ms for fresh
+status before reading again. The 7265 reports live status on its next reading.
+If adjacent ranges straddle both ratios, the plugin records the reading on the
+larger range.
+Lock-ins with a fixed sensitivity or nonzero output offsets keep their range
+during the trace.
+
+**Create resistance-derived channels** is enabled by default for new traces.
+
 Per-instrument settings
 -----------------------
 

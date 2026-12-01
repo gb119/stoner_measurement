@@ -12,6 +12,7 @@ from asteval import Interpreter
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QGroupBox,
     QPushButton,
     QTableWidget,
     QTableWidgetSelectionRange,
@@ -109,6 +110,13 @@ class TestReportedValues:
             "measure.Rxx.Y": "measure.get_channel_statistic('Signals Rxx Y', 'mean')",
             "measure.Rxy.X": "measure.get_channel_statistic('Signals Rxy X', 'mean')",
             "measure.Rxy.Y": "measure.get_channel_statistic('Signals Rxy Y', 'mean')",
+            **{
+                f"measure.{label}.{output}.resistance": (
+                    f"measure.get_channel_statistic('Signals {label} {output} resistance', 'mean')"
+                )
+                for label in ("Rxx", "Rxy")
+                for output in ("X", "Y")
+            },
             "measure.K6221.offset": "measure._waveform_offset",
             "measure.K6221.amplitude": "measure._waveform_amplitude",
             "measure.K6221.frequency": "measure._waveform_frequency",
@@ -391,6 +399,21 @@ class TestUi:
 
         assert "does not change the lock-in settings" in checkbox.toolTip()
 
+    def test_resistance_checkbox_defaults_on_and_preserves_a_saved_override(
+        self, managed_plugin_config_tabs
+    ):
+        plugin = _make_plugin()
+        settings = dict(managed_plugin_config_tabs(plugin))["Settings"]
+        checkbox = next(
+            control for control in settings.findChildren(QCheckBox)
+            if control.text() == "Create resistance-derived channels"
+        )
+        assert checkbox.isChecked()
+
+        checkbox.click()
+        restored = BasePlugin.from_json(plugin.to_json())
+        assert not restored._resistance_enabled
+
     def test_nonzero_manual_offset_enables_adding_offset_to_readings(
         self, managed_plugin_config_tabs
     ):
@@ -436,6 +459,15 @@ class TestUi:
 
         assert plugin._lockin_entries[0].auto_sensitivity is False
         assert plugin._lockin_entries[0].sensitivity == pytest.approx(1e-3)
+
+        group = next(
+            g for g in settings_widget.findChildren(QGroupBox) if g.title() == "Enable auto-ranging"
+        )
+        assert not group.isChecked()
+
+        combo.setCurrentIndex(0)
+        assert group.isChecked()
+        assert plugin._auto_sensitivity_enabled
 
     def test_offset_spinbox_auto_state_updates_entry(self, managed_plugin_config_tabs):
         plugin = _make_plugin()
@@ -627,7 +659,7 @@ class TestConfiguration:
                 filter_slope=24,
             ),
         ]
-        plugin.scan_generator.generate = MagicMock(return_value=np.array([0.1, 0.2]))
+        plugin.scan_generator.generate = MagicMock(return_value=np.array([0.01, 0.02]))
         plugin._k6221 = MagicMock()
         plugin._lockins = [MagicMock(), MagicMock()]
 
@@ -667,22 +699,54 @@ class TestConfiguration:
 
         plugin._k6221.enable_output.assert_called_with(True)
 
-    def test_configure_sets_source_range_best(self, qapp):
+    @pytest.mark.parametrize(
+        "mode, amplitude, offset, scan, peak",
+        [
+            (WaveformScanMode.AMPLITUDE, 1e-3, -2e-3, [0.5e-3, 4e-3, 3e-3], 6e-3),
+            (WaveformScanMode.OFFSET, 2e-3, 1e-3, [-7e-3, 3e-3], 9e-3),
+            (WaveformScanMode.FREQUENCY, 4e-3, -5e-3, [100, 500], 9e-3),
+            (WaveformScanMode.AMPLITUDE, 8e-3, -1e-3, [1e-3, 3e-3], 9e-3),
+            (WaveformScanMode.OFFSET, 2e-3, 9e-3, [-7e-3, 3e-3], 11e-3),
+            (WaveformScanMode.OFFSET, 0.0, 0.0, [0.0], 2e-9),
+            (WaveformScanMode.OFFSET, 5e-3, 0.0, [0.1], 0.105),
+        ],
+    )
+    def test_configure_sets_source_range_best(self, qapp, mode, amplitude, offset, scan, peak):
         plugin = _make_plugin()
-        plugin._source_range_mode = "BEST"
-        plugin.scan_generator.generate = MagicMock(return_value=np.array([0.1]))
+        plugin._scan_mode = mode
+        plugin._waveform_amplitude = amplitude
+        plugin._waveform_offset = offset
+        plugin.scan_generator.generate = MagicMock(return_value=np.array(scan))
         plugin._k6221 = MagicMock()
         plugin._lockins = [MagicMock()]
-        plugin._lockin_entries = [LockInEntry(label="A", resource="GPIB0::8::INSTR")]
 
         plugin.configure()
 
-        plugin._k6221.set_sweep_range_mode.assert_called_once_with("BEST")
-        plugin._k6221.set_fixed_range.assert_not_called()
+        plugin._k6221.set_sweep_range_mode.assert_not_called()
+        expected_peak = pytest.approx(peak, rel=1e-12, abs=0)
+        plugin._k6221.set_fixed_range.assert_called_once_with(expected_peak)
+        plugin._k6221.assert_has_calls(
+            [call.set_fixed_range(expected_peak), call.set_waveform_range_mode("FIXED"), call.wave_start()]
+        )
+
+    @pytest.mark.parametrize("scan, message", [([0.105], "105 mA"), ([float("nan")], "finite")])
+    def test_configure_rejects_an_invalid_scan_range_before_programming_source(
+        self, qapp, scan, message
+    ):
+        plugin = _make_plugin()
+        plugin.scan_generator.generate = MagicMock(return_value=np.array(scan))
+        plugin._k6221 = MagicMock()
+        plugin._lockins = [MagicMock()]
+
+        with pytest.raises(ValueError, match=message):
+            plugin.configure()
+
+        assert not plugin._k6221.method_calls
 
     def test_configure_sets_source_range_fixed(self, qapp):
         plugin = _make_plugin()
         plugin._source_range_mode = "FIXED"
+        plugin._source_range = 20e-3
         plugin._scan_mode = WaveformScanMode.AMPLITUDE
         plugin._waveform_offset = 0.0
         plugin.scan_generator.generate = MagicMock(return_value=np.array([0.5e-3, 1.0e-3, 2.0e-3]))
@@ -692,7 +756,9 @@ class TestConfiguration:
 
         plugin.configure()
 
-        plugin._k6221.set_fixed_range.assert_called_once_with(pytest.approx(2.0e-3))
+        plugin._k6221.set_fixed_range.assert_called_once_with(20e-3)
+        plugin._k6221.set_waveform_range_mode.assert_called_once_with("FIXED")
+        plugin._k6221.wave_abort.assert_not_called()
 
     def test_configure_sets_line_filter(self, qapp):
         plugin = _make_plugin()

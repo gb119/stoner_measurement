@@ -51,6 +51,8 @@ class TestSISpinBox:
         """Global theme stylesheet should include checkbox and tab styling."""
         qss = theme_stylesheet()
         assert "QCheckBox::indicator" in qss
+        assert "QGroupBox::indicator," in qss
+        assert "QGroupBox::indicator:checked," in qss
         assert "QAbstractItemView::indicator" in qss
         assert "checkmark.svg" in qss
         assert "QTabBar::tab:selected" in qss

@@ -280,6 +280,15 @@ class TestKeithley6221:
         with pytest.raises(ValueError):
             k.set_sweep_count(0)
 
+    def test_waveform_range_mode_uses_waveform_command(self):
+        transport = _null()
+        source = Keithley6221(transport=transport)
+        source.set_waveform_range_mode("best")
+        source.set_waveform_range_mode("FIXED")
+        with pytest.raises(ValueError, match="Waveform range mode"):
+            source.set_waveform_range_mode("AUTO")
+        assert transport.write_log == [b":SOUR:WAVE:RANG BEST\n", b":SOUR:WAVE:RANG FIXED\n"]
+
     def test_configure_trigger_link_validation(self):
         k = Keithley6221(transport=_null())
         with pytest.raises(ValueError, match="output_line"):

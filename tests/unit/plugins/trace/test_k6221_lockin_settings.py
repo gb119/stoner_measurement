@@ -1,26 +1,120 @@
 """Per-instrument settings, migration and fresh overload checks for 6221 lock-ins."""
 
 import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
+import numpy as np
 import pytest
-from qtpy.QtWidgets import QCheckBox, QLabel, QTableWidget
+from qtpy.QtWidgets import QComboBox, QGroupBox, QLabel, QTableWidget
 
+from stoner_measurement.instruments.keithley.k6221 import Keithley6221
 from stoner_measurement.instruments.lockin_amplifier import (
     LockInInputCoupling,
     LockInInputSource,
     LockInLineFilter,
+    LockInOutput,
 )
-from stoner_measurement.instruments.signal_recovery import SR7265Status
-from stoner_measurement.instruments.srs import SRS830LIAStatus
+from stoner_measurement.instruments.signal_recovery import SR7265Error, SR7265Status
+from stoner_measurement.instruments.srs import SRS830, SRS830LIAStatus
+from stoner_measurement.instruments.transport import NullTransport
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.trace.k6221_multi_sr830 import (
     Keithley6221_MultiSR830Plugin,
     LockInEntry,
     LockInModel,
     LockInReading,
+    WaveformScanMode,
     _lockin_sensitivities,
 )
+
+_PLUGIN_MODULE = "stoner_measurement.plugins.trace.k6221_multi_sr830"
+
+
+def test_source_range_menu_and_legacy_calculated_range(managed_plugin_config_tabs):
+    plugin = Keithley6221_MultiSR830Plugin()
+    settings = dict(managed_plugin_config_tabs(plugin))["Settings"]
+    policy = settings.findChild(QComboBox, "source_range_mode")
+    ranges = settings.findChild(QComboBox, "source_range")
+    assert [policy.itemText(i) for i in range(policy.count())] == ["Auto", "Best Fixed", "Fixed"]
+    assert tuple(ranges.itemData(i) for i in range(ranges.count())) == Keithley6221.SOURCE_RANGES
+    assert not ranges.isEnabled()
+
+    policy.setCurrentIndex(policy.findData("FIXED"))
+    assert ranges.isEnabled()
+    ranges.setCurrentIndex(ranges.findData(20e-3))
+    saved = plugin.to_json()
+    restored = BasePlugin.from_json(saved)
+    assert restored._source_range_mode == "FIXED"
+    assert restored._source_range == 20e-3
+
+    policy.setCurrentIndex(policy.findData("AUTO"))
+    assert not ranges.isEnabled()
+    saved.pop("source_range")
+    assert BasePlugin.from_json(saved)._source_range_mode == "BEST"
+
+
+@pytest.mark.parametrize(
+    "mode, points, setter",
+    [
+        (WaveformScanMode.AMPLITUDE, [1e-3, 3e-3], "set_waveform_amplitude"),
+        (WaveformScanMode.OFFSET, [-1e-3, 3e-3], "set_offset_current"),
+        (WaveformScanMode.FREQUENCY, [100.0, 300.0], "set_frequency"),
+    ],
+)
+def test_auto_source_ranges_each_setting_and_waits_for_restart(qapp, mode, points, setter):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin._source_range_mode = "AUTO"
+    plugin._scan_mode = mode
+    plugin.scan_generator.generate = MagicMock(return_value=points)
+    source = plugin._k6221 = MagicMock()
+    plugin._lockins = [MagicMock()]
+    plugin._time_constant = 0.1
+    plugin._read_rate_multiple = 5
+    plugin._lockins[0].measure_outputs.return_value = {LockInOutput.X: 1e-3, LockInOutput.R: 1e-3}
+
+    with patch(f"{_PLUGIN_MODULE}.time.sleep"):
+        plugin.configure()
+
+    source.set_waveform_range_mode.assert_called_once_with("BEST")
+    source.set_fixed_range.assert_not_called()
+    source.set_sweep_range_mode.assert_not_called()
+    source.reset_mock()
+    events = MagicMock()
+    events.attach_mock(source, "source")
+    events.attach_mock(plugin._lockins[0].measure_outputs, "read")
+    with (
+        patch(f"{_PLUGIN_MODULE}.time.sleep", events.wait),
+        patch(f"{_PLUGIN_MODULE}.time.monotonic", return_value=10.0),
+    ):
+        plugin._acquire_trace({})
+
+    assert events.mock_calls == [
+        event
+        for point in points
+        for event in (
+            call.source.wave_abort(),
+            call.source.set_compliance_voltage(10.0),
+            getattr(call.source, setter)(point),
+            call.source.wave_start(),
+            call.source.enable_output(True),
+            call.wait(0.5),
+            call.read((LockInOutput.X, LockInOutput.R)),
+        )
+    ]
+
+
+def test_fixed_source_rejects_a_scan_beyond_its_range_before_programming(qapp):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin._source_range_mode = "FIXED"
+    plugin._source_range = 2e-3
+    plugin.scan_generator.generate = MagicMock(return_value=[0, -1.5e-3])
+    plugin._k6221 = MagicMock()
+    plugin._lockins = [MagicMock()]
+
+    with pytest.raises(ValueError, match="fixed range limit"):
+        plugin.configure()
+
+    assert not plugin._k6221.mock_calls
 
 
 def test_old_common_filters_migrate_with_per_entry_overrides(qapp):
@@ -34,6 +128,8 @@ def test_old_common_filters_migrate_with_per_entry_overrides(qapp):
     restored = BasePlugin.from_json(saved)
     old, new = restored._lockin_entries
     assert old.reset_lockin is True
+    assert old.auto_sensitivity_min is None
+    assert old.auto_sensitivity_max is None
     new.reset_lockin = False
     assert (old.filter_slope, old.input_coupling, old.line_filter) == (
         24,
@@ -100,10 +196,7 @@ def test_controls_edit_only_the_selected_lockin(qapp, managed_qt_widget):
         second.line_filter,
         second.input_source,
     ) == (24, LockInInputCoupling.DC, LockInLineFilter.BOTH, LockInInputSource.A)
-    assert "Enable auto-ranging" in [check.text() for check in widget.findChildren(QCheckBox)]
     labels = [label.text() for label in widget.findChildren(QLabel)]
-    assert "Auto-ranging low ratio:" in labels
-    assert "Auto-ranging high ratio:" in labels
     assert "Filter slope:" not in labels
     assert table.cellWidget(rows["Input"], 0).findData(LockInInputSource.B) == -1
 
@@ -260,6 +353,235 @@ def test_current_range_readback_rounding_does_not_disable_auto_ranging(qapp, mod
     )
     assert entry.sensitivity == pytest.approx(2e-14, abs=0)
     lockin.set_sensitivity.assert_called_once()
+
+
+def test_auto_range_bound_controls_follow_the_selected_lockin(managed_plugin_config_tabs):
+    plugin = Keithley6221_MultiSR830Plugin()
+    voltage = plugin._lockin_entries[0]
+    current = LockInEntry(
+        label="Current",
+        resource="GPIB0::9::INSTR",
+        model=LockInModel.SR7265,
+        input_source=LockInInputSource.I_100MOHM,
+        sensitivity=1e-10,
+    )
+    plugin._lockin_entries.append(current)
+    settings = dict(managed_plugin_config_tabs(plugin))["Settings"]
+    group = next(g for g in settings.findChildren(QGroupBox) if g.title() == "Enable auto-ranging")
+    editors = {label.text(): label.buddy() for label in group.findChildren(QLabel)}
+    selector = editors["Sensitivity bounds for:"]
+    lower = editors["Min. range"]
+    upper = editors["Max. range"]
+    assert group.isCheckable()
+    assert not group.isChecked()
+    assert all(not editor.isEnabled() for editor in editors.values())
+
+    group.setChecked(True)
+    assert plugin._auto_sensitivity_enabled
+    assert all(editor.isEnabled() for editor in editors.values())
+    voltage_ranges = _lockin_sensitivities(voltage.model, voltage.input_source)
+    assert (lower.currentData(), upper.currentData()) == (voltage_ranges[0], voltage_ranges[-1])
+    lower.setFloatValue(1e-4)
+
+    selector.setCurrentIndex(1)
+    current_ranges = _lockin_sensitivities(current.model, current.input_source)
+    assert (lower.currentData(), upper.currentData()) == (current_ranges[0], current_ranges[-1])
+    assert lower.currentText().endswith("A")
+    upper.setCurrentIndex(upper.count() - 2)
+    selector.setCurrentIndex(0)
+    assert lower.currentData() == 1e-4
+    assert upper.currentData() == voltage_ranges[-1]
+
+    group.setChecked(False)
+    assert not plugin._auto_sensitivity_enabled
+    assert all(not editor.isEnabled() for editor in editors.values())
+
+    saved = json.loads(json.dumps(plugin.to_json()))
+    restored_voltage, restored_current = BasePlugin.from_json(saved)._lockin_entries
+    assert restored_voltage.auto_sensitivity_min == 1e-4
+    assert restored_current.auto_sensitivity_max == current_ranges[-2]
+
+    table = settings.findChild(QTableWidget)
+    input_row = next(
+        row for row in range(table.rowCount()) if table.verticalHeaderItem(row).text() == "Input"
+    )
+    input_combo = table.cellWidget(input_row, 0)
+    input_combo.setCurrentIndex(input_combo.findData(LockInInputSource.I_1MOHM))
+    assert voltage.auto_sensitivity_min is None
+    assert lower.currentText().endswith("A")
+
+
+@pytest.mark.parametrize(
+    "minimum, maximum, message", [(5e-4, 1e-4, "exceeds"), (3e-4, 1e-3, "supported")]
+)
+def test_auto_range_bound_validation(qapp, minimum, maximum, message):
+    entry = LockInEntry(auto_sensitivity_min=minimum, auto_sensitivity_max=maximum)
+    with pytest.raises(ValueError, match=message):
+        Keithley6221_MultiSR830Plugin._validate_lockin_entry(1, entry)
+
+
+def test_configure_starts_on_the_largest_allowed_range(qapp):
+    plugin = Keithley6221_MultiSR830Plugin()
+    entry = LockInEntry(auto_sensitivity_min=1e-4, auto_sensitivity_max=5e-4)
+    lockin = MagicMock()
+
+    plugin._configure_one_lockin(entry, lockin)
+
+    lockin.auto_gain.assert_not_called()
+    lockin.set_sensitivity.assert_called_once_with(5e-4)
+    assert entry.sensitivity == 5e-4
+
+
+def test_auto_range_returns_to_bounds_tightened_after_configuration(qapp):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin._auto_sensitivity_enabled = True
+    entry = plugin._lockin_entries[0]
+    entry.auto_sensitivity_max = 1e-4
+    lockin = MagicMock()
+    lockin.measure_outputs.return_value = {LockInOutput.R: 1e-3, LockInOutput.X: 1e-3}
+    plugin._lockins = [lockin]
+
+    with patch(f"{_PLUGIN_MODULE}.time.sleep"):
+        plugin._read_settled_lockins()
+
+    lockin.set_sensitivity.assert_called_once_with(1e-4)
+    assert lockin.measure_outputs.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "start, magnitude, multiple, steps, wait",
+    [(1e-4, 4e-3, 2, [2e-4, 5e-4], 0.5), (5e-4, 0.0, 8, [2e-4, 1e-4], 0.8)],
+)
+def test_trace_steps_to_its_bound_and_records_the_settled_reading(
+    qapp, start, magnitude, multiple, steps, wait
+):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin._time_constant = 0.1
+    plugin._read_rate_multiple = multiple
+    plugin._auto_sensitivity_enabled = True
+    plugin._sweep_values = np.array([1.0])
+    plugin._k6221 = MagicMock()
+    entry = plugin._lockin_entries[0]
+    entry.sensitivity = start
+    entry.auto_sensitivity_min = 1e-4
+    entry.auto_sensitivity_max = 5e-4
+    lockin = MagicMock()
+    plugin._lockins = [lockin]
+    lockin.measure_outputs.side_effect = [
+        {LockInOutput.R: magnitude, LockInOutput.X: value} for value in (1e-6, 2e-6, 3e-6)
+    ]
+    events = MagicMock()
+    events.attach_mock(lockin.measure_outputs, "read")
+    events.attach_mock(lockin.set_sensitivity, "set_range")
+
+    with patch(f"{_PLUGIN_MODULE}.time.sleep", events.wait):
+        _, channels, _ = plugin._acquire_trace({})
+
+    read = call.read((LockInOutput.X, LockInOutput.R))
+    assert events.mock_calls == [
+        read,
+        call.set_range(steps[0]),
+        call.wait(wait),
+        read,
+        call.set_range(steps[1]),
+        call.wait(wait),
+        read,
+    ]
+    assert entry.sensitivity == steps[-1]
+    assert channels[entry.label] == [3e-6]
+    lockin.clear.assert_not_called()
+
+
+def test_auto_range_keeps_larger_range_when_adjacent_ranges_straddle_ratios(qapp):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin._auto_sensitivity_enabled = True
+    plugin._auto_sensitivity_low = 0.5
+    plugin._auto_sensitivity_high = 0.8
+    entry = plugin._lockin_entries[0]
+    entry.sensitivity = 2e-4
+    lockin = MagicMock()
+    plugin._lockins = [lockin]
+    lockin.measure_outputs.return_value = {LockInOutput.R: 1.8e-4, LockInOutput.X: 1.7e-4}
+
+    with patch(f"{_PLUGIN_MODULE}.time.sleep"):
+        readings = plugin._read_settled_lockins()
+
+    lockin.set_sensitivity.assert_called_once_with(5e-4)
+    assert lockin.measure_outputs.call_count == 2
+    assert readings[entry.resource].output_values[LockInOutput.X] == 1.7e-4
+
+
+@pytest.mark.parametrize(
+    "status, summary, at_maximum",
+    [
+        (SRS830LIAStatus.INPUT_OR_RESERVE_OVERLOAD, 0, False),
+        (SRS830LIAStatus.FILTER_OVERLOAD, 0, False),
+        (SRS830LIAStatus.OUTPUT_OVERLOAD, 8, False),
+        (SRS830LIAStatus.OUTPUT_OVERLOAD, 0, True),
+    ],
+)
+def test_sr830_overload_overrides_a_low_magnitude(qapp, monkeypatch, status, summary, at_maximum):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin._auto_sensitivity_enabled = True
+    plugin._time_constant = 0.1
+    entry = plugin._lockin_entries[0]
+    entry.sensitivity = 1e-4
+    entry.auto_sensitivity_max = 1e-4 if at_maximum else 2e-4
+    responses = [b"1e-6,1e-6\n", f"{status.value}\n".encode()]
+    if not at_maximum:
+        responses.extend([b"2e-6,2e-6\n", b"0\n"])
+    transport = NullTransport(responses=responses)
+    transport.open()
+    lockin = SRS830(transport=transport)
+    summary_bytes = iter((summary, 0))
+    monkeypatch.setattr(lockin, "read_status_byte", lambda: next(summary_bytes))
+    plugin._lockins = [lockin]
+
+    waits = []
+
+    def record_wait(delay):
+        waits.append((delay, transport.write_log.copy()))
+
+    with patch(f"{_PLUGIN_MODULE}.time.sleep", side_effect=record_wait):
+        reading = plugin._read_settled_lockins()[entry.resource]
+
+    commands = [b"SNAP?1,3\n", b"LIAS?\n"]
+    if at_maximum:
+        assert waits == []
+        assert entry.sensitivity == 1e-4
+        assert reading.output_values[LockInOutput.X] == 1e-6
+    else:
+        commands.append(b"SENS 15\n")
+        assert waits == [(0.5, commands), (0.1, [*commands, b"*CLS\n"])]
+        commands.extend([b"*CLS\n", b"SNAP?1,3\n", b"LIAS?\n"])
+        assert entry.sensitivity == 2e-4
+        assert reading.output_values[LockInOutput.X] == 2e-6
+    assert transport.write_log == commands
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+def test_7265_overload_can_range_up_but_remains_an_error_at_maximum(qapp, recovers):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin._auto_sensitivity_enabled = True
+    entry = plugin._lockin_entries[0]
+    entry.model = LockInModel.SR7265
+    entry.sensitivity = 1e-4
+    entry.auto_sensitivity_max = 2e-4
+    overload = SR7265Error("overload", status=SR7265Status.OVERLOAD)
+    good = {LockInOutput.R: 1e-4, LockInOutput.X: 1e-4}
+    lockin = MagicMock()
+    lockin.measure_outputs.side_effect = [overload, good if recovers else overload]
+    plugin._lockins = [lockin]
+
+    with patch(f"{_PLUGIN_MODULE}.time.sleep"):
+        if recovers:
+            assert plugin._read_settled_lockins()[entry.resource].ratio_signal == 1e-4
+        else:
+            with pytest.raises(SR7265Error, match="overload"):
+                plugin._read_settled_lockins()
+
+    lockin.set_sensitivity.assert_called_once_with(2e-4)
+    lockin.clear.assert_not_called()
 
 
 @pytest.mark.parametrize("overrides", [{"filter_slope": 1}, {"input_source": LockInInputSource.B}])

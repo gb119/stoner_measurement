@@ -3,9 +3,11 @@
 The Keithley 6221 + multiple SR830 trace plugin treats sensitivity as an
 explicit per-lock-in mode:
 
-* `Auto` is the first sensitivity choice. During configuration it sends the
-  SR830 `AGAN` command, waits for the Instrument Finished Command (IFC) status
-  bit, then reads back and stores the selected sensitivity.
+* `Auto` is the first sensitivity choice. With the full range available,
+  configuration sends the SR830 `AGAN` command, waits for the Instrument
+  Finished Command (IFC) status bit, then stores the range read back. When
+  configured bounds restrict the available ranges, configuration starts at
+  the largest allowed range so instrument auto gain cannot leave the bounds.
 * Selecting a numeric range disables automatic sensitivity for that lock-in and
   applies the chosen fixed range directly.
 * After all configuration and offset operations, the plugin sends `*CLS` to
@@ -20,17 +22,46 @@ explicit per-lock-in mode:
   both connect and configure (`*RST` on SR830; native `ADF 1` on 7265).
   Temporary settings readback and auto-offset connections do not reset devices.
 
-The plugin's common **Enable auto-ranging** option remains responsible for
-adjusting an auto-enabled lock-in between measurements. The `Auto` dropdown
-choice removes the previous ambiguity where a displayed numeric range could
-coexist with an enabled per-lock-in auto-sensitivity flag.
+## 6221 source ranging
+
+**Best Fixed** calculates the maximum of `abs(offset) + amplitude` over
+startup and the scan. `SOUR:CURR:RANG` requests the lowest range that can
+supply that peak. In **Fixed**, the same command receives the selected
+nominal range and configuration checks its capacity including the documented
+5% overrange. Both policies use `SOUR:WAVE:RANG FIXED` before arming. Older
+saves of **Fixed (calculated)** load as **Best Fixed**.
+
+**Auto** selects `SOUR:WAVE:RANG BEST`, which chooses the range at arming.
+At each scan point the plugin aborts the waveform, applies the next setting
+and compliance, re-arms and starts the waveform, then enables the output
+and starts the read cooldown. The instrument turns its output off on abort.
+See sections 3 and 7 and tables 3-1 and 7-4 of the
+[6220/6221 Reference Manual](https://download.tek.com/manual/622x-901-01%20%28C%20-%20Oct%202008%29%28Ref%29.pdf).
+
+## Per-point lock-in ranging
+
+The plugin's common **Enable auto-ranging** option controls per-point ranging
+for each lock-in set to **Auto**. The minimum and maximum range controls beside
+the common ratio editors apply to the selected lock-in. They default to its
+hardware limits. A range change precedes the recorded reading and is followed
+by a wait of five time constants or the read cooldown, whichever is longer.
+The comparison then repeats with a fresh reading. When neighbouring ranges
+straddle both ratios the larger range is used for that point. An SR830 input,
+reserve, filter or output overload, or a 7265 overload without other errors,
+counts as above the high ratio. The SR830's serial-poll summary only reflects
+enabled status bits, so the plugin queries `LIAS?` directly when the driver's
+measurement poll captured no status. If an overloaded SR830 changes range,
+the plugin sends `*CLS` after the range cooldown, then waits 100 ms for the
+status to refresh before the next reading. The 7265 reports fresh live status
+with the next measurement. See the [SR830 manual, sections 5-20 to
+5-23](https://www.thinksrs.com/downloads/PDFs/Manuals/SR830m.pdf).
 
 Per-point auto-ranging skips each SR830 with a nonzero manual offset or any
 nonzero stored automatic channel offset. Its sensitivity and offset/expand
 settings remain fixed while other eligible lock-ins continue to range. This
-guard applies even when software offset addition is disabled; zero offsets and
-expansion alone do not block ranging. Initial configuration-time auto gain is
-unchanged and occurs before the configured offsets are applied.
+guard applies even when software offset addition is disabled. Zero offsets and
+expansion alone do not block ranging. Configuration selects the starting range
+before applying output offsets.
 
 ## Per-lock-in input and filter settings (2026-09-14)
 

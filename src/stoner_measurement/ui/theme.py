@@ -402,6 +402,7 @@ QCheckBox {{
 }}
 
 QCheckBox::indicator,
+QGroupBox::indicator,
 QAbstractItemView::indicator {{
     width: 16px;
     height: 16px;
@@ -411,6 +412,7 @@ QAbstractItemView::indicator {{
 }}
 
 QCheckBox::indicator:checked,
+QGroupBox::indicator:checked,
 QAbstractItemView::indicator:checked {{
     border: 1px solid {highlight};
     background-color: {checkbox_checked_fill};

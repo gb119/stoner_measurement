@@ -48,6 +48,10 @@ class Keithley6221(CurrentSource):
     """
 
     _MODEL = "MODEL 6221"
+    SOURCE_RANGES = (2e-9, 20e-9, 200e-9, 2e-6, 20e-6, 200e-6, 2e-3, 20e-3, 100e-3)
+    MIN_SOURCE_RANGE = SOURCE_RANGES[0]
+    SOURCE_RANGE_OVERRANGE = 1.05
+    MAX_SOURCE_CURRENT = 0.105
 
     def __init__(
         self,
@@ -171,6 +175,21 @@ class Keithley6221(CurrentSource):
         """Set waveform mode."""
         token = "SIN" if waveform is CurrentWaveform.SINE else waveform.value
         self.write(f":SOUR:WAVE:FUNC {token}")
+
+    def set_waveform_range_mode(self, mode: str) -> None:
+        """Set the waveform range policy before arming.
+
+        Args:
+            mode (str): ``"BEST"`` selects a range when armed. ``"FIXED"``
+                keeps the current source range.
+
+        Raises:
+            ValueError: If the mode is unsupported.
+        """
+        token = mode.strip().upper()
+        if token not in {"BEST", "FIXED"}:
+            raise ValueError("Waveform range mode must be 'BEST' or 'FIXED'.")
+        self.write(f":SOUR:WAVE:RANG {token}")
 
     def get_frequency(self) -> float:
         """Return AC waveform frequency in Hz."""
