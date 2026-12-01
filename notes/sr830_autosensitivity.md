@@ -3,13 +3,15 @@
 The Keithley 6221 + multiple SR830 trace plugin treats sensitivity as an
 explicit per-lock-in mode:
 
-* `Auto` is the first sensitivity choice. With the full range available,
-  configuration sends the SR830 `AGAN` command, waits for the Instrument
-  Finished Command (IFC) status bit, then stores the range read back. When
+* `Auto` is the first startup sensitivity choice. With the full range available
+  or per-point autoranging disabled, configuration sends the SR830 `AGAN`
+  command, waits for the Instrument Finished Command (IFC) status bit, then
+  stores the range read back. When
   configured bounds restrict the available ranges, configuration starts at
   the largest allowed range so instrument auto gain cannot leave the bounds.
-* Selecting a numeric range disables automatic sensitivity for that lock-in and
-  applies the chosen fixed range directly.
+* Selecting a numeric range applies that starting range directly. Autoranging
+  may change the active range during acquisition. The startup range is saved
+  and reapplied each time the step is configured.
 * After all configuration and offset operations, the plugin sends `*CLS` to
   each SR830, waits 100 ms for fresh status, then reads `LIAS?`. Only overload
   flags that reassert after the clear trigger a settling retry. If the first
@@ -40,10 +42,10 @@ See sections 3 and 7 and tables 3-1 and 7-4 of the
 
 ## Per-point lock-in ranging
 
-The plugin's common **Enable auto-ranging** option controls per-point ranging
-for each lock-in set to **Auto**. The minimum and maximum range controls beside
-the common ratio editors apply to the selected lock-in. They default to its
-hardware limits. A range change precedes the recorded reading and is followed
+The **Lock-ins** table has an **Auto-ranging** checkbox, low and high ratios,
+and minimum and maximum ranges for each instrument. Bounds default to its
+hardware limits. The startup sensitivity mode and the per-point checkbox are
+independent. A range change precedes the recorded reading and is followed
 by a wait of five time constants or the read cooldown, whichever is longer.
 The comparison then repeats with a fresh reading. When neighbouring ranges
 straddle both ratios the larger range is used for that point. An SR830 input,
@@ -62,6 +64,10 @@ settings remain fixed while other eligible lock-ins continue to range. This
 guard applies even when software offset addition is disabled. Zero offsets and
 expansion alone do not block ranging. Configuration selects the starting range
 before applying output offsets.
+
+Older sequences copy the common ratios into each instrument's settings. Their
+per-point checkbox is enabled for instruments where both the old master
+checkbox and the old **Sensitivity → Auto** were enabled.
 
 ## Per-lock-in input and filter settings (2026-09-14)
 

@@ -12,7 +12,6 @@ from asteval import Interpreter
 from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QGroupBox,
     QPushButton,
     QTableWidget,
     QTableWidgetSelectionRange,
@@ -83,6 +82,7 @@ class TestDefaults:
         assert entry.model is LockInModel.SR830
         assert entry.phase == pytest.approx(0.0)
         assert entry.auto_sensitivity is True
+        assert entry.auto_range_enabled is False
         assert entry.auto_offsets == {}
 
     def test_source_range_mode_default(self, qapp):
@@ -144,12 +144,17 @@ class TestJsonRoundTrip:
         plugin._phase_marker_tlink = 5
         plugin._time_constant = 3.0
         plugin._read_rate_multiple = 4.0
-        plugin._auto_sensitivity_enabled = True
-        plugin._auto_sensitivity_low = 0.2
-        plugin._auto_sensitivity_high = 0.8
         plugin._resistance_enabled = True
         plugin._lockin_entries = [
-            LockInEntry(label="X1", resource="GPIB0::8::INSTR", outputs=(LockInOutput.X,)),
+            LockInEntry(
+                label="X1",
+                resource="GPIB0::8::INSTR",
+                outputs=(LockInOutput.X,),
+                auto_sensitivity=False,
+                auto_range_enabled=True,
+                auto_sensitivity_low="low_ratio",
+                auto_sensitivity_high=0.8,
+            ),
             LockInEntry(label="T2", resource="GPIB0::9::INSTR", outputs=(LockInOutput.THETA,)),
         ]
 
@@ -158,7 +163,10 @@ class TestJsonRoundTrip:
         assert restored._scan_mode is WaveformScanMode.FREQUENCY
         assert restored._phase_marker_tlink == 5
         assert restored._time_constant == pytest.approx(3.0)
-        assert restored._auto_sensitivity_enabled is True
+        first, second = restored._lockin_entries
+        assert (first.auto_sensitivity, first.auto_range_enabled) == (False, True)
+        assert (first.auto_sensitivity_low, first.auto_sensitivity_high) == ("low_ratio", 0.8)
+        assert not second.auto_range_enabled
         assert [entry.label for entry in restored._lockin_entries] == ["X1", "T2"]
         assert [entry.outputs for entry in restored._lockin_entries] == [
             (LockInOutput.X,),
@@ -255,7 +263,7 @@ class TestUi:
         tables = settings_widget.findChildren(QTableWidget)
         assert tables
         table = tables[0]
-        assert table.rowCount() == 18
+        assert table.rowCount() == 23
         assert table.columnCount() == 1
         model_combo = table.cellWidget(_row_with_label(table, "Model"), 0)
         assert isinstance(model_combo, QComboBox)
@@ -356,13 +364,13 @@ class TestUi:
         assert "background-color" in label_edit.styleSheet()
         assert all("background-color" not in cb.styleSheet() for cb in output_checks.values())
 
-    def test_auto_sensitivity_has_no_redundant_boolean_row(self, managed_plugin_config_tabs):
+    def test_startup_sensitivity_and_auto_range_have_separate_rows(self, managed_plugin_config_tabs):
         plugin = _make_plugin()
         table = managed_plugin_config_tabs(plugin)[1][1].findChildren(QTableWidget)[0]
         labels = [table.verticalHeaderItem(row).text() for row in range(table.rowCount())]
 
         assert "Sensitivity" in labels
-        assert "Auto-sensitivity" not in labels
+        assert "Auto-ranging" in labels
 
     def test_lockin_table_uses_only_its_row_height_and_tab_stretches_below_controls(
         self, managed_plugin_config_tabs
@@ -443,31 +451,33 @@ class TestUi:
 
         assert restored._offset_enabled is True
 
-    def test_sensitivity_combo_starts_with_auto_and_numeric_selection_disables_it(
+    def test_startup_sensitivity_and_auto_range_controls_are_independent(
         self, managed_plugin_config_tabs
     ):
         plugin = _make_plugin()
         settings_widget = managed_plugin_config_tabs(plugin)[1][1]
         table = settings_widget.findChildren(QTableWidget)[0]
         combo = table.cellWidget(_row_with_label(table, "Sensitivity"), 0)
+        auto_range = table.cellWidget(_row_with_label(table, "Auto-ranging"), 0)
 
         assert isinstance(combo, SIComboBox)
         assert combo.itemText(0) == "Auto"
         assert combo.currentIndex() == 0
+        assert not auto_range.isChecked()
 
+        auto_range.click()
         combo.setFloatValue(1e-3)
 
         assert plugin._lockin_entries[0].auto_sensitivity is False
         assert plugin._lockin_entries[0].sensitivity == pytest.approx(1e-3)
+        assert auto_range.isChecked()
+        assert plugin._lockin_entries[0].auto_range_enabled
 
-        group = next(
-            g for g in settings_widget.findChildren(QGroupBox) if g.title() == "Enable auto-ranging"
-        )
-        assert not group.isChecked()
-
+        auto_range.click()
         combo.setCurrentIndex(0)
-        assert group.isChecked()
-        assert plugin._auto_sensitivity_enabled
+        assert plugin._lockin_entries[0].auto_sensitivity
+        assert not auto_range.isChecked()
+        assert not plugin._lockin_entries[0].auto_range_enabled
 
     def test_offset_spinbox_auto_state_updates_entry(self, managed_plugin_config_tabs):
         plugin = _make_plugin()
@@ -601,7 +611,7 @@ class TestConfiguration:
 
         lockin.auto_gain.assert_called_once_with()
         lockin.get_sensitivity.assert_called_once_with()
-        assert plugin._lockin_entries[0].sensitivity == pytest.approx(2e-3)
+        assert plugin._lockin_entries[0].current_sensitivity == pytest.approx(2e-3)
 
     def test_configure_aborts_when_lockin_reports_overload(self, qapp):
         plugin = _make_plugin()
@@ -1045,19 +1055,20 @@ class TestRateLimitAndAutoSensitivity:
 
     def test_auto_sensitivity_steps_up_and_down(self, qapp):
         plugin = _make_plugin()
-        plugin._auto_sensitivity_enabled = True
-        entry = LockInEntry(label="A", resource="GPIB0::8::INSTR", sensitivity=1e-3)
+        entry = LockInEntry(sensitivity=1e-3, auto_sensitivity=False, auto_range_enabled=True)
         plugin._lockin_entries = [entry]
         lockin = MagicMock()
         plugin._lockins = [lockin]
         plugin._apply_auto_sensitivity(
             {entry.resource: LockInReading(output_values={LockInOutput.R: 5e-5}, ratio_signal=5e-5)}
         )
-        assert entry.sensitivity == pytest.approx(5e-4)
+        assert entry.current_sensitivity == pytest.approx(5e-4)
         lockin.set_sensitivity.assert_called_once_with(5e-4)
 
+        plugin._configure_lockin_sensitivity(entry, lockin)
+        assert entry.current_sensitivity == 1e-3
+        assert lockin.set_sensitivity.call_args == call(1e-3)
         lockin.reset_mock()
-        entry.sensitivity = 1e-3
         plugin._apply_auto_sensitivity(
             {
                 entry.resource: LockInReading(
@@ -1065,7 +1076,7 @@ class TestRateLimitAndAutoSensitivity:
                 )
             }
         )
-        assert entry.sensitivity == pytest.approx(2e-3)
+        assert entry.current_sensitivity == pytest.approx(2e-3)
         lockin.set_sensitivity.assert_called_once_with(2e-3)
 
     @pytest.mark.parametrize("signal, expected_range", [(5e-5, 5e-4), (0.95e-3, 2e-3)])
@@ -1084,15 +1095,14 @@ class TestRateLimitAndAutoSensitivity:
         self, qapp, signal, expected_range, offset_pct, auto_offsets, protected
     ):
         plugin = _make_plugin()
-        plugin._auto_sensitivity_enabled = True
         # Software offset addition is independent of hardware offset protection.
         plugin._offset_enabled = False
         entry = LockInEntry(
             resource="GPIB0::8::INSTR", sensitivity=1e-3,
             offset_pct=offset_pct, auto_offsets=auto_offsets.copy(),
-            expand=LockInExpandFactor.X10,
+            expand=LockInExpandFactor.X10, auto_range_enabled=True,
         )
-        peer = LockInEntry(resource="GPIB0::9::INSTR", sensitivity=1e-3)
+        peer = LockInEntry(resource="GPIB0::9::INSTR", sensitivity=1e-3, auto_range_enabled=True)
         lockin, peer_lockin = MagicMock(), MagicMock()
         plugin._lockin_entries = [entry, peer]
         plugin._lockins = [lockin, peer_lockin]
@@ -1101,10 +1111,10 @@ class TestRateLimitAndAutoSensitivity:
             for item in (entry, peer)
         })
         peer_lockin.set_sensitivity.assert_called_once_with(expected_range)
-        assert peer.sensitivity == pytest.approx(expected_range)
+        assert peer.current_sensitivity == pytest.approx(expected_range)
         if protected:
             lockin.set_sensitivity.assert_not_called()
-            assert entry.sensitivity == 1e-3
+            assert entry.current_sensitivity == 1e-3
         else:
             lockin.set_sensitivity.assert_called_once_with(expected_range)
         assert entry.offset_pct == offset_pct
@@ -1113,9 +1123,8 @@ class TestRateLimitAndAutoSensitivity:
 
     def test_auto_sensitivity_respects_limits(self, qapp):
         plugin = _make_plugin()
-        plugin._auto_sensitivity_enabled = True
-        low_entry = LockInEntry(label="A", resource="GPIB0::8::INSTR", sensitivity=2e-9)
-        high_entry = LockInEntry(label="B", resource="GPIB0::9::INSTR", sensitivity=1.0)
+        low_entry = LockInEntry(label="A", resource="GPIB0::8::INSTR", sensitivity=2e-9, auto_range_enabled=True)
+        high_entry = LockInEntry(label="B", resource="GPIB0::9::INSTR", sensitivity=1.0, auto_range_enabled=True)
         plugin._lockin_entries = [low_entry, high_entry]
         plugin._lockins = [MagicMock(), MagicMock()]
 
@@ -1135,14 +1144,15 @@ class TestRateLimitAndAutoSensitivity:
 
     def test_auto_sensitivity_per_lockin_flag(self, qapp):
         plugin = _make_plugin()
-        plugin._auto_sensitivity_enabled = True
-        # entry_a: auto_sensitivity=True (default) — should update
         entry_a = LockInEntry(
-            label="A", resource="GPIB0::8::INSTR", sensitivity=1e-3, auto_sensitivity=True
+            label="A",
+            resource="GPIB0::8::INSTR",
+            sensitivity=1e-3,
+            auto_sensitivity=False,
+            auto_range_enabled=True,
         )
-        # entry_b: auto_sensitivity=False — should NOT update
         entry_b = LockInEntry(
-            label="B", resource="GPIB0::9::INSTR", sensitivity=1e-3, auto_sensitivity=False
+            label="B", resource="GPIB0::9::INSTR", sensitivity=1e-3, auto_sensitivity=True
         )
         plugin._lockin_entries = [entry_a, entry_b]
         lockin_a = MagicMock()
@@ -1407,8 +1417,6 @@ class TestValidation:
             ("_waveform_frequency", 0.0, "frequency"),
             ("_phase_marker_tlink", 0, "trigger-link"),
             ("_read_rate_multiple", -1.0, "cooldown"),
-            ("_auto_sensitivity_low", -0.1, "low threshold"),
-            ("_auto_sensitivity_high", 1.1, "high threshold"),
             ("_time_constant", -1.0, "Time constant"),
             ("_source_range_mode", "INVALID", "range mode"),
         ],
@@ -1422,8 +1430,10 @@ class TestValidation:
 
     def test_auto_sensitivity_thresholds_must_be_ordered(self, qapp):
         plugin = _make_plugin()
-        plugin._auto_sensitivity_low = 0.8
-        plugin._auto_sensitivity_high = 0.2
+        entry = plugin._lockin_entries[0]
+        entry.auto_range_enabled = True
+        entry.auto_sensitivity_low = 0.8
+        entry.auto_sensitivity_high = 0.2
 
         with pytest.raises(ValueError, match="lower than"):
             plugin._validate_configuration()

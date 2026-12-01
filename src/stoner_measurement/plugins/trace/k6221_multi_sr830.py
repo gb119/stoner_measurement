@@ -20,6 +20,7 @@ from qtpy.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -59,7 +60,10 @@ from stoner_measurement.plugins.trace.base import TracePlugin, TraceStatus
 from stoner_measurement.plugins.trace.k6221_2182a import ComplianceMode
 from stoner_measurement.qt_compat import pyqtSignal
 from stoner_measurement.scan import FunctionScanGenerator, ListScanGenerator, SteppedScanGenerator
-from stoner_measurement.ui.aspect_ratio_widget import set_table_visible_row_count
+from stoner_measurement.ui.aspect_ratio_widget import (
+    ContentHeightScrollArea,
+    set_table_visible_row_count,
+)
 from stoner_measurement.ui.font_aware_tabs import FontAwareTabWidget
 from stoner_measurement.ui.theme import colour
 from stoner_measurement.ui.widgets import (
@@ -95,17 +99,21 @@ _ROW_OUTPUT_Y = 4
 _ROW_OUTPUT_R = 5
 _ROW_OUTPUT_THETA = 6
 _ROW_SENSITIVITY = 7
-_ROW_HARMONIC = 8
-_ROW_PHASE = 9
-_ROW_OFFSET_PCT = 10
-_ROW_EXPAND = 11
-_ROW_RESERVE = 12
-_ROW_INPUT = 13
-_ROW_SLOPE = 14
-_ROW_COUPLING = 15
-_ROW_LINE_FILTER = 16
-_ROW_RESET = 17
-_LOCKIN_TABLE_ROWS = 18
+_ROW_AUTO_RANGE = 8
+_ROW_LOW_RATIO = 9
+_ROW_HIGH_RATIO = 10
+_ROW_MIN_RANGE = 11
+_ROW_MAX_RANGE = 12
+_ROW_HARMONIC = 13
+_ROW_PHASE = 14
+_ROW_OFFSET_PCT = 15
+_ROW_EXPAND = 16
+_ROW_RESERVE = 17
+_ROW_INPUT = 18
+_ROW_SLOPE = 19
+_ROW_COUPLING = 20
+_ROW_LINE_FILTER = 21
+_ROW_RESET = 22
 
 _LOCKIN_OUTPUT_ROWS: dict[LockInOutput, int] = {
     LockInOutput.X: _ROW_OUTPUT_X,
@@ -123,6 +131,11 @@ _LOCKIN_ROW_LABELS: list[str] = [
     "Output R",
     "Output THETA",
     "Sensitivity",
+    "Auto-ranging",
+    "Low ratio",
+    "High ratio",
+    "Min. range",
+    "Max. range",
     "Harmonic",
     "Phase (\u00b0)",
     "Offset (%)",
@@ -297,10 +310,17 @@ class LockInEntry:
             Reference phase offset in degrees, or ``None`` to run auto-phase
             after settling during configure.
         auto_sensitivity (bool):
-            When ``True``, this lock-in participates in dynamic auto-sensitivity
-            during measurement (subject to the plugin-level master enable).
-            A nonzero manual or automatic output offset prevents per-point
-            sensitivity changes for this lock-in.
+            Select automatic gain at configuration instead of a numeric
+            starting sensitivity.
+        auto_range_enabled (bool):
+            Adjust the range before recording each point. Nonzero output
+            offsets keep the sensitivity fixed during acquisition.
+        auto_sensitivity_low (float | str):
+            Signal-to-full-scale ratio below which to step down. Accepts an
+            expression evaluated in the sequence namespace.
+        auto_sensitivity_high (float | str):
+            Signal-to-full-scale ratio above which to step up. Accepts an
+            expression evaluated in the sequence namespace.
         auto_offsets (dict[str, float]):
             Per-channel offset percentages populated by :meth:`~Keithley6221_MultiSR830Plugin.auto_offset`.
             Keys are :class:`~stoner_measurement.instruments.lockin_amplifier.LockInOutputChannel`
@@ -333,6 +353,15 @@ class LockInEntry:
     reset_lockin: bool = True
     auto_sensitivity_min: float | None = None
     auto_sensitivity_max: float | None = None
+    auto_range_enabled: bool = False
+    auto_sensitivity_low: float | str = 0.1
+    auto_sensitivity_high: float | str = 0.9
+    _active_sensitivity: float | None = field(default=None, init=False, repr=False, compare=False)
+
+    @property
+    def current_sensitivity(self) -> float:
+        """Return the active full-scale range, or the configured starting value."""
+        return self.sensitivity if self._active_sensitivity is None else self._active_sensitivity
 
     def auto_sensitivity_indices(self, sensitivities: tuple[float, ...]) -> tuple[int, int]:
         """Resolve the inclusive indices of the permitted sensitivity ranges."""
@@ -354,7 +383,7 @@ class LockInEntry:
 
     def can_auto_range(self) -> bool:
         """Return whether per-point ranging can preserve the configured offsets."""
-        return self.auto_sensitivity and not (
+        return self.auto_range_enabled and not (
             _lockin_has_output_offsets(self.model)
             and (self.offset_pct != 0.0 or any(self.auto_offsets.values()))
         )
@@ -388,6 +417,9 @@ class LockInEntry:
             "harmonic": self.harmonic,
             "phase": "auto" if self.phase is None else self.phase,
             "auto_sensitivity": self.auto_sensitivity,
+            "auto_range_enabled": self.auto_range_enabled,
+            "auto_sensitivity_low": self.auto_sensitivity_low,
+            "auto_sensitivity_high": self.auto_sensitivity_high,
             "auto_sensitivity_min": self.auto_sensitivity_min,
             "auto_sensitivity_max": self.auto_sensitivity_max,
             "auto_offsets": dict(self.auto_offsets),
@@ -432,12 +464,8 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
     the smallest range that covers startup and every scan point. **Fixed**
     holds the range selected in **Fixed range**. The peak current is the
     sine amplitude plus the magnitude of the DC offset.
-    The same page also provides common lock-in
-    settings such as time constant, auto-ranging ratios and the read cooldown
-    multiple. In **Settings → Source & Common**, set the minimum and maximum
-    full-scale range beside the ratio controls. Select a lock-in to edit its
-    bounds when more than one is configured. The defaults are the smallest
-    and largest ranges supported by that lock-in's model and input mode.
+    **Source & Common** also provides the shared lock-in time constant and
+    read cooldown multiple.
     Resistance conversion is enabled by default and adds derived resistance
     channels from the measured lock-in voltages.
     When channel statistics are enabled, these channels also advertise mean
@@ -451,16 +479,21 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
     The 7265 reports its live status on the next reading.
     If adjacent ranges straddle both ratios, it keeps the larger range.
     Lock-ins with nonzero output offsets keep their range during the trace.
-    When bounds restrict the available ranges, configuration starts at the
-    largest allowed range. With the full range available, it uses instrument
-    auto gain during configuration.
+    **Sensitivity** sets the starting range each time the step is configured.
+    With **Auto**, configuration normally uses instrument auto gain. If
+    **Auto-ranging** also restricts the available ranges, configuration starts
+    at the largest permitted range. Select a numeric starting sensitivity and
+    enable **Auto-ranging** to adjust the range in software during acquisition.
 
     The second tab contains the lock-in configuration table. Each column
     represents one instrument. For each lock-in you choose its model and set a
     human-readable label, resource string, selected output channels,
-    sensitivity, whether it participates in auto-sensitivity, harmonic,
+    starting sensitivity, autoranging ratios and range bounds, harmonic,
     input source, coupling, filter slope, line rejection, and numeric or
     automatic reference phase. Choices depend on the selected model.
+    To range during acquisition, tick **Auto-ranging** in that lock-in's column
+    on **Settings → Lock-ins**. The bounds default to the smallest and largest
+    ranges supported by that lock-in's model and input mode.
     SR830 entries also provide output
     offset, expand factor, and reserve mode. Multiple outputs may be selected
     for each lock-in using separate check boxes for X, Y, R, and THETA.
@@ -525,12 +558,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         _read_rate_multiple (float):
             Multiplier applied to the time constant when enforcing a minimum
             interval between readings.
-        _auto_sensitivity_enabled (bool):
-            Master enable for automatic sensitivity adjustment.
-        _auto_sensitivity_low (float):
-            Lower signal-to-full-scale ratio threshold for auto-sensitivity.
-        _auto_sensitivity_high (float):
-            Upper signal-to-full-scale ratio threshold for auto-sensitivity.
         _offset_enabled (bool):
             When ``True``, apply stored or measured output-offset corrections to
             X, Y, and R readings.
@@ -601,9 +628,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         self._input_coupling: LockInInputCoupling = LockInInputCoupling.AC
         self._line_filter: LockInLineFilter = LockInLineFilter.NONE
         self._read_rate_multiple: float | str = 3.0
-        self._auto_sensitivity_enabled: bool = False
-        self._auto_sensitivity_low: float | str = 0.1
-        self._auto_sensitivity_high: float | str = 0.9
         self._offset_enabled: bool = False
         self._source_range_mode: str = "BEST"
         self._source_range: float = Keithley6221.SOURCE_RANGES[-1]
@@ -1031,22 +1055,27 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
     @staticmethod
     def _configure_lockin_sensitivity(entry: LockInEntry, lockin: SupportedLockIn) -> None:
-        """Use instrument auto gain only when the full range is permitted."""
+        """Apply the startup sensitivity and remember the active hardware range."""
         scale = _sensitivity_driver_scale(entry.model, entry.input_source)
+        sensitivity = entry.sensitivity
         if entry.auto_sensitivity:
             sensitivities = _lockin_sensitivities(entry.model, entry.input_source)
-            low, high = entry.auto_sensitivity_indices(sensitivities)
-            if (low, high) == (0, len(sensitivities) - 1):
+            full_range = (0, len(sensitivities) - 1)
+            bounds = (
+                entry.auto_sensitivity_indices(sensitivities)
+                if entry.auto_range_enabled
+                else full_range
+            )
+            if bounds == full_range:
                 lockin.auto_gain()
                 selected = lockin.get_sensitivity()
-                if isinstance(selected, (int, float)):
-                    entry.sensitivity = float(selected) * scale
+                entry._active_sensitivity = (
+                    float(selected) * scale if isinstance(selected, (int, float)) else None
+                )
                 return
-            sensitivity = sensitivities[high]
-            lockin.set_sensitivity(sensitivity / scale)
-            entry.sensitivity = sensitivity
-            return
-        lockin.set_sensitivity(entry.sensitivity / scale)
+            sensitivity = sensitivities[bounds[1]]
+        lockin.set_sensitivity(sensitivity / scale)
+        entry._active_sensitivity = sensitivity
 
     def _configure_output_offsets(self) -> None:
         """Apply manual offsets or calculate automatic offsets after settling."""
@@ -1152,7 +1181,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 continue
             offset_pct = entry.offset_pct
             if entry.offset_auto:
-                offset_pct = float(measured_values[output]) / entry.sensitivity * 100.0
+                offset_pct = float(measured_values[output]) / entry.current_sensitivity * 100.0
                 offset_pct = max(-105.0, min(105.0, offset_pct))
                 entry.auto_offsets[channel.value] = offset_pct
             sr830.set_output_offset(channel, offset_pct, entry.expand)
@@ -1233,6 +1262,8 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
         self._k6221 = None
         self._lockins = []
+        for entry in self._lockin_entries:
+            entry._active_sensitivity = None
         self._sweep_values = None
         self._last_read_at = {}
         self._set_status(TraceStatus.IDLE)
@@ -1253,9 +1284,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 "phase_marker_tlink": self._phase_marker_tlink,
                 "time_constant": self._time_constant,
                 "read_rate_multiple": self._read_rate_multiple,
-                "auto_sensitivity_enabled": self._auto_sensitivity_enabled,
-                "auto_sensitivity_low": self._auto_sensitivity_low,
-                "auto_sensitivity_high": self._auto_sensitivity_high,
                 "offset_enabled": self._offset_enabled,
                 "source_range_mode": self._source_range_mode,
                 "source_range": self._source_range,
@@ -1301,11 +1329,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             "line_filter",
         )
         self._read_rate_multiple = data.get("read_rate_multiple", self._read_rate_multiple)
-        self._auto_sensitivity_enabled = bool(
-            data.get("auto_sensitivity_enabled", self._auto_sensitivity_enabled)
-        )
-        self._auto_sensitivity_low = data.get("auto_sensitivity_low", self._auto_sensitivity_low)
-        self._auto_sensitivity_high = data.get("auto_sensitivity_high", self._auto_sensitivity_high)
         saved_offset_preference = data.get("offset_enabled")
         self._source_range_mode = str(data.get("source_range_mode", self._source_range_mode))
         if "source_range" not in data and self._source_range_mode == "FIXED":
@@ -1316,7 +1339,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         restored_entries = data.get("lockins", [])
         if isinstance(restored_entries, list) and restored_entries:
             self._lockin_entries = [
-                self._restore_lockin_entry(entry, index)
+                self._restore_lockin_entry(entry, index, legacy_settings=data)
                 for index, entry in enumerate(restored_entries)
             ]
         if saved_offset_preference is None:
@@ -1488,21 +1511,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         common_form.addRow("Read cooldown multiple:", read_multiple_sb)
         sc_layout.addWidget(common_group)
 
-        auto_sensitivity_group = QGroupBox("Enable auto-ranging")
-        auto_sensitivity_group.setCheckable(True)
-        auto_sensitivity_group.setToolTip(
-            "Adjust sensitivity before recording each point. "
-            "Lock-ins with nonzero manual or automatic output offsets keep their sensitivity."
-        )
-        range_lockin_combo, refresh_range_controls = self._add_auto_sensitivity_controls(
-            QFormLayout(auto_sensitivity_group)
-        )
-        auto_sensitivity_group.setChecked(self._auto_sensitivity_enabled)
-        auto_sensitivity_group.toggled.connect(
-            lambda checked: setattr(self, "_auto_sensitivity_enabled", checked)
-        )
-        sc_layout.addWidget(auto_sensitivity_group)
-
         derived_group = QGroupBox("Resistance conversion")
         derived_form = QFormLayout(derived_group)
 
@@ -1523,13 +1531,13 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         lockins_layout.setContentsMargins(4, 4, 4, 4)
 
         lockins_table = QTableWidget()
-        lockins_table.setRowCount(_LOCKIN_TABLE_ROWS)
+        lockins_table.setRowCount(len(_LOCKIN_ROW_LABELS))
         lockins_table.setVerticalHeaderLabels(_LOCKIN_ROW_LABELS)
         lockins_table.horizontalHeader().setVisible(False)
         lockins_table.verticalHeader().setDefaultSectionSize(28)
         lockins_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectColumns)
         lockins_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        set_table_visible_row_count(lockins_table, _LOCKIN_TABLE_ROWS)
+        set_table_visible_row_count(lockins_table, lockins_table.rowCount())
         lockins_table.setStyleSheet(
             "QTableWidget::item:selected {"
             f"background-color: {colour('base')}; color: {colour('text')};"
@@ -1577,9 +1585,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 label_edit.textChanged.connect(
                     lambda text, *, idx=col: setattr(self._lockin_entries[idx], "label", text)
                 )
-                label_edit.textChanged.connect(
-                    lambda text, *, idx=col: range_lockin_combo.setItemText(idx, text)
-                )
                 label_edit.textChanged.connect(self._refresh_trace_catalog)
                 label_edits[col] = label_edit
                 lockins_table.setCellWidget(_ROW_LABEL, col, label_edit)
@@ -1625,6 +1630,9 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                     unit="A" if _is_current_input(entry.input_source) else "V"
                 )
                 sensitivity_combo.addItem("Auto", None)
+                sensitivity_combo.setToolTip(
+                    "Starting sensitivity. Auto selects the starting range during configuration."
+                )
                 for value in _lockin_sensitivities(entry.model, entry.input_source):
                     sensitivity_combo.addValueItem(value)
                 if entry.auto_sensitivity:
@@ -1637,10 +1645,8 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                         idx, combo.itemData(index)
                     )
                 )
-                sensitivity_combo.currentIndexChanged.connect(
-                    lambda: auto_sensitivity_group.setChecked(self._auto_sensitivity_enabled)
-                )
                 lockins_table.setCellWidget(_ROW_SENSITIVITY, col, sensitivity_combo)
+                self._populate_auto_range_controls(lockins_table, col, entry)
 
                 harmonic_spin = QSpinBox()
                 harmonic_spin.setMinimum(1)
@@ -1735,7 +1741,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 sync_outputs()
 
             remove_button.setEnabled(len(self._lockin_entries) > 1)
-            refresh_range_controls()
             lockins_table.blockSignals(False)
             update_selected_label_styles()
             self._refresh_trace_catalog()
@@ -1771,86 +1776,65 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         lockins_layout.addWidget(offset_enabled_check)
         lockins_layout.addStretch(1)
 
+        lockins_scroll = ContentHeightScrollArea()
+        lockins_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        lockins_scroll.setWidget(lockins_page)
         tab_widget.addTab(source_common_page, "Source && Common")
-        tab_widget.addTab(lockins_page, "Lock-ins")
+        tab_widget.addTab(lockins_scroll, "Lock-ins")
 
         root_layout.addWidget(tab_widget)
         return root
 
-    def _add_auto_sensitivity_controls(
-        self, form: QFormLayout
-    ) -> tuple[QComboBox, Callable[[], None]]:
-        """Add shared ratios and model-specific range bounds for each lock-in."""
-        lockin_label = QLabel("Sensitivity bounds for:")
-        lockin_combo = QComboBox()
-        lockin_label.setBuddy(lockin_combo)
-        form.addRow(lockin_label, lockin_combo)
+    @staticmethod
+    def _populate_auto_range_controls(table: QTableWidget, column: int, entry: LockInEntry) -> None:
+        """Add the autoranging settings to one lock-in's column."""
+        enabled = QCheckBox()
+        enabled.setToolTip(
+            "Adjust sensitivity before recording each point. "
+            "Nonzero output offsets keep this lock-in's sensitivity fixed."
+        )
+        table.setCellWidget(_ROW_AUTO_RANGE, column, enabled)
+        editors: list[QWidget] = []
+        for row, attr in (
+            (_ROW_LOW_RATIO, "auto_sensitivity_low"),
+            (_ROW_HIGH_RATIO, "auto_sensitivity_high"),
+        ):
+            ratio = SISpinBox(value=getattr(entry, attr), allow_expressions=True)
+            ratio.setMinimum(0.0)
+            ratio.setMaximum(1.0)
+            ratio.setSingleStep(0.05)
+            ratio.valueChanged.connect(lambda value, *, field=attr: setattr(entry, field, value))
+            table.setCellWidget(row, column, ratio)
+            editors.append(ratio)
 
-        lower = self._add_auto_sensitivity_row(form, lockin_combo, "low", "min", "Min. range")
-        upper = self._add_auto_sensitivity_row(form, lockin_combo, "high", "max", "Max. range")
+        sensitivities = _lockin_sensitivities(entry.model, entry.input_source)
+        unit = "A" if _is_current_input(entry.input_source) else "V"
+        for row, attr, default in (
+            (_ROW_MIN_RANGE, "auto_sensitivity_min", sensitivities[0]),
+            (_ROW_MAX_RANGE, "auto_sensitivity_max", sensitivities[-1]),
+        ):
+            bound = SIComboBox(unit=unit)
+            for value in sensitivities:
+                bound.addValueItem(value)
+            saved = getattr(entry, attr)
+            bound.setCurrentIndex(-1)
+            bound.setFloatValue(default if saved is None else saved)
+            bound.valueChanged.connect(
+                lambda value, *, field=attr, extreme=default: setattr(
+                    entry, field, None if value == extreme else value
+                )
+            )
+            table.setCellWidget(row, column, bound)
+            editors.append(bound)
 
-        def refresh_bounds(index: int) -> None:
-            entry = self._lockin_entries[index]
-            sensitivities = _lockin_sensitivities(entry.model, entry.input_source)
-            unit = "A" if _is_current_input(entry.input_source) else "V"
-            for combo, saved, default in (
-                (lower, entry.auto_sensitivity_min, 0),
-                (upper, entry.auto_sensitivity_max, len(sensitivities) - 1),
-            ):
-                combo.blockSignals(True)
-                combo.clear()
-                for value in sensitivities:
-                    combo.addValueItem(value, SIComboBox.format_si(value, unit))
-                selected = default if saved is None else _sensitivity_index(saved, sensitivities)
-                combo.setCurrentIndex(selected if selected is not None else -1)
-                combo.blockSignals(False)
+        def set_enabled(checked: bool) -> None:
+            entry.auto_range_enabled = checked
+            for editor in editors:
+                editor.setEnabled(checked)
 
-        def refresh_lockins() -> None:
-            index = min(max(lockin_combo.currentIndex(), 0), len(self._lockin_entries) - 1)
-            lockin_combo.blockSignals(True)
-            lockin_combo.clear()
-            lockin_combo.addItems([entry.label for entry in self._lockin_entries])
-            lockin_combo.setCurrentIndex(index)
-            lockin_combo.blockSignals(False)
-            show_selector = len(self._lockin_entries) > 1
-            lockin_label.setVisible(show_selector)
-            lockin_combo.setVisible(show_selector)
-            refresh_bounds(index)
-
-        lockin_combo.currentIndexChanged.connect(refresh_bounds)
-        return lockin_combo, refresh_lockins
-
-    def _add_auto_sensitivity_row(
-        self, form: QFormLayout, lockin_combo: QComboBox, ratio: str, bound: str, label: str
-    ) -> SIComboBox:
-        """Place a range selector beside its corresponding ratio editor."""
-        ratio_attr = f"_auto_sensitivity_{ratio}"
-        bound_attr = f"auto_sensitivity_{bound}"
-        ratio_box = SISpinBox(value=getattr(self, ratio_attr), allow_expressions=True)
-        ratio_box.setMinimum(0.0)
-        ratio_box.setMaximum(1.0)
-        ratio_box.setSingleStep(0.05)
-        ratio_box.valueChanged.connect(lambda value: setattr(self, ratio_attr, value))
-
-        bound_combo = SIComboBox()
-        bound_label = QLabel(label)
-        bound_label.setBuddy(bound_combo)
-
-        def store_bound(index: int) -> None:
-            default_index = 0 if bound == "min" else bound_combo.count() - 1
-            value = None if index == default_index else bound_combo.itemData(index)
-            setattr(self._lockin_entries[lockin_combo.currentIndex()], bound_attr, value)
-
-        bound_combo.currentIndexChanged.connect(store_bound)
-        row = QHBoxLayout()
-        row.addWidget(ratio_box)
-        row.addWidget(bound_label)
-        row.addWidget(bound_combo)
-        row.addStretch()
-        ratio_label = QLabel(f"{ratio.capitalize()} ratio:")
-        ratio_label.setBuddy(ratio_box)
-        form.addRow(ratio_label, row)
-        return bound_combo
+        enabled.setChecked(entry.auto_range_enabled)
+        enabled.toggled.connect(set_enabled)
+        set_enabled(entry.auto_range_enabled)
 
     def _set_compliance_mode(self, mode: ComplianceMode, label: QLabel, level: SISpinBox) -> None:
         """Switch the shared compliance editor between voltage and resistance."""
@@ -1961,9 +1945,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         """Store an automatic or explicit sensitivity selection."""
         entry = self._lockin_entries[index]
         entry.auto_sensitivity = selected is None
-        if selected is None:
-            self._auto_sensitivity_enabled = True
-        else:
+        if selected is not None:
             entry.sensitivity = float(selected)
 
     def _common_time_constants(self) -> tuple[float, ...]:
@@ -2180,16 +2162,10 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         waveform_amplitude = self.eval_float(self._waveform_amplitude)
         waveform_frequency = self.eval_float(self._waveform_frequency)
         read_rate_multiple = self.eval_float(self._read_rate_multiple)
-        auto_sensitivity_low = self.eval_float(self._auto_sensitivity_low)
-        auto_sensitivity_high = self.eval_float(self._auto_sensitivity_high)
         self._validate_source_settings(
             waveform_amplitude,
             waveform_frequency,
             read_rate_multiple,
-        )
-        self._validate_auto_sensitivity_thresholds(
-            auto_sensitivity_low,
-            auto_sensitivity_high,
         )
         self._validate_lockin_entries()
 
@@ -2227,14 +2203,16 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             raise ValueError("Fixed source range must be one of the supported 6221 ranges.")
 
     @staticmethod
-    def _validate_auto_sensitivity_thresholds(low: float, high: float) -> None:
+    def _validate_auto_sensitivity_thresholds(label: str, low: float, high: float) -> None:
         """Validate the lower and upper automatic-sensitivity thresholds."""
         if not 0.0 <= low <= 1.0:
-            raise ValueError("Auto-ranging low threshold must lie between 0 and 1.")
+            raise ValueError(f"{label}: Auto-ranging low threshold must lie between 0 and 1.")
         if not 0.0 <= high <= 1.0:
-            raise ValueError("Auto-ranging high threshold must lie between 0 and 1.")
+            raise ValueError(f"{label}: Auto-ranging high threshold must lie between 0 and 1.")
         if low >= high:
-            raise ValueError("Auto-ranging low threshold must be lower than the high threshold.")
+            raise ValueError(
+                f"{label}: Auto-ranging low threshold must be lower than the high threshold."
+            )
 
     def _validate_lockin_entries(self) -> None:
         """Validate every lock-in entry and cross-entry uniqueness constraints."""
@@ -2242,6 +2220,12 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         resources: list[str] = []
         for index, entry in enumerate(self._lockin_entries, start=1):
             label, resource = self._validate_lockin_entry(index, entry)
+            if entry.auto_range_enabled:
+                self._validate_auto_sensitivity_thresholds(
+                    label,
+                    self.eval_float(entry.auto_sensitivity_low),
+                    self.eval_float(entry.auto_sensitivity_high),
+                )
             labels.append(label)
             resources.append(resource)
 
@@ -2272,7 +2256,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         sensitivities = _lockin_sensitivities(entry.model, entry.input_source)
         if _sensitivity_index(entry.sensitivity, sensitivities) is None:
             raise ValueError(f"Lock-in {label!r} sensitivity must be one of {sensitivities!r}.")
-        if entry.auto_sensitivity:
+        if entry.auto_range_enabled:
             entry.auto_sensitivity_indices(sensitivities)
         if not 1 <= len(entry.outputs) <= 4:
             raise ValueError(f"Lock-in {label!r} must define between 1 and 4 outputs.")
@@ -2480,7 +2464,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 Measured output values and the signal used for auto-ranging,
                 with overload represented as infinity.
         """
-        auto_range = self._auto_sensitivity_enabled and entry.can_auto_range()
+        auto_range = entry.can_auto_range()
         requested_outputs = entry.outputs
         if LockInOutput.R not in requested_outputs:
             requested_outputs = (*requested_outputs, LockInOutput.R)
@@ -2571,11 +2555,16 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         self, readings: dict[str, LockInReading], minimum_ranges: dict[str, float] | None = None
     ) -> list[tuple[LockInEntry, SupportedLockIn]]:
         """Step each eligible instrument once and return those that changed range."""
-        if not self._auto_sensitivity_enabled:
+        eligible = [
+            (entry, lockin)
+            for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True)
+            if entry.auto_range_enabled
+        ]
+        if not eligible:
             return []
         if minimum_ranges is None:
             minimum_ranges = {}
-        with ThreadPoolExecutor(max_workers=max(1, len(self._lockins))) as executor:
+        with ThreadPoolExecutor(max_workers=len(eligible)) as executor:
             futures = [
                 executor.submit(
                     self._apply_auto_sensitivity_one_lockin,
@@ -2585,14 +2574,14 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                     _lockin_sensitivities(entry.model, entry.input_source),
                     minimum_sensitivity=minimum_ranges.get(entry.resource, 0.0),
                 )
-                for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True)
+                for entry, lockin in eligible
             ]
             changes = [future.result() for future in futures]
         changed_lockins = []
-        for entry, lockin, change in zip(self._lockin_entries, self._lockins, changes, strict=True):
+        for (entry, lockin), change in zip(eligible, changes, strict=True):
             if change > 0:
                 # Stay above ranges that have already exceeded the high ratio at this point.
-                minimum_ranges[entry.resource] = entry.sensitivity
+                minimum_ranges[entry.resource] = entry.current_sensitivity
             if change:
                 changed_lockins.append((entry, lockin))
         return changed_lockins
@@ -2609,23 +2598,24 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         """Return the signed number of range steps taken for one lock-in."""
         if not entry.can_auto_range():
             return 0
-        index = _sensitivity_index(entry.sensitivity, sensitivities)
+        sensitivity = entry.current_sensitivity
+        index = _sensitivity_index(sensitivity, sensitivities)
         if index is None:
             if reading.overload is not None:
                 raise reading.overload
             return 0
         low, high = entry.auto_sensitivity_indices(sensitivities)
-        ratio = abs(reading.ratio_signal) / entry.sensitivity
+        ratio = abs(reading.ratio_signal) / sensitivity
         if index < low or index > high:
-            # Bounds may have been edited since the instrument was configured.
+            # The startup setting or a later edit can leave the range outside the bounds.
             new_index = min(max(index, low), high)
         elif (
-            ratio < self.eval_float(self._auto_sensitivity_low)
+            ratio < self.eval_float(entry.auto_sensitivity_low)
             and index > low
             and sensitivities[index - 1] >= minimum_sensitivity
         ):
             new_index = index - 1
-        elif ratio > self.eval_float(self._auto_sensitivity_high) and index < high:
+        elif ratio > self.eval_float(entry.auto_sensitivity_high) and index < high:
             new_index = index + 1
         else:
             new_index = index
@@ -2634,7 +2624,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             lockin.set_sensitivity(
                 new_sensitivity / _sensitivity_driver_scale(entry.model, entry.input_source)
             )
-            entry.sensitivity = new_sensitivity
+            entry._active_sensitivity = new_sensitivity
         elif reading.overload is not None:
             raise reading.overload
         return new_index - index
@@ -2669,7 +2659,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             offset_pct = entry.auto_offsets[channel.value]
         else:
             offset_pct = entry.offset_pct
-        return value + (offset_pct / 100.0) * entry.sensitivity
+        return value + (offset_pct / 100.0) * entry.current_sensitivity
 
     def _enable_offset_addition_for_nonzero_offsets(self) -> None:
         """Enable adding offsets to readings when any configured offset is nonzero."""
@@ -2698,7 +2688,9 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             return float("nan")
         return signal / current
 
-    def _restore_lockin_entry(self, data: Any, index: int) -> LockInEntry:
+    def _restore_lockin_entry(
+        self, data: Any, index: int, *, legacy_settings: dict[str, Any]
+    ) -> LockInEntry:
         default_label = f"LIA {index + 1}"
         if not isinstance(data, dict):
             return LockInEntry(label=default_label)
@@ -2717,6 +2709,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         )
         minimum = data.get("auto_sensitivity_min")
         maximum = data.get("auto_sensitivity_max")
+        startup_auto = bool(data.get("auto_sensitivity", True))
         return LockInEntry(
             label=str(data.get("label", default_label)),
             model=self._parse_enum(
@@ -2764,7 +2757,19 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             outputs=self._restore_lockin_outputs(data),
             harmonic=int(data.get("harmonic", 1)),
             phase=phase,
-            auto_sensitivity=bool(data.get("auto_sensitivity", True)),
+            auto_sensitivity=startup_auto,
+            auto_range_enabled=bool(
+                data.get(
+                    "auto_range_enabled",
+                    startup_auto and legacy_settings.get("auto_sensitivity_enabled", False),
+                )
+            ),
+            auto_sensitivity_low=data.get(
+                "auto_sensitivity_low", legacy_settings.get("auto_sensitivity_low", 0.1)
+            ),
+            auto_sensitivity_high=data.get(
+                "auto_sensitivity_high", legacy_settings.get("auto_sensitivity_high", 0.9)
+            ),
             auto_sensitivity_min=None if minimum is None else float(minimum),
             auto_sensitivity_max=None if maximum is None else float(maximum),
             auto_offsets=auto_offsets,

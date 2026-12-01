@@ -25,12 +25,17 @@ Source and common settings
 * **Fixed** holds the range selected in **Fixed range**. Configuration rejects
   a scan whose peak current exceeds the selected range's capacity.
 
-In **Settings → Source & Common**, tick **Enable auto-ranging** on the frame
-to activate its controls. Set **Low ratio** and **High ratio** as fractions of
-the current full-scale sensitivity. Set **Min. range** and **Max. range** in
-the dropdowns beside those ratios. Select a lock-in to edit its bounds when
-more than one is configured. Both limits default to the extremes supported by
-the selected model and input.
+In **Settings → Lock-ins**, each instrument has its own **Auto-ranging**
+checkbox, **Low ratio**, **High ratio**, **Min. range**, and **Max. range**.
+The ratios are fractions of the current full-scale sensitivity. The minimum
+and maximum default to the extremes supported by that model and input.
+
+**Sensitivity** sets the starting range at configuration. Choose a numeric
+range and tick **Auto-ranging** when you want the plugin to start on that
+range and adjust it during acquisition. **Sensitivity → Auto** normally uses
+the instrument's auto gain at configuration. When autoranging bounds restrict
+the available ranges, **Sensitivity → Auto** starts at the largest allowed
+range. Each Reconfigure uses the starting setting again.
 
 Before recording a point, the plugin compares the lock-in magnitude (R)
 with its full-scale sensitivity. It steps to the next larger range above the
