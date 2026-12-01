@@ -164,7 +164,7 @@ def test_parallel_page_warns_when_secondary_may_overrun(qapp):
     warning = widget.findChild(QLabel, "secondary_timing_warning")
 
     assert "overrun" in warning.text().lower()
-    assert "0.2 s" in warning.text()
+    assert "0.4 s" in warning.text()
 
 
 def test_configure_applies_secondary_meter_settings(qapp):
@@ -268,19 +268,22 @@ def test_acquisition_arms_and_reads_secondary_meter(qapp):
 
 
 @pytest.mark.parametrize(
-    ("mode", "expected_timeout"),
+    ("mode", "secondary_range", "expected_timeout"),
     [
-        (SecondaryTriggerMode.PARALLEL, 15.0),
-        (SecondaryTriggerMode.DAISY_CHAIN, 30.0),
+        (SecondaryTriggerMode.PARALLEL, 0.0, 50.0),
+        (SecondaryTriggerMode.DAISY_CHAIN, 0.1, 90.0),
+        (SecondaryTriggerMode.DAISY_CHAIN, 0.0, 215.0),
     ],
 )
-def test_trigger_wiring_changes_sweep_timing_estimate(qapp, mode, expected_timeout):
+def test_trigger_wiring_changes_sweep_timing_estimate(qapp, mode, secondary_range, expected_timeout):
     plugin = _enabled_plugin()
     plugin._secondary_trigger_mode = mode
     plugin._k6221 = MagicMock()
     plugin._k6221.wait_for_sweep_complete_srq.return_value = True
     plugin._k2182a = MagicMock()
     plugin._source_delay = 0.0
+    plugin._voltage_range = 0.1
+    plugin._secondary_voltage_range = secondary_range
     plugin._k2182a.read_buffer.return_value = tuple(range(500))
     plugin._secondary_nanovoltmeter.read_buffer.return_value = tuple(range(500))
     plugin._sweep_values = np.arange(500)

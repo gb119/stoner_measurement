@@ -15,6 +15,7 @@ from stoner_measurement.instruments.current_source import (
     CurrentWaveform,
     PulsedSweepConfiguration,
 )
+from stoner_measurement.instruments.errors import InstrumentError
 from stoner_measurement.instruments.protocol.base import BaseProtocol
 from stoner_measurement.instruments.protocol.scpi import ScpiProtocol
 from stoner_measurement.instruments.transport.base import BaseTransport
@@ -24,8 +25,9 @@ from stoner_measurement.instruments.transport.base import BaseTransport
 _LIST_BATCH_SIZE: int = 100
 _OPERATING_STATUS_SWEEP_RUNNING = 0x08
 _OPERATING_STATUS_SWEEP_FINISHED = 0x02
+_OPERATING_STATUS_SWEEP_ABORTED = 0x04
 _STATUS_BYTE_OPERATION_SUMMARY = 0x80
-_STATUS_BYTE_REQUEST_SERVICE = 0x40
+_SRQ_WAIT_SLICE = 1.0
 
 
 class _K6221_STATE(Enum):
@@ -663,36 +665,66 @@ class Keithley6221(CurrentSource):
         return int(float(self.query(":STAT:OPER:COND?")))
 
     def configure_sweep_complete_srq(self) -> None:
-        """Route the sweep-finished operating event to the SRQ line."""
-        self.write(f":STAT:OPER:ENAB {_OPERATING_STATUS_SWEEP_FINISHED}")
-        self.write(f"*SRE {_STATUS_BYTE_OPERATION_SUMMARY}")
+        """Route the Sweep Done and Sweep Aborted events to the SRQ line."""
+        with self._lock:
+            events = _OPERATING_STATUS_SWEEP_FINISHED | _OPERATING_STATUS_SWEEP_ABORTED
+            self.write(f":STAT:OPER:ENAB {events}")
+            self.write(f"*SRE {_STATUS_BYTE_OPERATION_SUMMARY}")
 
     def clear_sweep_complete_event(self) -> None:
         """Clear a sweep event latched by an earlier acquisition."""
         self.query(":STAT:OPER:EVEN?")
 
     def wait_for_sweep_complete_srq(self, timeout: float, poll_interval: float = 0.01) -> bool:
-        """Wait for sweep SRQ, using a transport-native operation if available."""
-        native_result = self.transport.wait_for_srq(timeout)
-        if native_result is not None:
-            self.transport._log_comms_traffic("IEEE", f"SRQ Asserted {native_result}")
-            return native_result
+        """Wait for the 6221 to report Sweep Done.
 
+        A GPIB serial poll can acknowledge SRQ before the native wait starts.
+        The Operation Summary bit remains set until the latched event is read.
+        Check it after each bounded native wait, using a GPIB serial poll when
+        available so the status check does not queue a command during the sweep.
+
+        Args:
+            timeout (float): Total wait budget in seconds.
+            poll_interval (float): Poll spacing in seconds without native SRQ.
+
+        Returns:
+            (bool): Whether Sweep Done was observed within the wait.
+
+        Raises:
+            InstrumentError: The source reported Sweep Aborted.
+        """
         deadline = time.monotonic() + timeout
-        while time.monotonic() <= deadline:
-            with self._lock:
-                auto_check_errors = self.auto_check_errors
-                self.auto_check_errors = False
-                try:
-                    status_byte = int(float(self.query("*STB?")))
-                finally:
-                    self.auto_check_errors = auto_check_errors
-            if status_byte & _STATUS_BYTE_REQUEST_SERVICE:
-                self.transport._log_comms_traffic("IEEE", f"SRQ from Status byte asserteed {status_byte}")
-                return True
-            sleep(poll_interval)
-        self.transport._log_comms_traffic("IEEE", "Timed out waiting for SRQ")
-        return False
+        native_supported = True
+        remaining = max(0.0, timeout)
+        while True:
+            if native_supported:
+                result = self.transport.wait_for_srq(min(remaining, _SRQ_WAIT_SLICE))
+                native_supported = result is not None
+
+            status_byte = self.read_status_byte()
+            if status_byte is None:
+                with self._lock:
+                    auto_check_errors = self.auto_check_errors
+                    self.auto_check_errors = False
+                    try:
+                        status_byte = int(float(self.query("*STB?")))
+                    finally:
+                        self.auto_check_errors = auto_check_errors
+            if status_byte & _STATUS_BYTE_OPERATION_SUMMARY:
+                events = int(float(self.query(":STAT:OPER:EVEN?")))
+                if events & _OPERATING_STATUS_SWEEP_ABORTED:
+                    raise InstrumentError("6221 reported Sweep Aborted", error_code=123)
+                if events & _OPERATING_STATUS_SWEEP_FINISHED:
+                    return True
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.transport._log_comms_traffic(
+                    "IEEE", f"6221 sweep timed out with status byte {status_byte:#04x}"
+                )
+                return False
+            if not native_supported:
+                sleep(min(poll_interval, remaining))
 
     def sweep_is_running(self) -> bool:
         """Return ``True`` while the instrument reports an active sweep."""

@@ -330,7 +330,7 @@ class TestExecute:
         plugin._analog_filter = False
         plugin._source_delay = 10.0
 
-        assert plugin._post_sweep_delay() == pytest.approx(0.8)
+        assert plugin._post_sweep_delay() == pytest.approx(1.6)
 
     def test_execute_waits_for_6221_operating_status_before_reading_buffer(self, qapp):
         from unittest.mock import MagicMock, call, patch
@@ -341,6 +341,9 @@ class TestExecute:
         plugin._sweep_values = np.array([1e-3, 2e-3])
         plugin._k6221 = MagicMock()
         plugin._k2182a = MagicMock()
+        instruments = MagicMock()
+        instruments.attach_mock(plugin._k6221, "source")
+        instruments.attach_mock(plugin._k2182a, "meter")
         plugin._k6221.wait_for_sweep_complete_srq.return_value = True
         plugin._k2182a.read_buffer.return_value = (0.1, 0.2)
 
@@ -348,16 +351,14 @@ class TestExecute:
             points = _measure_pairs(plugin)
 
         assert points == [(1e-3, 0.1), (2e-3, 0.2)]
-        plugin._k6221.sweep_init.assert_called_once_with()
-        plugin._k6221.sweep_arm.assert_not_called()
-        plugin._k6221.sweep_start.assert_not_called()
-        plugin._k2182a.initiate.assert_called_once_with()
-        plugin._k6221.enable_output.assert_not_called()
-        plugin._k2182a.read_buffer.assert_called_once_with(count=2)
-        assert plugin._k2182a.set_buffer_feed_continuous_next.call_args_list == [call()]
-        plugin._k6221.clear_sweep_complete_event.assert_called_once_with()
-        plugin._k6221.wait_for_sweep_complete_srq.assert_called_once()
-        plugin._k2182a.get_buffer_count.assert_not_called()
+        assert instruments.mock_calls == [
+            call.source.clear_sweep_complete_event(),
+            call.meter.set_buffer_feed_continuous_next(),
+            call.meter.initiate(),
+            call.source.sweep_init(),
+            call.source.wait_for_sweep_complete_srq(plugin._sweep_timeout(2)),
+            call.meter.read_buffer(count=2),
+        ]
         assert sleep_mock.call_args_list == [call(plugin._post_sweep_delay())]
 
     def test_execute_retries_buffer_read_until_final_measurement_arrives(self, qapp):

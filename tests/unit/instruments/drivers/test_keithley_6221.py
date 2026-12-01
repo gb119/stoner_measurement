@@ -12,6 +12,7 @@ from stoner_measurement.instruments.current_source import (
     CurrentWaveform,
     PulsedSweepConfiguration,
 )
+from stoner_measurement.instruments.errors import InstrumentError
 from stoner_measurement.instruments.keithley import Keithley6221
 from stoner_measurement.instruments.protocol import ScpiProtocol
 from stoner_measurement.instruments.transport import NullTransport
@@ -200,18 +201,59 @@ class TestKeithley6221:
         assert k.get_operating_status() == 4
         assert t.write_log == [b":STAT:OPER:COND?\n"]
 
-    def test_configure_and_wait_for_sweep_complete_srq_without_native_wait(self):
-        t = _null([b"64\n"])
+    def test_configure_and_wait_for_sweep_complete_srq_without_native_wait(self, monkeypatch):
+        t = _null([b"192\n", b"2\n"])
         k = Keithley6221(transport=t)
+        monkeypatch.setattr(t, "read_status_byte", lambda: None)
+        k.auto_check_errors = False
 
         k.configure_sweep_complete_srq()
         assert k.wait_for_sweep_complete_srq(1.0) is True
 
         assert t.write_log == [
-            b":STAT:OPER:ENAB 2\n",
+            b":STAT:OPER:ENAB 6\n",
             b"*SRE 128\n",
             b"*STB?\n",
+            b":STAT:OPER:EVEN?\n",
         ]
+
+    def test_sweep_done_survives_a_gpib_serial_poll_acknowledging_srq(self, monkeypatch):
+        t = _null([b"2\n"])
+        k = Keithley6221(transport=t)
+        native_waits = []
+
+        def wait_for_srq(timeout):
+            native_waits.append(timeout)
+            return False
+
+        # Operation Summary remains high after a serial poll clears RQS.
+        monkeypatch.setattr(t, "wait_for_srq", wait_for_srq)
+        monkeypatch.setattr(t, "read_status_byte", lambda: 0x80)
+
+        assert k.wait_for_sweep_complete_srq(60.0) is True
+        assert native_waits == [1.0]
+        assert t.write_log == [b":STAT:OPER:EVEN?\n"]
+
+    def test_sweep_wait_ignores_srq_without_a_sweep_event(self, monkeypatch):
+        t = _null()
+        k = Keithley6221(transport=t)
+        monkeypatch.setattr(t, "wait_for_srq", lambda _timeout: True)
+        monkeypatch.setattr(t, "read_status_byte", lambda: 0x40)
+
+        assert k.wait_for_sweep_complete_srq(0.0) is False
+        assert t.write_log == []
+
+    def test_sweep_wait_reports_abort_from_operation_event_register(self, monkeypatch):
+        t = _null([b"4\n"])
+        k = Keithley6221(transport=t)
+        monkeypatch.setattr(t, "wait_for_srq", lambda _timeout: True)
+        monkeypatch.setattr(t, "read_status_byte", lambda: 0xC0)
+
+        with pytest.raises(InstrumentError, match="Sweep Aborted") as error:
+            k.wait_for_sweep_complete_srq(60.0)
+
+        assert error.value.error_code == 123
+        assert t.write_log == [b":STAT:OPER:EVEN?\n"]
 
     def test_sweep_status_helpers(self):
         t = _null([b"8\n", b"2\n"])

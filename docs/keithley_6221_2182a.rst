@@ -20,6 +20,14 @@ relay uses the source's GPIB connection for commands to the primary 2182A.
 Both command paths still use Trigger Link for the measurement handshake. See
 :doc:`keithley_triggers` for line assignments and secondary-meter wiring.
 
+The 6221 reports when its programmed sweep has finished or aborted. The
+trace checks the source's recorded sweep event even if a GPIB serial poll
+has already acknowledged the service request. The wait budget is 10 seconds
+plus twice the estimated sweep time, with another 0.25 seconds per point for
+each autoranging meter in the trigger handshake. The estimate includes source
+settling, trigger delays, meter integration, and repeat filtering. A parallel
+secondary meter does not hold up the source, so its timing is checked separately.
+
 Optional second nanovoltmeter
 -----------------------------
 

@@ -93,8 +93,11 @@ from stoner_measurement.ui.widgets import (
 #: Poll interval in seconds when waiting for the 2182A buffer to fill.
 _POLL_INTERVAL: float = 0.1
 
-#: Safety factor applied to the theoretical sweep duration when computing timeout.
-_TIMEOUT_FACTOR: float = 1.5
+#: Multiplier for the nominal sweep duration, allowing for instrument overhead.
+_SWEEP_TIMEOUT_FACTOR: float = 2.0
+
+#: Extra seconds per reading for each autoranging meter in the trigger chain.
+_AUTORANGE_MARGIN: float = 0.25
 
 #: Minimum timeout in seconds regardless of sweep duration.
 _TIMEOUT_MIN: float = 10.0
@@ -237,9 +240,10 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
     returning the meter-complete handshake, or daisy-chained so the primary
     triggers the secondary and the secondary advances the 6221.
 
-    The wait for the 6221 sweep-complete service request is at least 10 seconds
-    and allows 50% extra time over the estimated sweep duration, including the
-    source and trigger delays and the conversion time for each point.
+    The sweep timeout allows 10 seconds plus twice the estimated duration,
+    with an additional 0.25 seconds per point for each autoranging meter in
+    the trigger handshake. The 6221's recorded sweep status confirms completion
+    even if the GPIB service request was already acknowledged.
 
     For more technical use, the 6221 is programmed with the full current list
     derived from the active scan generator and trigger-link handshaking keeps
@@ -1040,13 +1044,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             raise RuntimeError("Not configured — call configure() before execute().")
 
         n = len(self._sweep_values)
-        point_time = self.eval_float(self._source_delay) + self._primary_measurement_time()
-        if (
-            self._secondary_enabled
-            and self._secondary_trigger_mode is SecondaryTriggerMode.DAISY_CHAIN
-        ):
-            point_time += self._secondary_measurement_time()
-        timeout = max(_TIMEOUT_MIN, n * point_time * _TIMEOUT_FACTOR)
+        timeout = self._sweep_timeout(n)
         post_sweep_delay = self._post_sweep_delay()
 
         try:
@@ -1064,14 +1062,10 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             self._k6221.sweep_init()
 
             # ---- Wait for sweep to finish ----
+            self._log.debug("Waiting up to %.1f s for the 6221 to sweep %d points", timeout, n)
             if not self._k6221.wait_for_sweep_complete_srq(timeout):
-                self._k6221.sweep_abort()
-                self._k2182a.abort()
-                if self._secondary_nanovoltmeter is not None:
-                    self._secondary_nanovoltmeter.abort()
-                self._k6221.enable_output(False)
                 raise RuntimeError(
-                    f"Timeout waiting for 6221 sweep-complete SRQ after {timeout:.1f} s."
+                    f"6221 did not report Sweep Done for {n} points within {timeout:.1f} s."
                 )
 
             # Allow the 2182A to finish the final measurement and commit it to memory.
@@ -1104,6 +1098,19 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
 
         return list(zip(self._sweep_values, voltages, strict=True))
 
+    def _sweep_timeout(self, count: int) -> float:
+        """Budget for all conversions and range changes that can hold up the source."""
+        point_time = self.eval_float(self._source_delay) + self._primary_measurement_time()
+        autorange_margin = _AUTORANGE_MARGIN if self._voltage_range <= 0.0 else 0.0
+        if (
+            self._secondary_enabled
+            and self._secondary_trigger_mode is SecondaryTriggerMode.DAISY_CHAIN
+        ):
+            point_time += self._secondary_measurement_time()
+            if self._secondary_voltage_range <= 0.0:
+                autorange_margin += _AUTORANGE_MARGIN
+        return _TIMEOUT_MIN + count * (_SWEEP_TIMEOUT_FACTOR * point_time + autorange_margin)
+
     def _read_meter_buffer(
         self,
         meter: Nanovoltmeter,
@@ -1133,19 +1140,23 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
         return max(_POST_SWEEP_DELAY_MIN, *delays)
 
     def _primary_measurement_time(self) -> float:
-        """Estimate one primary conversion, including enabled filtering."""
+        """Estimate the time for one primary reading, including enabled filtering."""
         filter_multiplier = (
             self._filter_count if self._filter_type is DigitalFilterType.REPEAT else 1
         )
         analog_multiplier = 2 if self._analog_filter else 1
+        # After reset the 2182A uses two A/D cycles per reading (Front Autozero).
+        line_sync_delay = _LINE_PERIOD if self._line_sync and self._nplc >= 1.0 else 0.0
         return (
             self.eval_float(self._trigger_delay)
-            + self._nplc * _LINE_PERIOD * filter_multiplier * analog_multiplier
+            + line_sync_delay
+            + 2 * self._nplc * _LINE_PERIOD * filter_multiplier * analog_multiplier
         )
 
     def _secondary_measurement_time(self) -> float:
-        """Estimate one secondary conversion, including enabled filtering."""
-        capabilities = _NANOVOLTMETER_DRIVERS[self._secondary_driver].CAPABILITIES
+        """Estimate the time for one secondary reading, including enabled filtering."""
+        driver = _NANOVOLTMETER_DRIVERS[self._secondary_driver]
+        capabilities = driver.CAPABILITIES
         filter_multiplier = (
             self._secondary_filter_count
             if self._secondary_filter_type in capabilities.counted_filter_types
@@ -1154,9 +1165,24 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
         analog_multiplier = (
             capabilities.analog_filter_time_multiplier if self._secondary_analog_filter else 1.0
         )
+        conversion_cycles = 2 if driver is Keithley2182A else 1
+        line_sync_delay = (
+            _LINE_PERIOD
+            if (
+                capabilities.supports_line_sync
+                and self._secondary_line_sync
+                and self._secondary_nplc >= 1.0
+            )
+            else 0.0
+        )
         return (
             self.eval_float(self._secondary_trigger_delay)
-            + self._secondary_nplc * _LINE_PERIOD * filter_multiplier * analog_multiplier
+            + line_sync_delay
+            + conversion_cycles
+            * self._secondary_nplc
+            * _LINE_PERIOD
+            * filter_multiplier
+            * analog_multiplier
         )
 
     def _parallel_overrun_warning(self) -> str | None:
