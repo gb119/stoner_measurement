@@ -52,6 +52,7 @@ class OxfordMercuryTemperatureController(TemperatureController):
         self._sensors = {}
         self._loops = {}
         self._heaters = {}
+        self._auxiliary_by_sensor = {}
         self._gas_sensor = None
         self._gas_uid = None
         self._firmware = ()
@@ -102,6 +103,7 @@ class OxfordMercuryTemperatureController(TemperatureController):
                         raise ValueError(f"Invalid Mercury auxiliary association {auxiliary!r}.")
                     gas.append((channel, auxiliary))
             self._sensors, self._loops, self._heaters = sensors, loops, heaters
+            self._auxiliary_by_sensor = dict(gas)
             self._gas_sensor, self._gas_uid = gas[0] if len(gas) == 1 else (None, None)
             self._firmware = firmware
             self._capabilities = ControllerCapabilities(
