@@ -873,10 +873,17 @@ class TracePlugin(QObject, BasePlugin, metaclass=_ABCQObjectMeta):
                 self._declare_statistics(outputs, name, unit)
         return outputs
 
-    def _declare_statistics(self, outputs: PluginOutputs, channel: str, unit: str) -> None:
-        """Add mean/std expressions and units together for one configured channel."""
+    def _declare_statistics(
+        self,
+        outputs: PluginOutputs,
+        channel: str,
+        unit: str,
+        *,
+        statistics: tuple[str, ...] = ("mean", "std"),
+    ) -> None:
+        """Add statistic expressions and units together for one configured channel."""
         var = self.instance_name
-        for statistic in ("mean", "std"):
+        for statistic in statistics:
             outputs.values[f"{var}:{channel} {statistic}"] = ScalarOutput(
                 f"{var}.get_channel_statistic({channel!r}, {statistic!r})", unit
             )
@@ -905,7 +912,7 @@ class TracePlugin(QObject, BasePlugin, metaclass=_ABCQObjectMeta):
         return self._configured_trace_outputs({name: builder()})[f"{self.instance_name}:{name}"]
 
     def _set_report_channel_statistics(self, enabled: bool) -> None:
-        """Enable/disable reporting of per-channel mean/std scalar outputs."""
+        """Enable/disable reporting of per-channel statistics."""
         self._report_channel_statistics = bool(enabled)
         if not self._report_channel_statistics:
             self.channel_statistics = {}
@@ -924,7 +931,7 @@ class TracePlugin(QObject, BasePlugin, metaclass=_ABCQObjectMeta):
             self.sequence_engine.refresh_data_catalogs()
 
     def _update_channel_statistics(self) -> None:
-        """Recalculate per-channel mean and standard deviation from :attr:`data`."""
+        """Recalculate per-channel summary statistics from :attr:`data`."""
         if not self._report_channel_statistics:
             self.channel_statistics = {}
             return
@@ -941,18 +948,27 @@ class TracePlugin(QObject, BasePlugin, metaclass=_ABCQObjectMeta):
             stats[channel] = {"mean": mean_val, "std": std_val}
 
             for column in trace_data.df.columns:
-                values = np.asarray(trace_data.df[column], dtype=float)
-                if values.size == 0:
-                    column_mean = float("nan")
-                    column_std = float("nan")
-                else:
-                    column_mean = float(np.nanmean(values))
-                    column_std = float(np.nanstd(values))
-                stats[f"{channel} {column}"] = {
-                    "mean": column_mean,
-                    "std": column_std,
-                }
+                stats[f"{channel} {column}"] = self._column_statistics(trace_data, column)
         self.channel_statistics = stats
+
+    def _column_statistics(self, trace_data: TraceData, column: str) -> dict[str, float]:
+        """Calculate the statistics for one acquired trace column.
+
+        Args:
+            trace_data (TraceData):
+                Most recently acquired trace table.
+            column (str):
+                Column key in the table.
+
+        Returns:
+            (dict[str, float]):
+                Mean and standard deviation of the column. Subclasses may
+                calculate additional statistics or use derived samples.
+        """
+        values = np.asarray(trace_data.df[column], dtype=float)
+        if values.size == 0:
+            return {"mean": float("nan"), "std": float("nan")}
+        return {"mean": float(np.nanmean(values)), "std": float(np.nanstd(values))}
 
     def get_channel_statistic(self, channel: str, statistic: str) -> float:
         """Return a cached per-channel statistic, defaulting to ``nan``.

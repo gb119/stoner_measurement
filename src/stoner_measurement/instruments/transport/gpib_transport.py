@@ -30,18 +30,44 @@ _DEFAULT_GPIB_READ_TERMINATOR = None
 _DEFAULT_GPIB_WRITE_TERMINATOR = "\n"
 _DEFAULT_K6221_SERIAL_POLL = 0.05
 _DEFAULT_READ_POLL = 0.01
+_SERIAL_ENTRY_QUERY = b"SYST:COMM:SER:ENT?"
+_SERIAL_STATUS_QUERY = b'SYST:COMM:SER:SEND "*STB?";ENT?'
+_EMPTY_SERIAL_RESPONSES = (b"", b"\n", b"\r\n", b"\n\n", b"\r\n\n")
 logger = logging.getLogger(__name__)
 
 
-def _get_stb_from_response(response):
-    """Try to extract a status byte from a bytestring response."""
-    parts = response.split(b";")
+class _MissingSerialStatusByte(InstrumentError):
+    """The 6221 relay response did not contain the expected status byte."""
+
+
+def _parse_serial_status_byte(raw_status: bytes, response: bytes) -> int:
+    """Validate a numeric reply to the relayed status query."""
     try:
-        rc = int(float(parts[-1]))
-        response = b";".join(parts[:-1])
-        return rc, response
-    except ValueError as exc:
-        raise InstrumentError(f"{response} did not seem to contain a status byte.") from exc
+        status = float(raw_status)
+    except ValueError:
+        status = -1.0
+    if 0 <= status <= 255 and status.is_integer():
+        return int(status)
+    raise _MissingSerialStatusByte(f"{response!r} did not seem to contain a status byte.")
+
+
+def _get_stb_from_response(response: bytes, *, expect_payload: bool = False) -> tuple[int, bytes]:
+    """Extract the final status byte and any preceding query payload."""
+    payload, separator, raw_status = response.rpartition(b";")
+    if expect_payload and not (separator and payload):
+        raise _MissingSerialStatusByte(f"{response!r} did not contain both a payload and a status byte.")
+    return _parse_serial_status_byte(raw_status, response), payload
+
+
+def _can_retry_serial_query(command: bytes) -> bool:
+    """Identify single queries that can be repeated after discarding a response."""
+    header = command.partition(b" ")[0].strip().upper().lstrip(b":")
+    return (
+        b";" not in command
+        and header.endswith(b"?")
+        and header not in (b"*ESR?", b"*OPC?")
+        and not header.startswith((b"STAT", b"SYST:ERR", b"SYSTEM:ERR"))
+    )
 
 
 class GpibTransport(BaseTransport):
@@ -489,6 +515,10 @@ class PassThroughGpibTransport(GpibTransport):
     communicating with an attached Keithley 2182A nanovoltmeter, but could in principle be used
     for other instruments supports IEEE488.2 common comands.
 
+    If a status reply is malformed, the transport drains the 6221 serial relay
+    before one retry of a repeatable query or a separate status poll. The
+    same chunk limit applies to normal reads and to draining the relay.
+
     Attributes:
         address (int):
             GPIB primary address of the instrument (0–30).
@@ -532,7 +562,7 @@ class PassThroughGpibTransport(GpibTransport):
                 Read timeout in seconds.  Defaults to ``2.0``.
             max_read_chunks (int):
                 Maximum number of ``SYST:COMM:SER:ENT?`` chunks to poll while
-                collecting one relayed response.
+                collecting one relayed response or draining the serial relay.
             secondary_address (int | None):
                 GPIB secondary address of the 6221, or ``None`` for none.
 
@@ -612,12 +642,19 @@ class PassThroughGpibTransport(GpibTransport):
         self._log_comms_traffic("TX", wrapped)
         self._resource.write_raw(wrapped)
         self._last_cmd = perf_counter()
-        if slow is not None:
-            sleep(slow / 1000)
-            wrapped = b'SYST:COMM:SER:SEND "*STB?";ENT?'
-            self._log_comms_traffic("TX", wrapped)
-            self._resource.write_raw(wrapped)
-        self.last_stb, response = _get_stb_from_response(self._read_serial_entry_chunk())
+        try:
+            if slow is None:
+                self.last_stb, response = _get_stb_from_response(self._read_serial_entry_chunk())
+            else:
+                sleep(slow / 1000)
+                self.last_stb, response = self._query_serial_status(), b""
+        except _MissingSerialStatusByte:
+            self._drain_serial_relay()
+            if inner.partition(b" ")[0].endswith(b"?"):
+                # A caller using separate write and read calls has lost the reply.
+                raise
+            # The meter may already have executed the write.
+            self.last_stb, response = self._query_serial_status(), b""
 
         self._log_comms_traffic("RX", response)
         self._log_comms_traffic("IEEE", f"stb={self.last_stb}")
@@ -668,17 +705,27 @@ class PassThroughGpibTransport(GpibTransport):
         self._log_comms_traffic("TX", wrapped)
         self._resource.write_raw(wrapped)
         self._last_cmd = perf_counter()
-        if slow is not None:
+        if slow is None:
+            try:
+                self.last_stb, response = _get_stb_from_response(self._read_serial_entry_chunk(), expect_payload=True)
+            except _MissingSerialStatusByte:
+                self._drain_serial_relay()
+                if not _can_retry_serial_query(inner):
+                    raise
+                self._log_comms_traffic("TX", wrapped)
+                self._resource.write_raw(wrapped)
+                self._last_cmd = perf_counter()
+                self.last_stb, response = _get_stb_from_response(self._read_serial_entry_chunk(), expect_payload=True)
+        else:
             sleep(slow / 1000)
-            wrapped = b"SYST:COMM:SER:ENT?"
-            self._log_comms_traffic("TX", wrapped)
-            self._resource.write_raw(wrapped)
-        response = self._read_serial_entry_chunk()
-        if slow is not None:
-            self._resource.write_raw(b'SYST:COMM:SER:SEND "*STB?";ENT?')
-            rc = self._read_serial_entry_chunk()
-            response += b";" + rc
-        self.last_stb, response = _get_stb_from_response(response)
+            self._log_comms_traffic("TX", _SERIAL_ENTRY_QUERY)
+            self._resource.write_raw(_SERIAL_ENTRY_QUERY)
+            response = self._read_serial_entry_chunk()
+            try:
+                self.last_stb = self._query_serial_status()
+            except _MissingSerialStatusByte:
+                self._drain_serial_relay()
+                self.last_stb = self._query_serial_status()
 
         self._log_comms_traffic("RX", response)
         self._log_comms_traffic("IEEE", f"stb={self.last_stb}")
@@ -687,6 +734,27 @@ class PassThroughGpibTransport(GpibTransport):
                 f"Bad return status byte from {data.decode()}: STB={self.last_stb}"
             )
         return response
+
+    def _query_serial_status(self) -> int:
+        """Send a standalone status query to the downstream instrument."""
+        self._log_comms_traffic("TX", _SERIAL_STATUS_QUERY)
+        self._resource.write_raw(_SERIAL_STATUS_QUERY)
+        response = self._read_serial_entry_chunk()
+        return _parse_serial_status_byte(response, response)
+
+    def _drain_serial_relay(self) -> None:
+        """Discard pending relay replies until an empty frame is received."""
+        # The 6220/6221 reference manual (p. 10-9) defines ENT? as a read of the serial port.
+        logger.warning("Draining the 6221 serial relay at %s after a missing status byte", self.resource_string)
+        for _ in range(self._max_read_chunks):
+            self._log_comms_traffic("TX", _SERIAL_ENTRY_QUERY)
+            self._resource.write_raw(_SERIAL_ENTRY_QUERY)
+            raw = self._resource.read_raw()
+            self._log_comms_traffic("RX", raw)
+            if raw in _EMPTY_SERIAL_RESPONSES:
+                return
+            sleep(_DEFAULT_K6221_SERIAL_POLL)
+        raise InstrumentError(f"6221 serial relay did not empty after {self._max_read_chunks} reads.")
 
     def _read_serial_entry_chunk(self, num_bytes: int | None = None) -> bytes:
         """Read a response from 2182A via 6221.
@@ -710,13 +778,12 @@ class PassThroughGpibTransport(GpibTransport):
 
             We will leave the processing of possible status bytes to the calling read() method.
         """
-        command = b"SYST:COMM:SER:ENT?"
         accumulated = b""
 
         for _ in range(self._max_read_chunks):
             raw = self._resource.read_raw()
-            if raw in (b"", b"\n", b"\r\n", b"\n\n", b"\r\n\n"):
-                self._resource.write_raw(command)
+            if raw in _EMPTY_SERIAL_RESPONSES:
+                self._resource.write_raw(_SERIAL_ENTRY_QUERY)
                 sleep(_DEFAULT_K6221_SERIAL_POLL)
                 continue
             if raw.endswith(b"\n\n"):
@@ -730,7 +797,7 @@ class PassThroughGpibTransport(GpibTransport):
             if num_bytes and len(accumulated) > num_bytes:
                 accumulated = accumulated[:num_bytes]
                 raise InstrumentError(f"Overran byte count {num_bytes}; message was {accumulated!r}")
-            self._resource.write_raw(command)
+            self._resource.write_raw(_SERIAL_ENTRY_QUERY)
             sleep(_DEFAULT_K6221_SERIAL_POLL)
         raise InstrumentError(
             f"Incomplete response after {self._max_read_chunks} serial-entry reads: {accumulated}"
@@ -756,10 +823,14 @@ class PassThroughGpibTransport(GpibTransport):
         """
         if self._resource is None:
             raise ConnectionError("GPIB transport is not open.")
-        wrapped = b'SYST:COMM:SER:SEND "*STB?";ENT?'
-        self._log_comms_traffic("TX", wrapped)
-        self._resource.write_raw(wrapped)
-        self.last_stb, response = _get_stb_from_response(self._read_serial_entry_chunk())
+        self._log_comms_traffic("TX", _SERIAL_STATUS_QUERY)
+        self._resource.write_raw(_SERIAL_STATUS_QUERY)
+        try:
+            self.last_stb, response = _get_stb_from_response(self._read_serial_entry_chunk())
+        except _MissingSerialStatusByte:
+            # A standalone read has no command to replay for the discarded payload.
+            self._drain_serial_relay()
+            raise
         self._log_comms_traffic("RX", response)
         self._log_comms_traffic("IEEE", f"stb={self.last_stb}")
         if self._status_error_mask is not None and self.last_stb & self._status_error_mask:

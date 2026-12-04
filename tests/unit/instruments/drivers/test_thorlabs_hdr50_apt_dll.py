@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from stoner_measurement.instruments.motor_controller import MotorMoveDirection
-from stoner_measurement.instruments.thorlabs.hdr50 import _AptDllMotor
+from stoner_measurement.instruments.thorlabs.hdr50 import ThorlabsHDR50, _AptDllMotor
 
 
 def _value(value):
@@ -157,6 +157,40 @@ def test_velocity_write_is_read_back_and_retried():
         assert len(writes) == 2
         assert dll.max_velocity == pytest.approx(25.0)
         assert dll.acceleration == pytest.approx(5.0)
+    finally:
+        motor.close()
+
+
+@pytest.mark.parametrize(
+    ("setter", "readback_field"),
+    [("set_velocity", "max_velocity"), ("set_acceleration", "acceleration")],
+)
+@pytest.mark.parametrize("readback", [9.991, 10.009])
+def test_motion_settings_accept_readback_within_tolerance(setter, readback_field, readback):
+    dll = _FakeAptDll(ignore_velocity_writes=10, **{readback_field: readback})
+    driver = ThorlabsHDR50(
+        "70001234", motor_factory=lambda serial: _AptDllMotor(serial, dll=dll, settle_time=0.0)
+    )
+    driver.connect()
+    try:
+        getattr(driver, setter)(10.0)
+        driver.move_to_angle(45.0)
+
+        writes = [call for call in dll.calls if call[0] == "MOT_SetVelParams"]
+        assert len(writes) == 1
+        assert driver.is_moving()
+    finally:
+        driver.disconnect()
+
+
+@pytest.mark.parametrize("readback_field", ["acceleration", "max_velocity"])
+def test_motion_settings_reject_readback_outside_tolerance(readback_field):
+    readbacks = {"acceleration": 10.0, "max_velocity": 10.0, readback_field: 10.01005}
+    dll = _FakeAptDll(ignore_velocity_writes=10, **readbacks)
+    motor = _AptDllMotor("70001234", dll=dll, settle_time=0.0)
+    try:
+        with pytest.raises(RuntimeError, match="did not apply the requested velocity parameters"):
+            motor.setup_velocity(acceleration=10.0, max_velocity=10.0)
     finally:
         motor.close()
 

@@ -170,7 +170,9 @@ def _load_snapshot(path):
         ] not in ("K", "C"):
             raise ValueError("Invalid ITC503 identity or temperature unit.")
         if any(
-            type(status[key]) is not int or not low <= status[key] <= high
+            not isinstance(status[key], int)
+            or isinstance(status[key], bool)
+            or not low <= status[key] <= high
             for key, low, high in (("A", 0, 7), ("H", 1, 3), ("L", 0, 1), ("S", 0, 32))
         ):
             raise ValueError("Invalid ITC503 status fields.")
@@ -252,22 +254,17 @@ def _configuration(source, unit, args, target, paths, notes):
 
     gas_ready = _gas_settings(args, auxiliary, loop, gas, settings, notes)
     if args.restore_operation:
-        if status["A"] & 1:
-            if have_setpoint and (restore_pid_table or (manual_pid and not status["L"])):
-                settings.append(MercurySetting(loop + ":ENAB", "ON"))
-            else:
-                notes.append(
-                    "Heater activation requires a fixed source setpoint and its PID configuration."
-                )
-        else:
-            demand = registers.get("heater_percent_of_voltage_limit")
-            if heater_limit is not None and _in_range(demand, 0, 99.9):
-                # A resistive load's power fraction is the square of its voltage fraction.
-                settings.append(MercurySetting(loop + ":HSET", round(demand**2 / 100, 3), "%"))
-            elif demand != 0:
-                notes.append(
-                    "Manual heater output requires a verified, matching fixed heater voltage limit."
-                )
+        automatic_ready = have_setpoint and (restore_pid_table or (manual_pid and not status["L"]))
+        settings.extend(
+            _heater_operation_settings(
+                loop,
+                automatic=bool(status["A"] & 1),
+                automatic_ready=automatic_ready,
+                heater_limit=heater_limit,
+                demand=registers.get("heater_percent_of_voltage_limit"),
+                notes=notes,
+            )
+        )
         if gas_ready and not status["A"] & 4:
             if status["A"] & 2 and have_setpoint and args.heater_target_file:
                 settings.append(MercurySetting(loop + ":FAUT", target.flow_mode(True)))
@@ -282,6 +279,20 @@ def _configuration(source, unit, args, target, paths, notes):
     else:
         notes.append("Use --restore-operation to copy live heater and gas modes or manual demand.")
     return settings
+
+
+def _heater_operation_settings(loop, *, automatic, automatic_ready, heater_limit, demand, notes):
+    """Plan heater activation or a verified manual heater demand."""
+    if automatic:
+        if automatic_ready:
+            return [MercurySetting(loop + ":ENAB", "ON")]
+        notes.append("Heater activation requires a fixed source setpoint and its PID configuration.")
+    elif heater_limit is not None and _in_range(demand, 0, 99.9):
+        # A resistive load's power fraction is the square of its voltage fraction.
+        return [MercurySetting(loop + ":HSET", round(demand**2 / 100, 3), "%")]
+    elif demand != 0:
+        notes.append("Manual heater output requires a verified, matching fixed heater voltage limit.")
+    return []
 
 
 def _gas_settings(args, auxiliary, loop, gas, settings, notes):

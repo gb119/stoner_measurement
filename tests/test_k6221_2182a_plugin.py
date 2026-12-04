@@ -71,11 +71,13 @@ class TestIdentity:
         assert "k6221_dc_iv:IV V std" in vals
         assert "k6221_dc_iv:IV R mean" in vals
         assert "k6221_dc_iv:IV R std" in vals
+        assert vals["k6221_dc_iv:IV R sem"] == "k6221_dc_iv.get_channel_statistic('IV R', 'sem')"
         assert "k6221_dc_iv:IV P mean" in vals
         assert "k6221_dc_iv:IV P std" in vals
         units = plugin.reported_value_units()
         assert units["k6221_dc_iv:IV V mean"] == "V"
         assert units["k6221_dc_iv:IV R std"] == "Ω"
+        assert units["k6221_dc_iv:IV R sem"] == "Ω"
         assert units["k6221_dc_iv:IV P mean"] == "W"
 
 
@@ -911,7 +913,10 @@ class TestMeasure:
             trace = plugin.measure({})["IV"]
 
         assert plugin.channel_statistics["IV V"]["mean"] == pytest.approx(0.25)
-        assert plugin.channel_statistics["IV R"]["mean"] == pytest.approx(150.0)
+        assert plugin.channel_statistics["IV R"]["mean"] == pytest.approx(300.0)
+        assert plugin.channel_statistics["IV R"]["std"] == pytest.approx(0.0)
+        # With two readings, the wraparound repeats the same slope.
+        assert np.isnan(plugin.channel_statistics["IV R"]["sem"])
         assert plugin.channel_statistics["IV P"]["mean"] == pytest.approx(0.00045)
         assert trace.units["R"] == "Ω"
         assert trace.units["P"] == "W"

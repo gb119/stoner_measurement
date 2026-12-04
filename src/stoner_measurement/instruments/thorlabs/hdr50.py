@@ -28,6 +28,7 @@ _MotorFactory = Callable[[str], Any]
 _DllLoader = Callable[[str], Any]
 _COMMAND_RETRIES = 3
 _COMMAND_SETTLE_S = 0.05
+_MOTION_PARAMETER_TOLERANCE = 0.01
 _POSITION_TOLERANCE_DEG = 0.01
 _APT_HOME_CLOCKWISE = 1
 _APT_HOME_COUNTERCLOCKWISE = 2
@@ -231,8 +232,18 @@ class _AptDllMotor:
             actual_min, actual_acceleration, actual_max_velocity = self._velocity_parameters()
             if (
                 np.isclose(actual_min, min_velocity, rtol=1e-6, atol=1e-6)
-                and np.isclose(actual_acceleration, requested_acceleration, rtol=1e-6, atol=1e-6)
-                and np.isclose(actual_max_velocity, requested_max_velocity, rtol=1e-6, atol=1e-6)
+                and np.isclose(
+                    actual_acceleration,
+                    requested_acceleration,
+                    rtol=0,
+                    atol=_MOTION_PARAMETER_TOLERANCE,
+                )
+                and np.isclose(
+                    actual_max_velocity,
+                    requested_max_velocity,
+                    rtol=0,
+                    atol=_MOTION_PARAMETER_TOLERANCE,
+                )
             ):
                 logger.debug(
                     f"Applied APT velocity parameters after attempt {attempt}: "
@@ -430,7 +441,12 @@ def _apt_dll_candidates(explicit_path: str | os.PathLike[str] | None = None) -> 
 
 
 class ThorlabsHDR50(MotorController):
-    """Control an HDR50/BSC201 through direct Thorlabs APT.dll calls."""
+    """Control an HDR50/BSC201 through direct Thorlabs APT.dll calls.
+
+    The APT readback can differ from the requested travel velocity by up to
+    0.01 degrees per second and from acceleration by up to 0.01 degrees per
+    second squared.
+    """
 
     _EXPECTED_IDENTITY_TOKENS = ("Thorlabs", "HDR50")
     preferred_connection_transport = "Kinesis USB"

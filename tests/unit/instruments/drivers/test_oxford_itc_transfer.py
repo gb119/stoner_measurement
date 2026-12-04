@@ -222,6 +222,17 @@ def test_active_destination_receives_no_writes(cli, source_snapshot, monkeypatch
     assert not any(command.startswith(b"SET:") for command in mercury.write_log)
 
 
+def test_boolean_status_is_rejected_before_connecting(cli, source_snapshot, monkeypatch, capsys):
+    path, _ = source_snapshot
+    snapshot = yaml.safe_load(path.read_text(encoding="utf-8"))
+    snapshot["itc503"]["status"]["A"] = True
+    path.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
+    monkeypatch.setattr(BaseTransport, "from_uri", lambda _: pytest.fail("Unexpected Mercury connection"))
+
+    assert cli.main([*_transfer_args(path), "--apply", "--restore-operation"]) == 1
+    assert "Invalid ITC503 status fields" in capsys.readouterr().err
+
+
 def test_automatic_modes_are_restored_only_after_verified_setup(cli, source_snapshot, monkeypatch):
     path, _ = source_snapshot
     snapshot = yaml.safe_load(path.read_text(encoding="utf-8"))

@@ -68,7 +68,7 @@ references document file selection for these tables. Row input is available thro
 Mercury touchscreen.
 
 | ITC503 values | Mercury touchscreen | Remote selection once saved |
-|---|---|---|
+| --- | --- | --- |
 | Auto-PID zones (`x/y/q`) | Control → select sensor → PID Auto → PID Table → Save. Enter the lower and upper temperatures and P/I/D for each row. Use the YAML's converted lower limits and check the range above the final zone. | `PIDF`, `PIDT` |
 | Stored sweep steps (`x/y/r`) | Control → select sensor → Sweep → Save. Enter the final temperature, minutes to reach it and hold minutes for each timed step. Check the ITC503's final step-16 setpoint separately. | `SWFL` stages the file for later use. |
 
@@ -81,7 +81,7 @@ replacement HTT files and gives no editor for the individual HTT values.
 ## Command coverage
 
 | ITC503 source | Destination or recorded result |
-|---|---|
+| --- | --- |
 | `V`, `X`, `R0`–`R13` | Identity, switch/status fields, setpoint, three sensor readings, temperature error, heater and gas outputs, PID and frequency diagnostics. Fixed setpoint and P/I/D map to `TSET` and `P/I/D`. Live readings stay in the archive. |
 | `X` heater sensor and modes | Use the discovered Mercury sensor UID for the physical sensor. Heater/auxiliary pairing is specific to the Mercury installation. `ENAB` and `FAUT` can restore automatic modes when their prerequisites are supplied. |
 | `R5`, `R6`, `R7` and source maximum heater limit | `HSET` needs a matched fixed limit and resistive heater. `FSET` can copy the opening with a confirmed matching needle valve. `R6` is approximate present heater voltage. A front-panel fixed limit can be transferred with `VLIM` when it is within 0–40 V and at or below the currently configured Mercury limit. ITC503 dynamic limiting is source-specific. |

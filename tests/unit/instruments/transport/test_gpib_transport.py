@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from stoner_measurement.instruments.errors import InstrumentError
+from stoner_measurement.instruments.keithley.k2182 import Keithley2182A
 from stoner_measurement.instruments.protocol import LakeshoreProtocol, OxfordProtocol
 from stoner_measurement.instruments.transport import (
     BaseTransport,
@@ -270,6 +271,132 @@ class TestPassThroughGpibTransport:
 
         with pytest.raises(InstrumentError, match="STB=4"):
             transport.write(b"BAD")
+
+        assert resource.write_log == [b'SYST:COMM:SER:SEND "BAD;*STB?";ENT?']
+
+    @pytest.mark.parametrize("malformed", [b"stale reply", b"1", b"1;256"])
+    def test_keithley_query_drains_relay_retries_and_allows_following_query(self, malformed):
+        transport = PassThroughGpibTransport(address=22)
+        resource = self._FakeResource(
+            responses=[
+                malformed + b"\n\n",
+                b"stale fragment\n",
+                b"0\n\n",
+                b"\r\n\n",
+                b"10;0\n\n",
+                b"1;0\n\n",
+            ]
+        )
+        transport._resource = resource
+        meter = Keithley2182A(transport)
+
+        assert meter.get_range() == 10.0
+        assert meter.get_nplc() == 1.0
+        assert resource.write_log == [
+            b'SYST:COMM:SER:SEND ":SENS:VOLT:RANG?;*STB?";ENT?',
+            b"SYST:COMM:SER:ENT?",
+            b"SYST:COMM:SER:ENT?",
+            b"SYST:COMM:SER:ENT?",
+            b'SYST:COMM:SER:SEND ":SENS:VOLT:RANG?;*STB?";ENT?',
+            b'SYST:COMM:SER:SEND ":SENS:VOLT:NPLC?;*STB?";ENT?',
+        ]
+
+    def test_write_recovers_status_without_repeating_meter_command(self):
+        transport = PassThroughGpibTransport(address=22)
+        resource = self._FakeResource(responses=[b"stale reply\n\n", b"\n\n", b"4\n\n"])
+        transport._resource = resource
+
+        with pytest.raises(InstrumentError, match="STB=4"):
+            transport.write(b":INIT")
+
+        assert resource.write_log == [
+            b'SYST:COMM:SER:SEND ":INIT;*STB?";ENT?',
+            b"SYST:COMM:SER:ENT?",
+            b'SYST:COMM:SER:SEND "*STB?";ENT?',
+        ]
+
+    def test_slow_query_preserves_payload_and_retries_only_status(self):
+        transport = PassThroughGpibTransport(address=22)
+        resource = self._FakeResource(responses=[b"1\n\n", b"stale reply\n\n", b"\n", b"0\n\n"])
+        transport._resource = resource
+
+        assert transport.query(b"*RST;*OPC?", slow=0) == b"1"
+        assert resource.write_log == [
+            b'SYST:COMM:SER:SEND "*RST;*OPC?"',
+            b"SYST:COMM:SER:ENT?",
+            b'SYST:COMM:SER:SEND "*STB?";ENT?',
+            b"SYST:COMM:SER:ENT?",
+            b'SYST:COMM:SER:SEND "*STB?";ENT?',
+        ]
+
+    def test_fast_query_reports_missing_status_after_one_retry(self):
+        transport = PassThroughGpibTransport(address=22)
+        resource = self._FakeResource(responses=[b"stale reply\n\n", b"\n", b"other reply\n\n"])
+        transport._resource = resource
+
+        with pytest.raises(InstrumentError, match="status byte"):
+            transport.query(b"*IDN?", slow=None)
+
+        assert resource.write_log == [
+            b'SYST:COMM:SER:SEND "*IDN?;*STB?";ENT?',
+            b"SYST:COMM:SER:ENT?",
+            b'SYST:COMM:SER:SEND "*IDN?;*STB?";ENT?',
+        ]
+
+    @pytest.mark.parametrize("command", [b"*RST;*OPC?", b":SYST:ERR?"])
+    def test_fast_query_drains_but_does_not_replay_queries_with_side_effects(self, command):
+        transport = PassThroughGpibTransport(address=22)
+        resource = self._FakeResource(responses=[b"stale reply\n\n", b"\n"])
+        transport._resource = resource
+
+        with pytest.raises(InstrumentError, match="status byte"):
+            transport.query(command, slow=None)
+
+        assert resource.write_log == [b'SYST:COMM:SER:SEND "' + command + b';*STB?";ENT?', b"SYST:COMM:SER:ENT?"]
+
+    def test_failed_split_query_drains_without_hiding_the_lost_reply(self):
+        transport = PassThroughGpibTransport(address=22)
+        resource = self._FakeResource(responses=[b"stale reply\n\n", b"\n", b"1;0\n\n"])
+        transport._resource = resource
+
+        with pytest.raises(InstrumentError, match="status byte"):
+            transport.write(b":SYST:ERR?")
+        assert transport.query(b":SENS:VOLT:NPLC?", slow=None) == b"1"
+
+        assert resource.write_log == [
+            b'SYST:COMM:SER:SEND ":SYST:ERR?;*STB?";ENT?',
+            b"SYST:COMM:SER:ENT?",
+            b'SYST:COMM:SER:SEND ":SENS:VOLT:NPLC?;*STB?";ENT?',
+        ]
+
+    def test_failed_standalone_read_drains_for_the_next_query(self):
+        transport = PassThroughGpibTransport(address=22)
+        resource = self._FakeResource(responses=[b"stale reply\n\n", b"\n", b"1;0\n\n"])
+        transport._resource = resource
+
+        with pytest.raises(InstrumentError, match="status byte"):
+            transport.read()
+        assert transport.query(b":SENS:VOLT:NPLC?", slow=None) == b"1"
+
+        assert resource.write_log == [
+            b'SYST:COMM:SER:SEND "*STB?";ENT?',
+            b"SYST:COMM:SER:ENT?",
+            b'SYST:COMM:SER:SEND ":SENS:VOLT:NPLC?;*STB?";ENT?',
+        ]
+
+    def test_drain_limit_prevents_retry_on_nonempty_relay_buffer(self):
+        transport = PassThroughGpibTransport(address=22, max_read_chunks=2)
+        resource = self._FakeResource(responses=[b"stale reply\n\n", b"more\n\n", b"more\n\n"])
+        transport._resource = resource
+
+        with pytest.raises(InstrumentError, match="serial relay did not empty after 2 reads"):
+            transport.query(b"*IDN?", slow=None)
+
+        assert resource.write_log == [
+            b'SYST:COMM:SER:SEND "*IDN?;*STB?";ENT?',
+            b"SYST:COMM:SER:ENT?",
+            b"SYST:COMM:SER:ENT?",
+        ]
 
     def test_serial_entry_retries_a_temporarily_empty_response(self, monkeypatch):
         import stoner_measurement.instruments.transport.gpib_transport as gpib_module

@@ -131,6 +131,7 @@ _2182A_DIGITS_OPTIONS = Keithley2182A.CAPABILITIES.digit_values
 #: any realistic 6221 output (minimum non-zero range: 100 pA) so that it catches
 #: only genuine zero-current points set by the scan generator.
 _ZERO_CURRENT_THRESHOLD: float = 1e-30
+_MIN_RELATIVE_CURRENT_STEP = 0.01
 
 #: Maximum compliance voltage supported by the 6221 (volts).
 _6221_MAX_COMPLIANCE_V: float = 10.5
@@ -258,6 +259,17 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
       resistance V/I in ohms (``float("nan")`` when I is effectively zero).
     * **P** (:data:`~stoner_measurement.plugins.trace.base.COLUMN_ROLE_Z`) —
       power I×V in watts.
+
+    In ordinary I-V mode, **Report channel average and standard deviation
+    outputs** calculates ``IV R mean`` and its standard error ``IV R sem``
+    from signed ΔV/ΔI between successive readings, including the last-to-first pair. This
+    cancels a constant voltage offset. Only finite slopes with nonzero current
+    steps of at least 1% of the largest finite absolute step are included.
+    The standard error assumes independent voltage readings of equal variance
+    and accounts for slopes that share a voltage reading. It is NaN when
+    there is insufficient information to estimate the uncertainty. The
+    secondary meter uses the same rule with its own voltages. The ``IV R std``
+    output gives the spread of the slopes for existing sequences.
 
     These columns describe ordinary I-V mode. The **Primary 6221 / 2182A**
     settings page also offers **Differential mode**, **Delta current** and
@@ -458,6 +470,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
         self._secondary_voltages: tuple[float, ...] | None = None
         self._sweep_values: np.ndarray | None = None
         self._nominal_sweep_values: np.ndarray | None = None
+        self._resistance_voltage_columns: dict[str, str] = {}
         self._apply_initial_config()
 
     # ------------------------------------------------------------------
@@ -546,7 +559,21 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
 
     def declared_outputs(self) -> PluginOutputs:
         """Declare IV channels, schemas and optional column statistics together."""
-        return self._declare_column_trace_outputs("IV", self._build_iv_trace)
+        outputs = self._declare_column_trace_outputs("IV", self._build_iv_trace)
+        if self._report_channel_statistics:
+            for column in self._configured_resistance_voltage_columns():
+                self._declare_statistics(outputs, f"IV {column}", "Ω", statistics=("sem",))
+        return outputs
+
+    def _configured_resistance_voltage_columns(self) -> dict[str, str]:
+        """Map ordinary resistance columns to their source voltages for statistics."""
+        if self._differential_mode:
+            return {}
+        columns = {"R": "V"}
+        if self._secondary_enabled:
+            voltage_column, resistance_column, _ = self._secondary_column_names()
+            columns[resistance_column] = voltage_column
+        return columns
 
     def _measure(self, parameters: dict[str, Any]) -> dict[str, TraceData]:
         """Acquire the sweep and return a single multicolumn ``"IV"`` trace.
@@ -660,7 +687,54 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             ):
                 columns[column] = values
 
-        return {"IV": self._build_iv_trace(columns)}
+        trace = self._build_iv_trace(columns)
+        self._resistance_voltage_columns = self._configured_resistance_voltage_columns()
+        return {"IV": trace}
+
+    def _column_statistics(self, trace_data: TraceData, column: str) -> dict[str, float]:
+        """Report slope statistics with a standard error that accounts for shared readings."""
+        voltage_column = self._resistance_voltage_columns.get(column)
+        if voltage_column is None:
+            return super()._column_statistics(trace_data, column)
+
+        # These are the acquired column keys, even when the display axes are transposed.
+        current = trace_data.df["x"].to_numpy(dtype=float)
+        voltage = trace_data.df[voltage_column].to_numpy(dtype=float)
+        with np.errstate(invalid="ignore", over="ignore"):
+            delta_current = current - np.roll(current, 1)
+            delta_voltage = voltage - np.roll(voltage, 1)
+            step = np.abs(delta_current)
+            finite_step = np.isfinite(step)
+            largest_step = np.max(step, where=finite_step, initial=0.0)
+            valid = (
+                finite_step
+                & (step > 0.0)
+                & (step >= _MIN_RELATIVE_CURRENT_STEP * largest_step)
+                & np.isfinite(delta_voltage)
+            )
+            pair_slopes = np.full_like(delta_voltage, np.nan)
+            np.divide(delta_voltage, delta_current, out=pair_slopes, where=valid)
+        accepted = np.isfinite(pair_slopes)
+        slopes = pair_slopes[accepted]
+        count = slopes.size
+        if count == 0:
+            return {"mean": float("nan"), "std": float("nan"), "sem": float("nan")}
+
+        std = float(np.std(slopes))
+        sem = float("nan")
+        if count > 1 and current.size > 2:
+            # Each slope weights its two voltages by opposite signed inverse steps.
+            # Scale all weights equally to keep the squared sums well conditioned.
+            pair_weights = np.zeros_like(delta_current)
+            np.divide(largest_step, delta_current, out=pair_weights, where=accepted)
+            mean_weights = (pair_weights - np.roll(pair_weights, -1)) / count
+            mean_variance_factor = np.dot(mean_weights, mean_weights)
+            slope_variance_factor = 2 * np.dot(pair_weights, pair_weights) / count
+            # The observed spread estimates voltage noise after accounting for
+            # the variance removed by centring the slopes on their shared mean.
+            centred_variance_factor = slope_variance_factor - mean_variance_factor
+            sem = float(std * np.sqrt(mean_variance_factor / centred_variance_factor))
+        return {"mean": float(np.mean(slopes)), "std": std, "sem": sem}
 
     def _build_iv_trace(self, columns: dict[str, np.ndarray] | None = None) -> TraceData:
         """Build acquired or empty IV data using the same configured metadata."""
@@ -2299,6 +2373,13 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             "its meter-complete output which advances the 6221 to the next current "
             "point.  All readings accumulate in the 2182A trace buffer and are "
             "retrieved as a block at the end of the sweep.</p>"
+            "<p>In ordinary I-V mode, the optional resistance mean and its standard "
+            "error (<code>IV R sem</code>) use &Delta;V / &Delta;I between successive readings, including "
+            "the last-to-first pair, to cancel a constant voltage offset. Nonzero "
+            "current steps below 1% of the largest absolute step are skipped, as are "
+            "zero steps and pairs with missing readings. The standard error accounts for "
+            "voltage readings shared by two slopes. Both meters use this rule. "
+            "The pointwise resistance column gives V/I.</p>"
             "<h4>Optional secondary nanovoltmeter</h4>"
             "<p>A directly connected Keithley 2182A or legacy Keithley 182 can "
             "acquire the same sweep. "

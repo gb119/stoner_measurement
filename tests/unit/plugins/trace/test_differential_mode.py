@@ -179,11 +179,14 @@ def test_6221_measure_reduces_primary_and_secondary_readings(qapp):
     assert trace.units["P"] == "W"
     assert trace.units["secondary R"] == "Ω"
     assert trace.units["secondary P"] == "W"
+    assert plugin.get_channel_statistic("IV R", "mean") == pytest.approx(10.0)
+    assert plugin.get_channel_statistic("IV secondary R", "mean") == pytest.approx(20.0)
     statistic_units = plugin.reported_value_units()
     assert statistic_units[f"{plugin.instance_name}:IV R mean"] == "Ω"
     assert statistic_units[f"{plugin.instance_name}:IV P std"] == "W"
     assert statistic_units[f"{plugin.instance_name}:IV secondary R std"] == "Ω"
     assert statistic_units[f"{plugin.instance_name}:IV secondary P mean"] == "W"
+    assert f"{plugin.instance_name}:IV R sem" not in statistic_units
 
 
 def test_2400_measure_reports_differential_conductance(qapp):
