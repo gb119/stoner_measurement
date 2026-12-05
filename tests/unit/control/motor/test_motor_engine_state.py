@@ -9,6 +9,30 @@ from stoner_measurement.instruments.simulated import SimulatedMotorController
 from stoner_measurement.motor_control.engine import MotorControllerEngine
 
 
+@pytest.mark.parametrize("base_rate", [0.0, 2.5, 10.0])
+def test_motor_polling_boost_is_temporary_and_shared_by_nested_scopes(qapp, base_rate):
+    engine = MotorControllerEngine()
+    try:
+        engine.set_polling_rate(base_rate)
+        engine.connect_instrument(SimulatedMotorController())
+        previous = engine.configuration_dict()
+
+        with engine.boosted_polling():
+            assert engine.effective_polling_rate_hz == 10.0
+            assert engine._timer.interval() == 100  # noqa: SLF001
+            assert engine._timer.isActive()  # noqa: SLF001
+            assert engine.configuration_dict() == previous
+            with engine.boosted_polling():
+                assert engine.effective_polling_rate_hz == 10.0
+            assert engine.effective_polling_rate_hz == 10.0
+
+        assert engine.effective_polling_rate_hz == base_rate
+        assert engine._timer.interval() == previous["poll_interval_ms"]  # noqa: SLF001
+        assert engine._timer.isActive() == (base_rate > 0)  # noqa: SLF001
+    finally:
+        engine.shutdown()
+
+
 def test_engine_publishes_signed_angle_from_wrapped_controller_reading(qapp):
     """A controller's 270-degree reading represents -90 degrees to scan clients."""
     engine = MotorControllerEngine()

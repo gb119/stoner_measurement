@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock, call
+
 import numpy as np
 import pytest
+from pyvisa import VisaIOError, constants
 
 from stoner_measurement.instruments.electrometer import ElectrometerDataFormat
 from stoner_measurement.instruments.errors import InstrumentError
@@ -14,7 +17,7 @@ from stoner_measurement.instruments.nanovoltmeter import (
     NanovoltmeterTriggerSource,
 )
 from stoner_measurement.instruments.protocol import ScpiProtocol
-from stoner_measurement.instruments.transport import NullTransport
+from stoner_measurement.instruments.transport import GpibTransport, NullTransport
 
 
 def _null(responses=None):
@@ -46,6 +49,34 @@ class TestKeithley2182A:
             k.reset()
 
         assert k.auto_check_errors is True
+
+    @pytest.mark.parametrize("clear_fails", [False, True])
+    def test_buffer_recovery_clears_unread_reply_before_sending_scpi(self, clear_fails):
+        transport = GpibTransport(15)
+        resource = transport._resource = MagicMock()
+        meter = Keithley2182A(transport)
+        if clear_fails:
+            resource.clear.side_effect = VisaIOError(constants.StatusCode.error_timeout)
+            with pytest.raises(VisaIOError):
+                meter.recover_buffered_acquisition()
+            resource.write_raw.assert_not_called()
+            return
+
+        # The poll just after *CLS can still see the stale Error Available bit.
+        resource.read_stb.side_effect = [4, 0, 0, 0, 0, 0, 0, 16, 16, 0, 0]
+        resource.read_raw.return_value = b"1\n"
+
+        meter.recover_buffered_acquisition()
+
+        assert resource.method_calls[0] == call.clear()
+        assert resource.write_raw.call_args_list == [
+            call(b"*CLS\n"),
+            call(b":ABOR\n"),
+            call(b":TRAC:CLE\n"),
+            call(b"*OPC?\n"),
+        ]
+        resource.read_raw.assert_called_once()
+        assert transport._status_error_mask == 4
 
     def test_measure_range_autorange_nplc(self):
         t = _null(responses=[b"1.0E-06\n", b"0.1\n", b"1\n", b"5.0\n"])

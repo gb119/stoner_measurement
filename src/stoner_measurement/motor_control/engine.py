@@ -6,6 +6,8 @@ import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -58,6 +60,7 @@ logger = logging.getLogger(__name__)
 
 _HISTORY_SIZE = 60
 _DEFAULT_POLL_INTERVAL_MS = 250
+_MEASUREMENT_MIN_POLLING_RATE_HZ = 10.0
 
 
 class MotorControllerEngine(QObject):
@@ -102,7 +105,9 @@ class MotorControllerEngine(QObject):
         self._timer = ControllerTimer(self)
         self._engine_lock = threading.RLock()
         self._polling_rate_hz = 1.0
-        self._timer.setInterval(_DEFAULT_POLL_INTERVAL_MS)
+        self._poll_interval_ms = _DEFAULT_POLL_INTERVAL_MS
+        self._polling_boost_users = 0
+        self._timer.setInterval(self._poll_interval_ms)
         self._timer.timeout.connect(self._poll)
         self._apply_configuration(load_motor_controller_config())
 
@@ -206,8 +211,7 @@ class MotorControllerEngine(QObject):
             self._unstable_since = None
             self._stable = False
             self._set_status(MotorEngineStatus.CONNECTED)
-            if self._polling_rate_hz > 0.0:
-                self._timer.start()
+            self._update_polling_timer()
         logger.info("MotorControllerEngine: connected to %s", type(driver).__name__)
 
     def connect_driver(self, driver_name: str, transport_name: str, address: str) -> None:
@@ -301,8 +305,8 @@ class MotorControllerEngine(QObject):
 
     def disconnect_instrument(self) -> None:
         """Stop polling and release the driver reference."""
-        self._timer.stop()
         with self._engine_lock:
+            self._timer.stop()
             if self._driver is not None:
                 self._disconnect_driver(self._driver, log_context="on disconnect")
             self._driver = None
@@ -380,7 +384,7 @@ class MotorControllerEngine(QObject):
     def configuration_dict(self) -> dict:
         """Return the current engine configuration as a serialisable mapping."""
         return {
-            "poll_interval_ms": self._timer.interval(),
+            "poll_interval_ms": self._poll_interval_ms,
             "polling_rate_hz": self._polling_rate_hz,
             "connection": {
                 "driver": self._preferred_driver_name,
@@ -522,27 +526,64 @@ class MotorControllerEngine(QObject):
 
     def set_poll_interval(self, ms: int) -> None:
         """Set the polling interval in milliseconds."""
-        ms = max(100, ms)
-        self._polling_rate_hz = min(10.0, 1000.0 / ms)
-        self._timer.setInterval(ms)
+        with self._engine_lock:
+            self._poll_interval_ms = max(100, ms)
+            self._polling_rate_hz = 1000.0 / self._poll_interval_ms
+            if self._polling_boost_users:
+                self._update_polling_timer()
+            else:
+                self._timer.setInterval(self._poll_interval_ms)
 
     @property
     def polling_rate_hz(self) -> float:
-        """Polling rate in hertz; zero means automatic polling is disabled."""
+        """Base polling rate in hertz; zero disables regular automatic polling."""
+        return self._polling_rate_hz
+
+    @property
+    def effective_polling_rate_hz(self) -> float:
+        """Return the polling rate with the measurement minimum applied while active."""
+        if self._polling_boost_users:
+            return max(_MEASUREMENT_MIN_POLLING_RATE_HZ, self._polling_rate_hz)
         return self._polling_rate_hz
 
     def set_polling_rate(self, rate_hz: float) -> None:
-        """Set automatic polling from 0 to 10 Hz."""
+        """Set the base automatic polling rate from 0 to 10 Hz."""
         rate_hz = min(10.0, max(0.0, float(rate_hz)))
-        self._polling_rate_hz = rate_hz
-        if rate_hz == 0.0:
-            self._timer.stop()
-            if self._driver is not None:
+        with self._engine_lock:
+            self._polling_rate_hz = rate_hz
+            if rate_hz > 0.0:
+                self._poll_interval_ms = round(1000.0 / rate_hz)
+            self._update_polling_timer()
+            if self.effective_polling_rate_hz == 0.0 and self._driver is not None:
                 self._set_status(MotorEngineStatus.CONNECTED)
-            return
-        self._timer.setInterval(round(1000.0 / rate_hz))
-        if self._driver is not None and self._status is not MotorEngineStatus.STOPPED:
-            self._timer.start()
+
+    @contextmanager
+    def boosted_polling(self) -> Iterator[None]:
+        """Apply a 10 Hz minimum until the last measurement scope exits."""
+        with self._engine_lock:
+            self._polling_boost_users += 1
+        try:
+            with self._engine_lock:
+                self._update_polling_timer()
+            yield
+        finally:
+            with self._engine_lock:
+                self._polling_boost_users -= 1
+                self._update_polling_timer()
+
+    def _update_polling_timer(self) -> None:
+        """Apply the effective interval and connection state under the engine lock."""
+        rate_hz = self.effective_polling_rate_hz
+        interval = round(1000.0 / rate_hz) if self._polling_boost_users else self._poll_interval_ms
+        if (
+            rate_hz > 0.0
+            and self._driver is not None
+            and self._status is not MotorEngineStatus.STOPPED
+        ):
+            self._timer.start(interval)
+        else:
+            self._timer.stop()
+            self._timer.setInterval(interval)
 
     @coordinated_read
     def read_controller_state(self) -> MotorEngineState | None:
@@ -597,8 +638,8 @@ class MotorControllerEngine(QObject):
     def shutdown(self) -> None:
         """Stop polling, disconnect the controller, and release the singleton."""
         self._controller_poller.close()
-        self._timer.stop()
         with self._engine_lock:
+            self._timer.stop()
             if self._driver is not None:
                 self._disconnect_driver(self._driver, log_context="on shutdown")
             self._driver = None

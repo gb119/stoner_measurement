@@ -25,7 +25,8 @@ class MotorControllerScanPlugin(MotorControllerPluginMixin, StateScanPlugin):
     nested sequence steps run once the shared motor-controller engine reports
     that each target has been reached. The plugin polls the engine while
     settling and raises a state error if a point does not settle within the
-    state-scan timeout.
+    state-scan timeout. The shared engine polls at a minimum of 10 Hz
+    during the scan and restores its previous rate when the scan exits.
 
     The **Settings** tab controls velocity in degrees per second, acceleration
     in degrees per second squared, and whether each absolute move follows the

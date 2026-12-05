@@ -8,6 +8,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from traceback import format_exception_only
 from typing import Any
 from uuid import uuid4
 
@@ -2062,9 +2063,10 @@ class MeasurementApp(QMainWindow):
             # Auto-generated script: build the line-number → plugin map so that
             # exceptions can be attributed to the responsible sequence step.
             dock = self._main_window.dock_panel
-            steps = dock.sequence_steps
-            plugins = self._plugin_manager.plugins
-            _, line_map = self._engine.generate_sequence_code(steps, plugins, return_line_map=True)
+            generated = self._generate_sequence_code(dock.sequence_steps, validate=False)
+            if generated is None:
+                return
+            _, line_map = generated
         self._main_window.tabs.setCurrentIndex(self._TAB_EDITOR)
         error_message = self._engine.validate_script_syntax(
             script, customised=customised, line_map=line_map
@@ -2199,12 +2201,10 @@ class MeasurementApp(QMainWindow):
             self._main_window.tabs.setCurrentIndex(self._TAB_EDITOR)
         return code, line_map
 
-    def _generate_sequence_code(self, steps: list) -> tuple[str, dict] | None:
+    def _generate_sequence_code(self, steps: list, *, validate: bool = True) -> tuple[str, dict] | None:
         """Prepare step instances and generate code using the normal engine path."""
         from stoner_measurement.core.validation import ValidationError
         from stoner_measurement.plugins.base_plugin import BasePlugin
-
-        self._sync_sequence_steps_to_engine()
 
         def inject_step(step: object) -> None:
             if isinstance(step, tuple):
@@ -2216,20 +2216,25 @@ class MeasurementApp(QMainWindow):
             for child in children:
                 inject_step(child)
 
-        for step in steps:
-            inject_step(step)
         try:
+            self._sync_sequence_steps_to_engine()
+            for step in steps:
+                inject_step(step)
             generated = self._engine.generate_sequence_code(
                 steps, self._plugin_manager.plugins, return_line_map=True
             )
-            self._engine.validate_generated_sequence()
+            if validate:
+                self._engine.validate_generated_sequence()
             return generated
         except ValidationError as exc:
-            logger.error("%s", exc)
-            QMessageBox.warning(self, "Sequence Validation Error", str(exc))
+            message = "\n".join([str(exc), *getattr(exc, "__notes__", ())])
+            logger.error("%s", message)
+            QMessageBox.warning(self, "Sequence Validation Error", message)
             return None
-        except Exception:  # noqa: BLE001 - keep Qt action exceptions out of the terminal
-            logger.exception("Unable to generate sequence code")
+        except Exception as exc:  # noqa: BLE001 - report generation errors in the application
+            message = "".join(format_exception_only(exc)).rstrip()
+            logger.exception("Unable to generate sequence code\n%s", message)
+            QMessageBox.warning(self, "Sequence Script Generation Error", message)
             return None
 
     def _on_show_temp_panel(self) -> None:

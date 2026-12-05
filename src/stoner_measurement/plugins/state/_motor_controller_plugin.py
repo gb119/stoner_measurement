@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from qtpy.QtWidgets import (
@@ -16,6 +17,7 @@ from qtpy.QtWidgets import (
 )
 
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
+from stoner_measurement.core.sequence_hooks import HookScope
 from stoner_measurement.instruments.motor_controller import MotorMoveDirection
 from stoner_measurement.motor_control.engine import MotorControllerEngine
 from stoner_measurement.ui.widgets import SISpinBox
@@ -54,6 +56,12 @@ def _normalise_direction(value: object) -> MotorMoveDirection:
 
 class MotorControllerPluginMixin:
     """Shared engine-backed behaviour for motor state scan/sweep plugins."""
+
+    @contextmanager
+    def sequence_hook_scope(self) -> Iterator[HookScope]:
+        """Boost motor polling for the lifetime of the scan or sweep loop."""
+        with self._engine().boosted_polling(), super().sequence_hook_scope() as scope:
+            yield scope
 
     @property
     def controller_features(self) -> frozenset[str]:

@@ -48,6 +48,7 @@ from stoner_measurement.core.plugin_outputs import (
 )
 from stoner_measurement.core.trace_data import COLUMN_ROLE_Y, COLUMN_ROLE_Z, TraceData
 from stoner_measurement.instruments.current_source import CurrentSource
+from stoner_measurement.instruments.errors import InstrumentError
 from stoner_measurement.instruments.keithley import (
     Keithley2182A,
     KeithleyByteOrder,
@@ -141,8 +142,13 @@ _CLEANUP_EXCEPTIONS: tuple[type[Exception], ...] = (
     RuntimeError,
     pyvisa.Error,
 )
+_SECONDARY_IO_ERRORS = (InstrumentError, OSError, pyvisa.Error)
 
 _LINE_PERIOD = 0.02
+
+
+class _IncompleteMeterBuffer(RuntimeError):
+    """The meter returned fewer readings than the sweep requires."""
 
 
 class ConnectionMode(enum.Enum):
@@ -240,6 +246,11 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
     external trigger input. They may be wired in parallel, with the primary
     returning the meter-complete handshake, or daisy-chained so the primary
     triggers the secondary and the secondary advances the 6221.
+
+    In parallel wiring, a failed secondary 2182A acquisition is logged and
+    its columns contain NaNs for that sweep. The primary results are kept,
+    and the secondary is cleared for the next sweep. If clearing fails,
+    recovery is attempted again before the secondary is armed.
 
     The sweep timeout allows 10 seconds plus twice the estimated duration,
     with an additional 0.25 seconds per point for each autoranging meter in
@@ -468,6 +479,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
         self._k2182a: Nanovoltmeter | None = None
         self._secondary_nanovoltmeter: Nanovoltmeter | None = None
         self._secondary_voltages: tuple[float, ...] | None = None
+        self._secondary_needs_recovery = False
         self._sweep_values: np.ndarray | None = None
         self._nominal_sweep_values: np.ndarray | None = None
         self._resistance_voltage_columns: dict[str, str] = {}
@@ -903,6 +915,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             self._configure_primary_nanovoltmeter(primary, len(sweep_values))
             if secondary is not None:
                 self._configure_nanovoltmeter(secondary, len(sweep_values), prefix="_secondary_")
+                self._secondary_needs_recovery = False
             source.sweep_abort()
             source.sweep_arm()
 
@@ -1120,17 +1133,16 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
         n = len(self._sweep_values)
         timeout = self._sweep_timeout(n)
         post_sweep_delay = self._post_sweep_delay()
+        secondary = self._secondary_nanovoltmeter if self._secondary_enabled else None
+        self._secondary_voltages = (math.nan,) * n if secondary is not None else None
 
         try:
-            # ---- Arm 6221 sweep and initiate 2182A trigger system. ----
             self._k6221.clear_sweep_complete_event()
+            # Give the secondary the primary meter's setup time before the first trigger.
+            if secondary is not None and not self._arm_secondary_meter(secondary):
+                secondary = None
             self._k2182a.set_buffer_feed_continuous_next()
             self._k2182a.initiate()
-            self._secondary_voltages = None
-            if self._secondary_enabled:
-                assert self._secondary_nanovoltmeter is not None
-                self._secondary_nanovoltmeter.set_buffer_feed_continuous_next()
-                self._secondary_nanovoltmeter.initiate()
 
             # ---- Start sweep ----
             self._k6221.sweep_init()
@@ -1149,28 +1161,80 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             voltages = self._read_meter_buffer(
                 self._k2182a, n, label="2182A", post_sweep_delay=post_sweep_delay
             )
-            if self._secondary_enabled:
-                assert self._secondary_nanovoltmeter is not None
-                self._secondary_voltages = self._read_meter_buffer(
-                    self._secondary_nanovoltmeter,
-                    n,
-                    label="Secondary nanovoltmeter",
-                    post_sweep_delay=post_sweep_delay,
-                )
+            if secondary is not None:
+                self._read_secondary_buffer(secondary, n, post_sweep_delay)
         except Exception as exc:
             # ---- Attempt a clean abort on any failure. ----
             self._log.error(f"{self.__class__.__name__}: Exception during execute loop {exc}")
-            try:
-                self._k6221.sweep_abort()
-                self._k2182a.abort()
-                if self._secondary_nanovoltmeter is not None:
-                    self._secondary_nanovoltmeter.abort()
-                self._k6221.enable_output(False)
-            except _CLEANUP_EXCEPTIONS as exc:
-                self._log.error(f"{self.__class__.__name__}:Exceptions during cleanup {exc}")
+            cleanup = [
+                self._k6221.sweep_abort,
+                partial(self._k6221.enable_output, False),
+                self._k2182a.abort,
+            ]
+            if self._secondary_nanovoltmeter is not None:
+                cleanup.append(self._secondary_nanovoltmeter.abort)
+            for action in cleanup:
+                try:
+                    action()
+                except (InstrumentError, *_CLEANUP_EXCEPTIONS) as cleanup_error:
+                    self._log.error("6221/2182A sweep cleanup failed: %s", cleanup_error)
             raise
 
         return list(zip(self._sweep_values, voltages, strict=True))
+
+    def _arm_secondary_meter(self, meter: Nanovoltmeter) -> bool:
+        """Arm the secondary, retrying any outstanding recovery before use."""
+        if self._secondary_needs_recovery and isinstance(meter, Keithley2182A):
+            if not self._recover_secondary_meter(meter):
+                return False
+        try:
+            meter.set_buffer_feed_continuous_next()
+            meter.initiate()
+        except _SECONDARY_IO_ERRORS as exc:
+            if not self._handle_secondary_failure(meter, exc):
+                raise
+            return False
+        return True
+
+    def _read_secondary_buffer(self, meter: Nanovoltmeter, count: int, delay: float) -> None:
+        """Publish a complete secondary buffer or retain the NaNs for this sweep."""
+        try:
+            self._secondary_voltages = self._read_meter_buffer(
+                meter, count, label="Secondary nanovoltmeter", post_sweep_delay=delay
+            )
+        except (*_SECONDARY_IO_ERRORS, _IncompleteMeterBuffer, ValueError) as exc:
+            if not self._handle_secondary_failure(meter, exc):
+                raise
+
+    def _handle_secondary_failure(self, meter: Nanovoltmeter, error: Exception) -> bool:
+        """Recover the optional parallel 2182A without interrupting the primary sweep."""
+        if self._secondary_trigger_mode is not SecondaryTriggerMode.PARALLEL or not isinstance(
+            meter, Keithley2182A
+        ):
+            return False
+        self._log.warning(
+            "Secondary nanovoltmeter (%s) acquisition failed; recording NaNs for this sweep: %s",
+            self._secondary_resource,
+            error,
+        )
+        self._secondary_needs_recovery = True
+        self._recover_secondary_meter(meter)
+        return True
+
+    def _recover_secondary_meter(self, meter: Keithley2182A) -> bool:
+        """Clear the secondary 2182A and track whether it is ready to arm."""
+        try:
+            meter.recover_buffered_acquisition()
+        except _SECONDARY_IO_ERRORS as exc:
+            self._log.warning(
+                "Secondary nanovoltmeter (%s) recovery failed; will retry before the next sweep: %s",
+                self._secondary_resource,
+                exc,
+            )
+            return False
+        self._secondary_needs_recovery = False
+        self._log.info("Secondary nanovoltmeter (%s) recovered.", self._secondary_resource)
+        return True
 
     def _sweep_timeout(self, count: int) -> float:
         """Budget for all conversions and range changes that can hold up the source."""
@@ -1200,7 +1264,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             if len(readings) == count:
                 return readings
             if time.monotonic() > read_deadline:
-                raise RuntimeError(
+                raise _IncompleteMeterBuffer(
                     f"{label} returned {len(readings)} readings but expected {count} "
                     f"after waiting {post_sweep_delay:.2f} s beyond sweep completion."
                 )
@@ -1308,6 +1372,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
         self._k2182a = None
         self._secondary_nanovoltmeter = None
         self._secondary_voltages = None
+        self._secondary_needs_recovery = False
         self._sweep_values = None
         self._nominal_sweep_values = None
         self._set_status(TraceStatus.IDLE)
@@ -2389,6 +2454,9 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             "&rarr; secondary meter &rarr; 6221. Daisy-chain timing includes both "
             "conversions; parallel configuration warns when the secondary conversion "
             "may overrun the next trigger.</p>"
+            "<p>If a parallel 2182A acquisition fails, the primary data are kept and the "
+            "secondary columns contain NaNs for that sweep. The secondary is cleared "
+            "so it can be armed again for the next sweep.</p>"
             "<p>Plot and transform channel selectors offer the full configured "
             "IV schema before acquisition, including enabled secondary channels "
             "and differential resistance or conductance.</p>"

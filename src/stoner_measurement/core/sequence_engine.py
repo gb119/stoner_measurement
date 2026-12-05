@@ -60,6 +60,7 @@ from qtpy.QtCore import QObject, QThread
 
 from stoner_measurement.core.chart_trace import ChartTrace
 from stoner_measurement.core.trace_data import TraceData
+from stoner_measurement.core.validation import sequence_step_context
 from stoner_measurement.qt_compat import pyqtSignal
 
 if TYPE_CHECKING:
@@ -1998,9 +1999,11 @@ class SequenceEngine(QObject):
 
         for plugin in all_step_plugins:
             if isinstance(plugin, RunAgainCommand):
-                plugin.bind_sequence_steps(validation_steps)
+                with sequence_step_context(plugin, "binding the sequence steps"):
+                    plugin.bind_sequence_steps(validation_steps)
         for plugin in ordered_plugins:
-            plugin.validate_sequence_position(validation_steps)
+            with sequence_step_context(plugin, "checking its position in the sequence"):
+                plugin.validate_sequence_position(validation_steps)
 
         if not ordered_plugins:
             code = "\n".join(header) + "# No sequence steps defined yet.\n"
@@ -2039,12 +2042,13 @@ class SequenceEngine(QObject):
             lines.append("    # __SM_END__")
         lines.append("finally:")
         for plugin in ordered_plugins:
-            lines.extend(plugin.generate_finally_code(1))
-        disconnect_lines = [
-            f"    {plugin.instance_name}.disconnect()"
-            for plugin in reversed(ordered_plugins)
-            if plugin.has_lifecycle
-        ]
+            with sequence_step_context(plugin, "generating cleanup code"):
+                lines.extend(plugin.generate_finally_code(1))
+        disconnect_lines = []
+        for plugin in reversed(ordered_plugins):
+            with sequence_step_context(plugin, "generating disconnect code"):
+                if plugin.has_lifecycle:
+                    disconnect_lines.append(f"    {plugin.instance_name}.disconnect()")
         if disconnect_lines:
             lines.extend(disconnect_lines)
         else:
@@ -2140,12 +2144,13 @@ class SequenceEngine(QObject):
             else:
                 plugin = plugins.get(plugin_or_name)  # type: ignore[arg-type]
 
-            if plugin is not None and getattr(plugin, "disabled", False):
-                return
-
-            if plugin is not None and id(plugin) not in seen_ids:
-                ordered.append(plugin)
-                seen_ids.add(id(plugin))
+            if plugin is not None:
+                with sequence_step_context(plugin, "checking whether it is enabled"):
+                    if getattr(plugin, "disabled", False):
+                        return
+                if id(plugin) not in seen_ids:
+                    ordered.append(plugin)
+                    seen_ids.add(id(plugin))
 
             for sub in sub_steps:
                 _collect(sub)
@@ -2174,11 +2179,13 @@ class SequenceEngine(QObject):
             "",
         ]
         for plugin in ordered_plugins:
-            lines.extend(plugin.generate_instantiation_code())
+            with sequence_step_context(plugin, "generating instantiation code"):
+                lines.extend(plugin.generate_instantiation_code())
         for plugin in ordered_plugins:
-            lines.append(f"{plugin.instance_name}.start()")
-            if plugin.delay_configuration:
-                lines.append(f"{plugin.instance_name}.delay_configuration = True")
+            with sequence_step_context(plugin, "generating startup code"):
+                lines.append(f"{plugin.instance_name}.start()")
+                if plugin.delay_configuration:
+                    lines.append(f"{plugin.instance_name}.delay_configuration = True")
         from stoner_measurement.plugins.command.reconfigure import ReconfigureCommand
 
         variables = ", ".join(plugin.instance_name for plugin in ordered_plugins)
@@ -2204,8 +2211,9 @@ class SequenceEngine(QObject):
         """
         lines: list[str] = ["# Connect and initialise all plugins."]
         for plugin in ordered_plugins:
-            if plugin.has_lifecycle and not plugin.delay_configuration:
-                lines.append(f"{plugin.instance_name}.connect()")
+            with sequence_step_context(plugin, "generating connection code"):
+                if plugin.has_lifecycle and not plugin.delay_configuration:
+                    lines.append(f"{plugin.instance_name}.connect()")
         lines.append("")
         return lines
 
@@ -2222,8 +2230,9 @@ class SequenceEngine(QObject):
         """
         lines: list[str] = ["# Configure all plugins."]
         for plugin in ordered_plugins:
-            if plugin.has_lifecycle and not plugin.delay_configuration:
-                lines.append(f"{plugin.instance_name}.configure()")
+            with sequence_step_context(plugin, "generating configuration code"):
+                if plugin.has_lifecycle and not plugin.delay_configuration:
+                    lines.append(f"{plugin.instance_name}.configure()")
         lines.append("")
         return lines
 
@@ -2271,13 +2280,14 @@ class SequenceEngine(QObject):
             if plugin is None:
                 return [f"{prefix}# {plugin_or_name}: plugin not found"]
 
-            if getattr(plugin, "disabled", False):
-                return []
+            with sequence_step_context(plugin, "generating action code"):
+                if getattr(plugin, "disabled", False):
+                    return []
 
-            lines = plugin.generate_action_code(indent, sub_steps, _render_action)
-            if plugin.has_lifecycle:
-                lines.insert(0, f"{prefix}{plugin.instance_name}.require_ready()")
-            return lines
+                lines = plugin.generate_action_code(indent, sub_steps, _render_action)
+                if plugin.has_lifecycle:
+                    lines.insert(0, f"{prefix}{plugin.instance_name}.require_ready()")
+                return lines
 
         for step in steps:
             start_idx = len(action_lines)

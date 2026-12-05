@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from stoner_measurement.core.sequence_engine import SequenceEngine, _to_var_name
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.command.details import DetailsCommand
+from stoner_measurement.plugins.sequence import RunSequentiallyPlugin
 from stoner_measurement.plugins.trace import DummyPlugin
 
 # ---------------------------------------------------------------------------
@@ -313,6 +316,35 @@ class TestScriptExecution:
 
 
 class TestCodeGeneration:
+    @pytest.mark.parametrize(
+        ("hook", "activity"),
+        [
+            ("validate_sequence_position", "checking its position in the sequence"),
+            ("generate_instantiation_code", "generating instantiation code"),
+            ("generate_action_code", "generating action code"),
+            ("generate_finally_code", "generating cleanup code"),
+        ],
+    )
+    def test_generation_error_names_nested_step_and_preserves_exception(
+        self, engine, monkeypatch, hook, activity
+    ):
+        parent = RunSequentiallyPlugin()
+        child = DummyPlugin()
+        child.instance_name = "nested_measurement"
+        original_error = OSError("sample configuration unavailable")
+
+        def fail(*_args):
+            raise original_error
+
+        monkeypatch.setattr(child, hook, fail)
+        with pytest.raises(OSError, match="sample configuration unavailable") as failure:
+            engine.generate_sequence_code([(parent, [child])], {})
+
+        assert failure.value is original_error
+        assert failure.value.__notes__ == [
+            f"Sequence step nested_measurement ({child.name}) while {activity}."
+        ]
+
     def test_empty_steps_returns_comment(self, engine):
         code = engine.generate_sequence_code([], {})
         assert "No sequence steps" in code

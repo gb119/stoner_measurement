@@ -1,5 +1,53 @@
 # Testing Restructure Plan
 
+## 2026-12-05: Temporary motor polling during scans and sweeps
+
+- Motor scan and sweep execution scopes use the greater of 10 Hz and the
+  controller's base polling rate. An explicit sweep rate supplies that base.
+  Nested scopes share one boost, and the timer restores its previous interval
+  or disabled state on exit. The boost is excluded from saved configuration.
+- Extended existing tests for the timer interval, disabled polling, nested
+  scopes, and restoration after normal completion, errors or cancellation in
+  both direct and generated sequences. No tests moved or removed.
+- 406 tests passed with Conda Python 3.14.7 and offscreen PyQt5. Ruff and
+  whitespace checks passed. Controller timing was checked with simulated hardware.
+
+## 2026-12-05: Run Again and script generation diagnostics
+
+- Run Again reports missing, unset and disabled targets with guidance for
+  selecting a valid step on General.
+- Script generation preserves the original exception and identifies the
+  innermost failing step and generation phase. The application shows those
+  details in the warning. Unexpected failures retain the traceback in the log.
+- Added coverage for deletion after a successful build, missing and disabled
+  targets, exceptions in nested steps and repeated actions, and rebuilding
+  successfully after restoring the target. No tests moved or removed.
+- 367 tests passed with Conda Python 3.14.7 and offscreen PyQt5 across the
+  sequence engine, affected plugins and application error paths.
+
+## 2026-12-05: Parallel secondary 2182A acquisition recovery
+
+- A timed-out or incomplete secondary acquisition yields a full set of NaN
+  secondary values for that sweep. The primary I-V data and its statistics
+  remain available to downstream sequence steps.
+- The driver uses addressed GPIB Selected Device Clear before issuing further
+  SCPI commands. It then clears status, aborts the secondary trigger model,
+  clears the partial trace, and verifies operation completion. See the
+  [2182A manual](https://download.tek.com/manual/2182A-900-01C_July_2022_User.pdf),
+  sections 2-15, 11-4, 13-89 to 13-94 and 14-14. The reported `-410` can
+  result from interrupting a pending query after the MAV timeout. The reason
+  the buffer query originally failed to respond remains unverified.
+- Added driver, trace and sequence regression coverage for the clear-before-
+  abort order, a failed clear, partial buffers, deferred recovery, fatal sweep
+  errors and continuation through Plot Points and incremental TDI Save into a
+  fresh secondary acquisition. No tests moved or removed.
+- Validation on Conda Python 3.14.7 and offscreen PyQt5 yielded 817 passed and
+  one optional-dependency skip, with runtime warnings treated as errors.
+  Physical instrument timing and recovery still require bench verification.
+- The secondary now initiates before the primary, giving it the primary's
+  setup time before the first trigger. The sweep startup test asserts both
+  initiations precede source start in that order.
+
 ## 2026-11-30: Plot Points custom Y-axis labels
 
 - Plot Points now sends its configured Y label as axis metadata on both signal

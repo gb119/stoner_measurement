@@ -489,10 +489,16 @@ class GpibTransport(BaseTransport):
         import pyvisa
 
         try:
-            self._visa_call("device_clear", self._resource.clear)
-            self._log_comms_traffic("IEEE", "Connection flushed.")
+            self.clear_device()
         except pyvisa.VisaIOError as exc:
             logger.debug("Ignoring GPIB Device Clear failure for %s: %s", self.resource_string, exc)
+
+    def clear_device(self) -> None:
+        """Clear the addressed GPIB resource, propagating any VISA failure."""
+        if self._resource is None:
+            raise ConnectionError("GPIB transport is not open.")
+        self._visa_call("device_clear", self._resource.clear)
+        self._log_comms_traffic("IEEE", "Connection flushed.")
 
     def send_group_execute_trigger(self) -> None:
         """Send an IEEE-488 GET (Group Execute Trigger) for this instrument."""

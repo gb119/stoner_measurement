@@ -966,7 +966,7 @@ class TracePlugin(QObject, BasePlugin, metaclass=_ABCQObjectMeta):
                 calculate additional statistics or use derived samples.
         """
         values = np.asarray(trace_data.df[column], dtype=float)
-        if values.size == 0:
+        if np.isnan(values).all():
             return {"mean": float("nan"), "std": float("nan")}
         return {"mean": float(np.nanmean(values)), "std": float(np.nanstd(values))}
 

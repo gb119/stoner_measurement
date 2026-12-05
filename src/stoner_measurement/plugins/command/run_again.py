@@ -7,6 +7,7 @@ from typing import Any
 
 from qtpy.QtWidgets import QCheckBox, QComboBox, QFormLayout, QWidget
 
+from stoner_measurement.core.validation import sequence_step_context
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.ui.widgets import WrappingLabel
@@ -26,9 +27,11 @@ class RunAgainCommand(CommandPlugin):
     nested steps too. Results belong to the target instance; this command
     creates no separate dataset.
 
-    Disabled or missing targets and recursive selections are rejected. Direct
-    ``execute()`` calls raise an error: the generated sequence inserts the
-    target's action at the current position.
+    Script generation reports missing or disabled targets, including targets
+    deleted after selection. Choose an existing, enabled step on **General**
+    to resolve the error. The generator also rejects recursive selections.
+    Direct ``execute()`` calls raise an error because the generated sequence
+    inserts the target's action at the current position.
 
     Attributes:
         target_step (str):
@@ -75,12 +78,15 @@ class RunAgainCommand(CommandPlugin):
         return [plugin for plugin in self.sequence_engine.step_plugins() if plugin is not self]
 
     def _target_plugin(self) -> BasePlugin:
+        if not self.target_step:
+            raise RuntimeError("Run Again has no target. Select a sequence step on General.")
         for plugin in self.eligible_steps():
             if plugin.instance_name == self.target_step:
                 return plugin
-        if not self.target_step:
-            raise RuntimeError("No sequence step is selected to run again.")
-        raise RuntimeError(f"Sequence step {self.target_step!r} is not present in the sequence.")
+        raise RuntimeError(
+            f"Run Again target {self.target_step!r} is not present in the sequence. "
+            "Select an existing step on General."
+        )
 
     def bind_sequence_steps(self, steps: list) -> None:
         """Bind the nested sequence tree used during code generation."""
@@ -102,7 +108,10 @@ class RunAgainCommand(CommandPlugin):
             target = self._target_plugin()
             found = (target, [])
         if found[0].disabled:
-            raise RuntimeError(f"Sequence step {self.target_step!r} is disabled and cannot run again.")
+            raise RuntimeError(
+                f"Run Again target {self.target_step!r} is disabled. "
+                "Enable it or select another step on General."
+            )
         return found
 
     def execute(self) -> None:
@@ -124,22 +133,25 @@ class RunAgainCommand(CommandPlugin):
         if self._rendering:
             raise RuntimeError("Run Again selections form a recursive cycle.")
         target, target_sub_steps = self._target_descriptor()
-        prefix = "    " * indent
-        lines: list[str] = []
-        if self.reconnect_and_configure and target.has_lifecycle:
-            lines.extend(
-                [
-                    f"{prefix}{target.instance_name}.connect()",
-                    f"{prefix}{target.instance_name}.configure()",
-                ]
-            )
-        elif target.has_lifecycle:
-            lines.append(f"{prefix}{target.instance_name}.require_ready()")
-        self._rendering = True
-        try:
-            lines.extend(target.generate_action_code(indent, target_sub_steps, render_sub_step))
-        finally:
-            self._rendering = False
+        with sequence_step_context(
+            target, f"generating repeated action code for {self.instance_name}"
+        ):
+            prefix = "    " * indent
+            lines: list[str] = []
+            if self.reconnect_and_configure and target.has_lifecycle:
+                lines.extend(
+                    [
+                        f"{prefix}{target.instance_name}.connect()",
+                        f"{prefix}{target.instance_name}.configure()",
+                    ]
+                )
+            elif target.has_lifecycle:
+                lines.append(f"{prefix}{target.instance_name}.require_ready()")
+            self._rendering = True
+            try:
+                lines.extend(target.generate_action_code(indent, target_sub_steps, render_sub_step))
+            finally:
+                self._rendering = False
         return lines
 
     def to_json(self) -> dict[str, Any]:

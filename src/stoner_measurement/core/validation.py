@@ -1,4 +1,4 @@
-"""Side-effect-free preflight checks for sequence configuration."""
+"""Preflight checks and step diagnostics for sequence configuration."""
 
 from __future__ import annotations
 
@@ -6,12 +6,32 @@ import ast
 import builtins
 import logging
 import symtable
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from stoner_measurement.plugins.base_plugin import BasePlugin
 
 
 class ValidationError(ValueError):
     """Configuration that prevents a sequence from starting."""
+
+
+@contextmanager
+def sequence_step_context(plugin: BasePlugin, activity: str) -> Iterator[None]:
+    """Annotate errors with the innermost step, preserving the original exception."""
+    try:
+        yield
+    except Exception as exc:
+        prefix = "Sequence step "
+        if not any(note.startswith(prefix) for note in getattr(exc, "__notes__", ())):
+            try:
+                step = f"{plugin.instance_name} ({plugin.name})"
+            except Exception:  # noqa: BLE001 - a broken identity must not hide the failure
+                step = type(plugin).__name__
+            exc.add_note(f"{prefix}{step} while {activity}.")
+        raise
 
 
 def validate_expression(expression: str, namespace: Mapping[str, Any], *, label: str) -> bool:

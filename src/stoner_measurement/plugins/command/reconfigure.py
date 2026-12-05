@@ -8,6 +8,7 @@ from typing import Any
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QCheckBox, QListWidget, QListWidgetItem, QVBoxLayout, QWidget
 
+from stoner_measurement.core.validation import sequence_step_context
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.command.base import CommandPlugin
 
@@ -202,10 +203,11 @@ def rebuild_delayed_configuration(
     selected = set()
     for plugin in all_plugins:
         if isinstance(plugin, ReconfigureCommand):
-            plugin.bind_sequence_plugins(all_plugins, active)
-            plugin._setup_changed = changed
-            if plugin in active and plugin.suppress_startup_setup:
-                selected.update(plugin.target_names)
+            with sequence_step_context(plugin, "resolving Reconfigure targets"):
+                plugin.bind_sequence_plugins(all_plugins, active)
+                plugin._setup_changed = changed
+                if plugin in active and plugin.suppress_startup_setup:
+                    selected.update(plugin.target_names)
     for plugin in active:
         plugin.delay_configuration = plugin.instance_name in selected
     return all_plugins

@@ -25,13 +25,15 @@ class MotorControllerSweepPlugin(MotorControllerPluginMixin, StateSweepPlugin):
     the initial positioning move.
 
     The **Sweep** tab also controls the timeout factor and optional temporary
-    motor-engine polling rate. The timeout is the generator's estimated
-    duration multiplied by the configured factor, which defaults to ``2.0``;
-    the previous engine polling rate is restored when the sweep exits. The
-    **Settings** tab controls acceleration, move direction, and which measured
-    angle, target-angle, and angular-rate outputs are published. Motion rates
-    come from the sweep segments, so there is no separate fixed-velocity
-    control. The **Data** tab selects values recorded during motion.
+    base polling rate. The engine polls at the greater of 10 Hz and the base
+    rate during the sweep. A setting of ``0`` uses the normal engine rate as
+    the base. The previous rate is restored when the sweep exits. The timeout
+    is the generator's estimated duration multiplied by the configured factor,
+    which defaults to ``2.0``. The **Settings** tab controls acceleration,
+    move direction, and which measured angle, target-angle, and angular-rate
+    outputs are published. Motion rates come from the sweep segments, so there is no
+    separate fixed-velocity control. The **Data** tab selects values recorded
+    during motion.
 
     The plugin connects the application's preferred controller through the
     shared motor engine when necessary. Completing or aborting the sweep
@@ -48,6 +50,9 @@ class MotorControllerSweepPlugin(MotorControllerPluginMixin, StateSweepPlugin):
         sweep_rate_time_scale_seconds (float):
             Time-scale factor used to interpret sweep rates. This plugin uses
             ``1.0`` so that configured ramp rates are treated as ``deg/s``.
+        engine_polling_rate_hz (float | str):
+            Optional base polling rate for this sweep. Zero uses the current
+            engine setting. The effective rate during the sweep is at least 10 Hz.
         sweep_generator (BaseSweepGenerator):
             Active sweep generator instance controlling the angular
             trajectory.
@@ -92,6 +97,11 @@ class MotorControllerSweepPlugin(MotorControllerPluginMixin, StateSweepPlugin):
 
     _default_sweep_timeout_factor = 2.0
     _sweep_rate_time_scale_seconds = 1.0
+    _engine_polling_rate_tooltip = (
+        "Base motor-engine polling rate during this sweep. Set to 0 Hz to use the "
+        "current engine rate as the base. The sweep uses the greater of 10 Hz and "
+        "the base rate, then restores the previous engine rate when it exits."
+    )
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)

@@ -96,12 +96,62 @@ def test_configuration_round_trip_and_rename(qapp):
 
 
 def test_missing_target_is_reported_during_generation(qapp, engine):
+    target = WaitCommand()
+    target.instance_name = "pause_to_repeat"
     command = RunAgainCommand()
-    command.target_step = "deleted"
+    command.target_step = target.instance_name
+    _engine_with_steps(engine, target, command)
+    assert engine.generate_sequence_code([target, command], {}).count("pause_to_repeat()") == 2
+
     _engine_with_steps(engine, command)
 
-    with pytest.raises(RuntimeError, match="not present"):
+    with pytest.raises(
+        RuntimeError, match="Run Again target 'pause_to_repeat' is not present"
+    ) as failure:
         engine.generate_sequence_code([command], {})
+
+    assert "Select an existing step on General." in str(failure.value)
+    assert failure.value.__notes__ == [
+        "Sequence step run_again (Run Again) while generating action code."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("target_name", "message"),
+    [
+        ("", "Run Again has no target"),
+        ("disabled_pause", "Run Again target 'disabled_pause' is disabled"),
+    ],
+)
+def test_unset_or_disabled_target_reports_the_reason(qapp, engine, target_name, message):
+    target = WaitCommand()
+    target.instance_name = "disabled_pause"
+    target.disabled = True
+    command = RunAgainCommand()
+    command.target_step = target_name
+    _engine_with_steps(engine, target, command)
+
+    with pytest.raises(RuntimeError, match=message):
+        engine.generate_sequence_code([target, command], {})
+
+
+def test_repeated_action_generation_error_names_target_and_command(qapp, engine, monkeypatch):
+    target = WaitCommand()
+    target.instance_name = "pause_to_repeat"
+    command = RunAgainCommand()
+    command.target_step = target.instance_name
+    _engine_with_steps(engine, target, command)
+
+    def fail(*_args):
+        raise ValueError("invalid wait expression")
+
+    monkeypatch.setattr(target, "generate_action_code", fail)
+    with pytest.raises(ValueError, match="invalid wait expression") as failure:
+        engine.generate_sequence_code([command], {})
+
+    assert failure.value.__notes__ == [
+        "Sequence step pause_to_repeat (Wait) while generating repeated action code for run_again."
+    ]
 
 
 def test_repeats_a_container_with_its_nested_steps(qapp, engine):

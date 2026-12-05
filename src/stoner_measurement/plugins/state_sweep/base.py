@@ -139,11 +139,7 @@ class _StateSweepPage(QWidget):
         polling_rate_spin = SISpinBox(allow_expressions=True)
         polling_rate_spin.setOpts(bounds=(0.0, 10.0), decimals=3, step=0.5, suffix="Hz")
         polling_rate_spin.setValue(plugin.engine_polling_rate_hz)
-        polling_rate_spin.setToolTip(
-            "Temporary controller-engine polling rate used during this sweep. "
-            "The previous rate is restored when the sweep loop exits. Set to "
-            "0 Hz to leave the engine rate unchanged."
-        )
+        polling_rate_spin.setToolTip(plugin._engine_polling_rate_tooltip)  # noqa: SLF001
         polling_rate_spin.sigValueChanged.connect(
             lambda sb: setattr(plugin, "engine_polling_rate_hz", sb.value())
         )
@@ -336,6 +332,11 @@ class StateSweepPlugin(StatePlugin):
     sweep_generator_changed = pyqtSignal()
 
     _default_sweep_timeout_factor: ClassVar[float] = _TIMEOUT_FACTOR_DEFAULT
+    _engine_polling_rate_tooltip: ClassVar[str] = (
+        "Temporary controller-engine polling rate used during this sweep. "
+        "The previous rate is restored when the sweep loop exits. Set to "
+        "0 Hz to leave the engine rate unchanged."
+    )
     _sweep_rate_time_scale_seconds: ClassVar[float] = 1.0
 
     def __init__(self, parent: QObject | None = None) -> None:
@@ -668,7 +669,8 @@ class StateSweepPlugin(StatePlugin):
         if not callable(engine_factory):
             return period
         engine = engine_factory()  # pylint: disable=not-callable
-        rate = max(0.0, float(getattr(engine, "polling_rate_hz", 0.0)))
+        base_rate = getattr(engine, "polling_rate_hz", 0.0)
+        rate = max(0.0, float(getattr(engine, "effective_polling_rate_hz", base_rate)))
         return max(period, 1.0 / rate) if rate > 0.0 else period
 
     # ------------------------------------------------------------------

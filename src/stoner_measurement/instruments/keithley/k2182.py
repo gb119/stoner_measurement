@@ -20,6 +20,7 @@ from stoner_measurement.instruments.protocol.base import BaseProtocol
 from stoner_measurement.instruments.protocol.scpi import ScpiProtocol
 from stoner_measurement.instruments.transport.base import BaseTransport
 from stoner_measurement.instruments.transport.gpib_transport import (
+    GpibTransport,
     PassThroughGpibTransport,
 )
 
@@ -424,6 +425,29 @@ class Keithley2182A(KeithleyScpiDataFormatMixin, Nanovoltmeter):
     def abort(self) -> None:
         """Abort a running measurement sequence and return to idle."""
         self.write(":ABOR")
+
+    def recover_buffered_acquisition(self) -> None:
+        """Discard a failed acquisition on a directly addressed GPIB meter.
+
+        Clear any pending reply before sending SCPI commands, then return the
+        trigger model to idle and empty the trace buffer. The acquisition
+        settings are retained so the caller can arm the next sweep normally.
+        """
+        transport = self.transport
+        if not isinstance(transport, GpibTransport) or isinstance(
+            transport, PassThroughGpibTransport
+        ):
+            raise InstrumentError(
+                "Buffered acquisition recovery requires a direct GPIB connection."
+            )
+        with self._lock:
+            transport.clear_device()
+            with transport.suppress_status_error_check():
+                self.write("*CLS")
+            self.abort()
+            self.clear_buffer()
+            if self.query("*OPC?") not in {"1", "+1"}:
+                raise InstrumentError("2182A did not confirm buffered acquisition recovery.")
 
     def clear_buffer(self) -> None:
         """Clear all readings from the instrument trace buffer."""

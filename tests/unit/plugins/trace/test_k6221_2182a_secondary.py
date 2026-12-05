@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import numpy as np
 import pytest
 from qtpy.QtWidgets import QCheckBox, QComboBox, QFormLayout, QGroupBox, QLabel, QLineEdit
 
+from stoner_measurement.instruments.errors import InstrumentError
 from stoner_measurement.instruments.keithley.k182 import Keithley182
 from stoner_measurement.instruments.keithley.k2182 import Keithley2182A
 from stoner_measurement.instruments.nanovoltmeter import NanovoltmeterTriggerSource
@@ -249,7 +250,7 @@ def test_measure_adds_prefixed_secondary_derived_columns(qapp):
     assert trace.df.iloc[2]["hall P"] == pytest.approx(-3.6)
 
 
-def test_acquisition_arms_and_reads_secondary_meter(qapp):
+def test_acquisition_arms_secondary_before_primary_and_reads_both_meters(qapp):
     plugin = _enabled_plugin()
     plugin._k6221 = MagicMock()
     plugin._k6221.wait_for_sweep_complete_srq.return_value = True
@@ -257,14 +258,85 @@ def test_acquisition_arms_and_reads_secondary_meter(qapp):
     plugin._k2182a.read_buffer.return_value = (0.1, 0.2)
     plugin._secondary_nanovoltmeter.read_buffer.return_value = (0.3, 0.4)
     plugin._sweep_values = np.array([1.0, 2.0])
+    startup = MagicMock()
+    startup.attach_mock(plugin._secondary_nanovoltmeter.initiate, "initiate_secondary")
+    startup.attach_mock(plugin._k2182a.initiate, "initiate_primary")
+    startup.attach_mock(plugin._k6221.sweep_init, "start_sweep")
 
     with patch("stoner_measurement.plugins.trace.k6221_2182a.time.sleep"):
         pairs = plugin._acquire_pairs({})
 
     assert pairs == [(1.0, 0.1), (2.0, 0.2)]
-    plugin._secondary_nanovoltmeter.initiate.assert_called_once_with()
+    assert startup.mock_calls == [
+        call.initiate_secondary(),
+        call.initiate_primary(),
+        call.start_sweep(),
+    ]
     plugin._secondary_nanovoltmeter.read_buffer.assert_called_once_with(count=2)
     assert plugin._secondary_voltages == (0.3, 0.4)
+
+
+def test_incomplete_secondary_buffer_is_discarded(qapp, caplog):
+    plugin = _enabled_plugin()
+    plugin._k6221 = MagicMock()
+    plugin._k2182a = MagicMock()
+    plugin._k2182a.read_buffer.return_value = (0.1, 0.2, 0.3)
+    meter = plugin._secondary_nanovoltmeter = MagicMock(spec=Keithley2182A)
+    meter.read_buffer.return_value = (0.9, 0.8)
+    plugin._sweep_values = np.array([1.0, 2.0, 3.0])
+    with patch("stoner_measurement.plugins.trace.k6221_2182a.time") as clock:
+        clock.monotonic.side_effect = [0, 0, 100]
+        trace = plugin.measure({})["IV"]
+
+    assert trace.df["secondary V"].isna().all()
+    assert "returned 2 readings but expected 3" in caplog.text
+    meter.recover_buffered_acquisition.assert_called_once_with()
+
+
+@pytest.mark.parametrize("fail_recovery", [False, True])
+def test_secondary_arm_failure_skips_point_and_retries_recovery(qapp, fail_recovery):
+    plugin = _enabled_plugin()
+    plugin._k6221 = MagicMock()
+    plugin._k2182a = MagicMock()
+    plugin._k2182a.read_buffer.return_value = (0.1, 0.2)
+    meter = plugin._secondary_nanovoltmeter = MagicMock(spec=Keithley2182A)
+    meter.initiate.side_effect = [InstrumentError("Init ignored"), None]
+    meter.recover_buffered_acquisition.side_effect = (
+        [TimeoutError("clear failed"), TimeoutError("still unavailable"), None]
+        if fail_recovery
+        else [None]
+    )
+    meter.read_buffer.return_value = (0.3, 0.4)
+    plugin._sweep_values = np.array([1.0, 2.0])
+
+    with patch("stoner_measurement.plugins.trace.k6221_2182a.time.sleep"):
+        missing = [plugin.measure({})["IV"] for _ in range(2 if fail_recovery else 1)]
+        restored = plugin.measure({})["IV"]
+
+    for trace in missing:
+        assert trace.df["V"].tolist() == [0.1, 0.2]
+        assert trace.df["secondary V"].isna().all()
+    assert restored.df["secondary V"].tolist() == [0.3, 0.4]
+    meter.read_buffer.assert_called_once_with(count=2)
+    assert meter.recover_buffered_acquisition.call_args_list == [call()] * (
+        3 if fail_recovery else 1
+    )
+
+
+def test_daisy_chain_sweep_failure_preserves_original_error_when_abort_fails(qapp):
+    plugin = _enabled_plugin()
+    plugin._secondary_trigger_mode = SecondaryTriggerMode.DAISY_CHAIN
+    plugin._k6221 = MagicMock()
+    plugin._k6221.wait_for_sweep_complete_srq.return_value = False
+    plugin._k2182a = MagicMock()
+    plugin._secondary_nanovoltmeter.abort.side_effect = InstrumentError("STB=4")
+    plugin._sweep_values = np.array([1.0, 2.0])
+
+    with pytest.raises(RuntimeError, match="did not report Sweep Done"):
+        plugin.measure({})
+
+    plugin._k6221.enable_output.assert_called_once_with(False)
+    plugin._k2182a.read_buffer.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -275,7 +347,9 @@ def test_acquisition_arms_and_reads_secondary_meter(qapp):
         (SecondaryTriggerMode.DAISY_CHAIN, 0.0, 215.0),
     ],
 )
-def test_trigger_wiring_changes_sweep_timing_estimate(qapp, mode, secondary_range, expected_timeout):
+def test_trigger_wiring_changes_sweep_timing_estimate(
+    qapp, mode, secondary_range, expected_timeout
+):
     plugin = _enabled_plugin()
     plugin._secondary_trigger_mode = mode
     plugin._k6221 = MagicMock()
