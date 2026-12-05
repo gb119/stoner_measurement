@@ -305,6 +305,11 @@ data directory from Preferences; parent directories are created as needed.
 Keep **Never overwrite** enabled to add a numeric suffix when a destination
 already exists.
 
+For an overnight sequence, run **Details** before the scan and use a path
+expression such as ``f'{details.startdate}/trace_{scan.ix:03d}.txt'``. The
+folder uses the local date when Details ran, in ``YYYYMMDD`` form, even for
+files saved after midnight.
+
 **TDI Format 2.0** saves tab-delimited numerical columns and a metadata
 snapshot, including the sequence configuration and evaluated outputs.
 **NeXus/HDF5** uses ``h5py``, which is declared in the application dependencies;

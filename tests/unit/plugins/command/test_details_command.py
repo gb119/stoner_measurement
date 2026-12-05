@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from types import SimpleNamespace
+
 import pytest
 from qtpy.QtWidgets import (
     QComboBox,
@@ -14,6 +17,7 @@ from qtpy.QtWidgets import (
 )
 
 from stoner_measurement.plugins.base_plugin import BasePlugin
+from stoner_measurement.plugins.command import SaveCommand
 from stoner_measurement.plugins.command.details import DetailsCommand
 from stoner_measurement.ui.theme import colour
 
@@ -40,6 +44,51 @@ class TestDetailsCommand:
         command = DetailsCommand()
         assert len(command.date) == 8 and command.date.isdigit()
         assert len(command.time) == 6 and command.time.isdigit()
+
+    @pytest.mark.parametrize("generated", [False, True])
+    def test_startdate_pins_save_folder_across_midnight(
+        self, engine, qtbot, tmp_path, monkeypatch, generated
+    ):
+        now = datetime(2026, 12, 5, 23, 59)
+
+        def cross_midnight():
+            nonlocal now
+            now = datetime(2026, 12, 6, 0, 1)
+
+        monkeypatch.setattr(
+            "stoner_measurement.plugins.command.details.datetime", SimpleNamespace(now=lambda: now)
+        )
+        monkeypatch.setattr(
+            "stoner_measurement.app_config.default_data_directory", lambda: tmp_path
+        )
+        details = DetailsCommand()
+        details.user, details.sample, details.project = "Alice", "S1", "P1"
+        save = SaveCommand()
+        save.path_expr = "f'{details.startdate}/results.txt'"
+        engine.add_plugin("details", details)
+        engine.add_plugin("save", save)
+        engine._namespace["cross_midnight"] = cross_midnight
+        action = (
+            "\n".join(details.generate_action_code(0, [], lambda source, indent: []))
+            if generated
+            else "details()"
+        )
+        assert details.startdate == ""
+
+        with qtbot.waitSignal(engine.script_finished, timeout=5000):
+            engine.run_script(f"{action}\ncross_midnight()\nsave()", customised=False)
+
+        assert details.date == "20261206"
+        assert details.startdate == "20261205"
+        assert (tmp_path / "20261205" / "results.txt").is_file()
+        assert not (tmp_path / "20261206").exists()
+        assert "startdate" not in details.to_json()
+
+        with qtbot.waitSignal(engine.script_finished, timeout=5000):
+            engine.run_script(f"{action}\nsave()", customised=False)
+
+        assert details.startdate == "20261206"
+        assert (tmp_path / "20261206" / "results.txt").is_file()
 
     def test_rig_reads_local_application_setting(self, qapp, monkeypatch):
         monkeypatch.setattr("stoner_measurement.app_config.rig_setting", lambda: "Rig-A")
@@ -140,9 +189,10 @@ class TestDetailsCommand:
         with pytest.raises(ZeroDivisionError):
             command.eval_metadata("1 / 0")
 
-    def test_generate_action_code_rejects_invalid_metadata_name(self, qapp):
+    @pytest.mark.parametrize("name", ["date", "startdate"])
+    def test_generate_action_code_rejects_invalid_metadata_name(self, qapp, name):
         command = DetailsCommand()
-        command.metadata_expressions = [{"name": "date", "expression": "123"}]
+        command.metadata_expressions = [{"name": name, "expression": "123"}]
         with pytest.raises(ValueError, match="clashes"):
             command.generate_action_code(0, [], lambda source, indent: [])
 

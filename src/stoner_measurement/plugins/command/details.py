@@ -105,10 +105,12 @@ class DetailsCommand(CommandPlugin):
         details.project = "NbSC"
         details.notes = "Cooled overnight; base pressure 5e-7 mbar."
 
-    The :attr:`date`, :attr:`time`, and :attr:`rig` attributes are read-only
-    runtime properties rather than configuration fields. ``date`` and ``time``
-    return the current local date and time when accessed, while ``rig`` reads
-    the local rig name from the application configuration.
+    The :attr:`date`, :attr:`startdate`, :attr:`time`, and :attr:`rig` attributes
+    are read-only runtime properties. ``date`` and ``time`` return the current
+    local date and time when accessed. ``startdate`` captures the local date
+    each time Details executes successfully. Use it in a Save path expression
+    to keep the same dated folder when a sequence runs past midnight. ``rig``
+    reads the local rig name from the application configuration.
 
     Additional metadata can be configured on the **Metadata** tab as a name
     and Python value expression. Generated sequence code evaluates those
@@ -131,6 +133,9 @@ class DetailsCommand(CommandPlugin):
             Free-form notes about the measurement.
         date (str):
             Read-only current local date in ``YYYYMMDD`` form.
+        startdate (str):
+            Local date of the most recent successful execution in ``YYYYMMDD``
+            form. Empty before Details first executes.
         time (str):
             Read-only current local time in ``HHmmss`` form.
         rig (str):
@@ -164,6 +169,10 @@ class DetailsCommand(CommandPlugin):
             details.sample = "Nb_film_001"
             details.project = "Transport"
             details.date
+
+        After Details runs, use the same date in later steps or the QtConsole::
+
+            f"{details.startdate}/{details.sample}.txt"
     """
 
     show_validation_error = pyqtSignal(str)
@@ -175,6 +184,7 @@ class DetailsCommand(CommandPlugin):
         self.sample: str = ""
         self.project: str = ""
         self.notes: str = ""
+        self._startdate = ""
         self._metadata_reserved_names = frozenset(dir(self))
         self.metadata_expressions: list[dict[str, str]] = []
         self.show_validation_error.connect(self._display_validation_error)
@@ -184,6 +194,11 @@ class DetailsCommand(CommandPlugin):
         """Current local date formatted as ``YYYYMMDD``."""
         # Stable machine-readable metadata is intentionally locale-independent.
         return datetime.now().strftime("%Y%m%d")  # nosemgrep
+
+    @property
+    def startdate(self) -> str:
+        """Return the date captured by the most recent successful execution."""
+        return self._startdate
 
     @property
     def time(self) -> str:
@@ -220,7 +235,7 @@ class DetailsCommand(CommandPlugin):
         return "Details"
 
     def configure(self) -> None:
-        """Validate the configured details fields used by generated scripts."""
+        """Validate the details and record the current local date."""
         self.user = self.user.strip()
         self.sample = self.sample.strip()
         self.project = self.project.strip()
@@ -239,13 +254,14 @@ class DetailsCommand(CommandPlugin):
             self.show_validation_error.emit(message)
             raise ValueError(message)
 
+        self._startdate = self.date
         if self.sequence_engine is not None:
             self.sequence_engine.measurement_details_changed.emit(
                 self.user, self.project, self.sample
             )
 
     def execute(self) -> None:
-        """Validate the stored metadata when the command is invoked directly."""
+        """Validate the metadata and capture the date when called directly."""
         self.configure()
 
     def eval_metadata(self, expression: str) -> Any:
