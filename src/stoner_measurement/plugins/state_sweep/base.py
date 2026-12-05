@@ -279,7 +279,7 @@ class StateSweepPlugin(StatePlugin):
     this class adds:
 
     * **Sweep generator** — :attr:`sweep_generator` provides an infinite (or
-      finite) stream of ``(index, value, stage, meas_flag)`` tuples.
+      finite) stream of ``(index, readback, stage, meas_flag)`` tuples.
     * **Sweep timeout** — if the sweep generator can estimate its duration
       (via :meth:`~stoner_measurement.sweep.BaseSweepGenerator.estimated_duration`),
       the allowed wall-clock time is ``estimated_duration × sweep_timeout_factor``.
@@ -291,6 +291,11 @@ class StateSweepPlugin(StatePlugin):
       point; :attr:`state_reached` on normal completion.
 
     Attributes:
+        value (float):
+            Active target in :attr:`units`, or NaN when no target has been set.
+        readback (float):
+            Most recent sample yielded by the generator, in :attr:`units`.
+            Available to child steps and used for collection and progress.
         sweep_generator (BaseSweepGenerator):
             Active sweep generator instance.
         sweep_timeout_factor (float):
@@ -338,6 +343,7 @@ class StateSweepPlugin(StatePlugin):
         "0 Hz to leave the engine rate unchanged."
     )
     _sweep_rate_time_scale_seconds: ClassVar[float] = 1.0
+    _state_output_attribute: ClassVar[str] = "readback"
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -351,6 +357,14 @@ class StateSweepPlugin(StatePlugin):
         self._sweep_deadline: float = float("inf")
         self._sweep_limits: tuple[float, float] = (float("-inf"), float("inf"))
         self.ix = -1
+        self.value = float("nan")
+        self.readback: float = 0.0
+
+    def _reset_iteration_state(self, initial_index: int = 0) -> None:
+        """Reset the target and readback for a new sweep."""
+        super()._reset_iteration_state(initial_index)
+        self.value = float("nan")
+        self.readback = 0.0
 
     def default_measure_condition_step(self):
         """Return an ``If`` command configured for this sweep's measure flag."""
@@ -599,6 +613,7 @@ class StateSweepPlugin(StatePlugin):
                 setter(previous)
 
     def __iter__(self) -> StateSweepPlugin:
+        self._reset_iteration_state(-1)
         self._begin_sweep()
         return self
 
@@ -638,28 +653,28 @@ class StateSweepPlugin(StatePlugin):
             return False
 
         try:
-            self.ix, self.value, self.stage, self.meas_flag = next(self.sweep_generator)
-            logger.debug(f"Iterated sweep: {self.ix}:{self.value}@{self.stage}")
+            self.ix, self.readback, self.stage, self.meas_flag = next(self.sweep_generator)
+            logger.debug(f"Iterated sweep: {self.ix}:{self.readback}@{self.stage}")
         except StopIteration:
-            self.state_reached.emit(float(self.value))
+            self.state_reached.emit(float(self.readback))
             self.meas_flag = False
-            logger.debug(f"Finished sweep at {self.value}")
+            logger.debug(f"Finished sweep at {self.readback}")
             return False
 
         lo, hi = self._sweep_limits
-        if (not np.isinf(lo) and self.value < lo) or (not np.isinf(hi) and self.value > hi):
+        if (not np.isinf(lo) and self.readback < lo) or (not np.isinf(hi) and self.readback > hi):
             self.state_error.emit(
-                f"{self.state_name} value {self.value:.4g} {self.units} "
+                f"{self.state_name} value {self.readback:.4g} {self.units} "
                 f"is outside limits [{lo}, {hi}]"
             )
             logger.error(
-                f"{self.state_name} value {self.value:.4g} {self.units} "
+                f"{self.state_name} value {self.readback:.4g} {self.units} "
                 f"is outside limits [{lo}, {hi}]"
             )
             self.meas_flag = False
             return False
 
-        self.state_changed.emit(float(self.value))
+        self.state_changed.emit(float(self.readback))
         return True
 
     def effective_poll_period_seconds(self, configured_seconds: float) -> float:
@@ -680,7 +695,7 @@ class StateSweepPlugin(StatePlugin):
     def execute_sequence(self, sub_steps: list) -> None:
         """Connect, configure, and run *sub_steps* once per sweep point.
 
-        The sweep generator supplies ``(ix, value, stage, meas_flag)`` tuples.
+        The sweep generator supplies ``(ix, readback, stage, meas_flag)`` tuples.
         ``sub_steps`` are executed for every yielded point. ``meas_flag`` is
         retained on the plugin as point metadata for sub-steps and collection
         logic; it does not gate whether sub-steps run.
@@ -736,12 +751,22 @@ class StateSweepPlugin(StatePlugin):
 
         Returns:
             (float):
-                Defaults to the most recently sampled :attr:`value`.
+                Defaults to the most recent :attr:`readback`.
         """
-        return float(self.value)
+        return float(self.readback)
+
+    def set_sweep_target(self, value: float) -> None:
+        """Command a sweep target and publish it after the setter succeeds.
+
+        Args:
+            value (float): Evaluated target in :attr:`units`.
+        """
+        target = float(value)
+        self.set_target(target)
+        self.value = target
 
     def set_target(self, value: float) -> None:
-        """Set the active target value (NOP default)."""
+        """Apply a target to the controller (NOP default)."""
 
     def set_rate(self, value: float) -> None:
         """Set the active sweep rate (NOP default)."""

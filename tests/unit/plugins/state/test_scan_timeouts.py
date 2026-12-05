@@ -48,8 +48,11 @@ def test_timeout_expression_is_evaluated_per_point(qapp, engine):
 
 def test_wait_uses_configured_timeout_and_continues_on_expiry(qapp, monkeypatch):
     plugin = state_scan.CounterPlugin()
+    plugin.value = 3.0
     plugin.settle_timeout_minutes = 2.0
     monkeypatch.setattr(plugin, "is_at_target", lambda: False)
+    readings = iter([2.0, 2.5])
+    monkeypatch.setattr(plugin, "get_state", lambda: next(readings))
     times = iter([0.0, 61.0, 61.0, 121.0])
     monkeypatch.setattr(
         "stoner_measurement.plugins.state_scan.base.time.monotonic", lambda: next(times)
@@ -59,6 +62,8 @@ def test_wait_uses_configured_timeout_and_continues_on_expiry(qapp, monkeypatch)
     plugin.state_error.connect(errors.append)
     plugin.ramp_to(3.0)
     assert plugin.timed_out
+    assert plugin.readback == 2.5
+    assert plugin.value == 3.0
     assert len(errors) == 1
     assert "120.0s" in errors[0]
 

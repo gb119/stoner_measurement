@@ -187,8 +187,8 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
 
         Yields:
             (tuple[int, float, int, bool]):
-                Tuples of ``(index, value, stage, measure_flag)`` where
-                ``index`` counts yielded points, ``value`` is the live state,
+                Tuples of ``(index, readback, stage, measure_flag)`` where
+                ``index`` counts yielded points, ``readback`` is the sampled state,
                 ``stage`` is the active segment index, and ``measure_flag`` is
                 taken from the active segment configuration.
 
@@ -203,7 +203,9 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
             return
 
         if not plugin.start_from_current_value:
-            plugin.set_state(self.eval_float(self._start))
+            start = self.eval_float(self._start)
+            plugin.set_state(start)
+            plugin.value = start
             start_wait_started = time.monotonic()
             poll_seconds = self.eval_float(self._poll_seconds)
             poll_period = self.effective_poll_period_seconds(poll_seconds)
@@ -222,15 +224,15 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
         stage_index = 0
         target, rate, measure_flag = self._segments[stage_index]
         plugin.set_rate(self.eval_float(rate))
-        plugin.set_target(self.eval_float(target))
+        plugin.set_sweep_target(self.eval_float(target))
 
         ix = 0
         poll_seconds = self.eval_float(self._poll_seconds)
         poll_period = self.effective_poll_period_seconds(poll_seconds)
         while True:
             iteration_started = time.monotonic() if poll_period > 0.0 else None
-            current_value = float(plugin.get_state())
-            yield ix, current_value, stage_index, bool(measure_flag)
+            readback = float(plugin.get_state())
+            yield ix, readback, stage_index, bool(measure_flag)
             ix += 1
 
             if plugin.is_at_target():
@@ -239,7 +241,7 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
                     return
                 target, rate, measure_flag = self._segments[stage_index]
                 plugin.set_rate(self.eval_float(rate))
-                plugin.set_target(self.eval_float(target))
+                plugin.set_sweep_target(self.eval_float(target))
 
             self.pace_iteration(iteration_started, poll_seconds)
 

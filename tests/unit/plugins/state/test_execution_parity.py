@@ -21,7 +21,7 @@ from stoner_measurement.plugins.state_scan import CounterPlugin, MotorController
 from stoner_measurement.plugins.state_sweep import MotorControllerSweepPlugin, StateSweepPlugin
 from stoner_measurement.plugins.trace import DummyPlugin
 from stoner_measurement.scan import ListScanGenerator
-from stoner_measurement.sweep import BaseSweepGenerator
+from stoner_measurement.sweep import BaseSweepGenerator, MultiSegmentRampSweepGenerator
 
 
 class _FiniteSweep(BaseSweepGenerator):
@@ -179,14 +179,84 @@ def state_case(engine, qtbot, null_plot_display_host, kind):
     return axis, readback, execute
 
 
+@pytest.mark.parametrize("kind", ["scan"])
+@pytest.mark.parametrize("path", ["direct", "generated"])
+@pytest.mark.parametrize("ramp", ["counter", "hardware", "custom"])
+def test_state_scan_readback_is_captured_before_children(state_case, monkeypatch, path, ramp):
+    axis, _, execute = state_case
+    axis.value = -1.0
+    assert axis.readback == -1.0
+    captures = []
+    observed = []
+    offset = 0.0 if ramp == "counter" else 0.25
+    original_get_state = axis.get_state
+
+    def measure():
+        captures.append(axis.value)
+        return original_get_state() + offset
+
+    monkeypatch.setattr(axis, "get_state", measure)
+    if ramp == "custom":
+        monkeypatch.setattr(axis, "ramp_to", axis.set_state)
+
+    def child():
+        observed.append((axis.value, axis.readback, axis.readback))
+
+    assert not execute(path, child)
+    assert captures == [0.0, 1.0, 2.0]
+    assert observed == [(value, value + offset, value + offset) for value in captures]
+    assert axis.readback == 2.0 + offset
+
+
+@pytest.mark.parametrize("kind", ["sweep"])
+@pytest.mark.parametrize("path", ["direct", "generated"])
+@pytest.mark.parametrize("explicit_x", [False, True])
+def test_ramp_sweep_keeps_targets_separate_from_sampled_coordinates(
+    state_case, monkeypatch, path, explicit_x
+):
+    axis, child_output, execute = state_case
+    axis.sweep_generator = MultiSegmentRampSweepGenerator(
+        start=0.0,
+        segments=[("target_expression", 1.0, True), (20.0, 1.0, True)],
+        poll_seconds=0.0,
+        state_sweep=axis,
+    )
+    axis.engine_namespace["target_expression"] = 10.0
+    if explicit_x:
+        axis.collect_output_roles = {"readback:Measured": "x"}
+    targets = []
+    samples = iter([1.0, 2.0, 3.0])
+    reached_target = iter([True, False, True, True])
+    monkeypatch.setattr(axis, "set_target", targets.append)
+    monkeypatch.setattr(axis, "get_state", lambda: next(samples))
+    monkeypatch.setattr(axis, "is_at_target", lambda: next(reached_target))
+
+    observed = []
+
+    def child():
+        observed.append((axis.segment, axis.value, axis.readback))
+        axis.engine_namespace["target_expression"] = 99.0
+        child_output.value = axis.readback * 10.0
+
+    assert not execute(path, child)
+    assert targets == [10.0, 20.0]
+    assert observed == [(0, 10.0, 1.0), (0, 10.0, 2.0), (1, 20.0, 3.0)]
+    assert axis.data.x.tolist() == ([10.0, 20.0, 30.0] if explicit_x else [1.0, 2.0, 3.0])
+    if explicit_x:
+        assert axis.data.df["state"].tolist() == [1.0, 2.0, 3.0]
+
+
 @pytest.mark.parametrize("kind", ["scan", "sweep"])
 @pytest.mark.parametrize("path", ["direct", "generated"])
 @pytest.mark.parametrize("clear", [False, True])
 @pytest.mark.parametrize("collect", [False, True])
-def test_collection_flags_and_child_measurements_match(state_case, path, clear, collect):
+def test_collection_flags_and_child_measurements_match(state_case, kind, path, clear, collect):
     axis, readback, execute = state_case
     axis.collect_data = True
-    axis.value = -1.0
+    if kind == "sweep":
+        axis.readback = -1.0
+    else:
+        axis.value = -1.0
     axis.meas_flag = True
     readback.value = 99.0
     axis.collect()
@@ -195,8 +265,8 @@ def test_collection_flags_and_child_measurements_match(state_case, path, clear, 
     visited = []
 
     def child():
-        visited.append((axis.value, axis.meas_flag))
-        readback.value = axis.value * 10
+        visited.append((axis.readback, axis.meas_flag))
+        readback.value = axis.readback * 10
 
     assert not execute(path, child)
     assert visited == [(0.0, False), (1.0, True), (2.0, True)]
@@ -241,13 +311,13 @@ def test_failed_child_does_not_collect_and_disconnects(state_case, monkeypatch, 
 
 @pytest.mark.parametrize("kind", ["scan", "sweep"])
 @pytest.mark.parametrize("path", ["direct", "generated"])
-@pytest.mark.parametrize("clear_filter", ["axis.value == 0", "False"])
+@pytest.mark.parametrize("clear_filter", ["axis.readback == 0", "False"])
 def test_repeated_execution_resets_metadata_before_clear_filter(state_case, path, clear_filter):
     axis, readback, execute = state_case
     axis.clear_filter = clear_filter
 
     def child():
-        readback.value = axis.value
+        readback.value = axis.readback
 
     assert not execute(path, child)
     assert not execute(path, child)
@@ -264,7 +334,7 @@ def test_collection_filter_controls_rows_on_both_paths(state_case, path, collect
     axis.collect_filter = collect_filter
 
     def child():
-        readback.value = axis.value
+        readback.value = axis.readback
 
     assert not execute(path, child)
     assert axis.data.x.tolist() == ([1.0, 2.0] if collect_filter == "True" else [])
@@ -279,17 +349,17 @@ def test_loop_control_finishes_point_before_changing_flow(
     state_case, engine, command_type, visited, later, collected
 ):
     axis, _, execute = state_case
-    control = command_type(condition="axis.value == 1")
+    control = command_type(condition="axis.readback == 1")
     tail = _Readback()
     tail.instance_name = "tail"
     engine.add_plugin("tail", tail)
     reached = []
     ran_tail = []
     saved = []
-    tail.callback = lambda: ran_tail.append(axis.value)
+    tail.callback = lambda: ran_tail.append(axis.readback)
 
     def child():
-        reached.append(axis.value)
+        reached.append(axis.readback)
         assert defer_sequence_action("iteration", lambda: saved.append(axis.data.x.tolist()))
 
     assert not execute("generated", child, after=[control, tail])
@@ -307,11 +377,11 @@ def test_skip_collection_clears_live_flag_for_only_current_point(state_case, pat
     flags = []
 
     def child():
-        if path == "direct" and axis.value == 1:
+        if path == "direct" and axis.readback == 1:
             skip()
         flags.append(axis.meas_flag)
 
-    reject = (IfCommand(condition="axis.value == 1"), [skip])
+    reject = (IfCommand(condition="axis.readback == 1"), [skip])
     assert not execute(path, child, before=[reject] if path == "generated" else [])
     assert flags == [False, False, True]
     assert axis.data.x.tolist() == [2.0]
@@ -338,7 +408,7 @@ def test_deferred_save_copies_only_new_rows_with_their_point_reading(
     after_save.instance_name = "after_save"
     engine.add_plugin("after_save", after_save)
     after_save.callback = lambda: setattr(dummy, "data", {"Dummy": TraceData.from_xy([0.0], [99.0])})
-    condition = "axis.value == 2" if batch else "axis.meas_flag"
+    condition = "axis.readback == 2" if batch else "axis.meas_flag"
 
     copied = []
     original = pd.Series.to_numpy
@@ -351,7 +421,7 @@ def test_deferred_save_copies_only_new_rows_with_their_point_reading(
     monkeypatch.setattr(pd.Series, "to_numpy", spy)
 
     def acquire():
-        readback.value = axis.value * 10
+        readback.value = axis.readback * 10
         dummy.data = {"Dummy": TraceData.from_xy([0.0], [readback.value])}
 
     assert not execute("generated", acquire, after=[(IfCommand(condition=condition), [save]), after_save])

@@ -372,7 +372,7 @@ class TestStateControlDataCollection:
         p = _InstantState()
         lines = p.generate_action_code(1, [], lambda s, i: [])
         wait_idx = next(i for i, line in enumerate(lines) if "wait_for_plot_ready()" in line)
-        ramp_idx = next(i for i, line in enumerate(lines) if ".ramp_to(float(" in line)
+        ramp_idx = next(i for i, line in enumerate(lines) if "._ramp_to_scan_point()" in line)
         assert wait_idx < ramp_idx
 
 

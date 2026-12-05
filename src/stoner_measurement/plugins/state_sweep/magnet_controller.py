@@ -42,7 +42,9 @@ class MagnetControllerSweepPlugin(MagnetControllerPluginMixin, StateSweepPlugin)
         sweep_generator (BaseSweepGenerator):
             Active sweep generator instance controlling the field trajectory.
         value (float):
-            Most recently sampled control value, in tesla.
+            Active target field, in tesla, or NaN when the sweep has no target.
+        readback (float):
+            Most recently sampled field, in tesla.
         ix (int):
             Index of the most recently yielded sweep point.
         ramp_rate (float | str):

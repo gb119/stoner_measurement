@@ -150,7 +150,7 @@ class MotorControllerPluginMixin:
             return float(state.reading.angle)
         if state.target_angle is not None:
             return float(state.target_angle)
-        return float(getattr(self, "value", 0.0))
+        return float(self._state_output_value)
 
     def is_at_target(self) -> bool:
         """Return ``True`` when the engine reports the motor at its target."""

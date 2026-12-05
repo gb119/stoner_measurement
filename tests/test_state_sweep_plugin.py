@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Iterator
 
@@ -115,18 +116,25 @@ class TestStateSweepPlugin:
         plugin.sweep_generator = _FiniteSweepGenerator(
             points=[(0, 1.0, 0, True)], state_sweep=plugin, parent=plugin
         )
-        plugin._begin_sweep()
+        plugin.set_sweep_target(2.0)
+        iter(plugin)
+        updates, completed = [], []
+        plugin.state_changed.connect(updates.append)
+        plugin.state_reached.connect(completed.append)
         assert next(plugin) is True
         assert plugin.ix == 0
         assert plugin.index == 0
         assert plugin.segment == 0
-        assert plugin.value == 1.0
+        assert math.isnan(plugin.value)
+        assert plugin.readback == 1.0
+        assert plugin.get_state() == 1.0
         assert next(plugin) is False
+        assert updates == completed == [1.0]
 
     def test_reported_values_include_segment_output(self, qapp):
         plugin = _TestSweepPlugin()
         assert plugin.reported_values() == {
-            "testsweep:X": "testsweep.value",
+            "testsweep:X": "testsweep.readback",
             "testsweep:Index": "testsweep.index",
             "testsweep:Segment": "testsweep.segment",
         }
@@ -139,7 +147,9 @@ class TestStateSweepPlugin:
             parent=plugin,
         )
         calls: list[tuple[int, float, bool]] = []
-        plugin.execute_sequence([lambda: calls.append((plugin.ix, plugin.value, plugin.meas_flag))])
+        plugin.execute_sequence(
+            [lambda: calls.append((plugin.ix, plugin.readback, plugin.meas_flag))]
+        )
         assert calls == [(0, 1.0, True), (1, 2.0, False)]
 
     def test_collect_records_stage(self, qapp):
@@ -147,7 +157,7 @@ class TestStateSweepPlugin:
         plugin.collect_filter = "True"
         plugin.clear_data()
         plugin.ix = 3
-        plugin.value = 1.25
+        plugin.readback = 1.25
         plugin.stage = 7
         plugin.meas_flag = True
         # Detached from engine -> no-op
@@ -434,8 +444,11 @@ class TestStateSweepPlugin:
         errors2: list[str] = []
         p2.state_error.connect(errors2.append)
         p2._begin_sweep()
+        p2.set_sweep_target(2.0)
         result = next(p2)
         assert result is False
+        assert p2.value == 2.0
+        assert p2.readback == 10.0
         assert errors2
         assert "limits" in errors2[0].lower()
 
@@ -616,6 +629,7 @@ class TestSweepGenerators:
         assert first_point[0] == 0
         assert first_point[1] == pytest.approx(0.6)
         assert first_point[2:] == (0, False)
+        assert plugin.value == 1.0
 
     def test_multisegment_widget_current_marker_tracks_generator(self, qapp):
         plugin = _TrackingRampSweep()

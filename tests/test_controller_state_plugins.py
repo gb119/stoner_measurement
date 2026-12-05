@@ -382,7 +382,10 @@ def test_magnet_controller_sweep_plugin_serialises(monkeypatch, qapp):
     assert isinstance(restored, MagnetControllerSweepPlugin)
     assert restored.ramp_rate == 0.5
     assert restored.report_outputs is None
-    assert restored.reported_values()["magnet_controller:Control Value"] == "magnet_controller.value"
+    assert (
+        restored.reported_values()["magnet_controller:Control Value"]
+        == "magnet_controller.readback"
+    )
 
 
 def test_temperature_controller_scan_plugin_uses_loop_and_selected_sensors(monkeypatch, qapp):
@@ -546,7 +549,7 @@ def test_temperature_controller_sweep_plugin_round_trips(monkeypatch, qapp):
     assert restored.ramp_rate == 3.0
     assert restored.sensor_channels is None
     assert restored.reported_values() == {
-        "temperature_controller:Control Value": "temperature_controller.value",
+        "temperature_controller:Control Value": "temperature_controller.readback",
         "temperature_controller:Index": "temperature_controller.index",
         "temperature_controller:Segment": "temperature_controller.segment",
         "temperature_controller:Loop Setpoint": "temperature_controller.control_setpoint",

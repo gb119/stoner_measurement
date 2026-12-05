@@ -52,7 +52,9 @@ class TemperatureControllerSweepPlugin(TemperatureControllerPluginMixin, StateSw
             Active sweep generator instance controlling the temperature
             trajectory.
         value (float):
-            Most recently sampled control value, in kelvin.
+            Active target temperature, in kelvin, or NaN when the sweep has no target.
+        readback (float):
+            Most recently sampled control temperature, in kelvin.
         ix (int):
             Index of the most recently yielded sweep point.
         control_loop (int):

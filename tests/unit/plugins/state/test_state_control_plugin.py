@@ -115,9 +115,9 @@ class TestStateControlPlugin:
     def test_ramp_to_emits_state_reached(self, qapp):
         p = _InstantState()
         reached = []
-        p.state_reached.connect(reached.append)
+        p.state_reached.connect(lambda value: reached.append((value, p.readback)))
         p.ramp_to(3.0, poll_interval=0.0)
-        assert reached == [3.0]
+        assert reached == [(3.0, 3.0)]
 
     def test_ramp_to_sets_state(self, qapp):
         p = _InstantState()
@@ -163,7 +163,7 @@ class TestStateControlPlugin:
 
         assert not any("print(" in line for line in lines)
         assert any(
-            'log.debug("%s: %.4g %s", \'Voltage\', instantstate.get_state(), \'V\')'
+            "log.debug(\"%s: %.4g %s\", 'Voltage', instantstate.readback, 'V')"
             in line
             for line in lines
         )

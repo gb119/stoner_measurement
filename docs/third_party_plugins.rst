@@ -444,6 +444,37 @@ do not block the GUI on pending plot tickets. See :doc:`plotting_contracts`
 for data ownership, cancellation, completion and surface assembly. The legacy
 ``engine.plot_widget`` facade is not a requirement for a new renderer.
 
+State targets and readbacks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A ``StateScanPlugin`` exposes two values in the scan's ``units``. ``value`` is
+the set-point yielded by the scan generator. ``readback`` is the snapshot of
+the controlled quantity taken at the end of the ramp. Both direct execution
+and generated scripts publish the snapshot before running child steps, so a
+child expression can use ``scan.readback`` to refer to that point. Accessing
+the property uses the snapshot without polling the hardware again.
+
+Implement ``get_state()`` to return the measured controlled quantity, or the
+set-point for scans without separate hardware readback. The standard ramp
+uses the final ``get_state()`` reading for ``readback``. If settling times out,
+the snapshot is the last reading from that wait and ``timed_out`` is true.
+When no snapshot is available, ``readback`` falls back to ``value``. The
+snapshot resets at the beginning of each scan. Plugin-specific readbacks such
+as ``motor_controller.angle`` remain available for live values.
+
+``StateSweepPlugin`` exposes the same properties. ``value`` holds the active
+target, including the evaluated endpoint of a ramp segment. It is NaN when
+the sweep has issued no target, as in a monitor-and-filter sweep. ``readback``
+holds the generator's sample for the current point. It supplies the default
+x coordinate, the sweep's state output, and the value in progress signals.
+For example, child steps can use ``axis.readback`` for either a scan or a
+sweep and ``axis.value`` for the requested target.
+
+Sweep generators yield ``(index, readback, stage, measure_flag)`` tuples.
+Use ``set_sweep_target(target)`` to issue an evaluated target from a custom
+generator. It calls the plugin's ``set_target()`` hardware hook, then stores
+the target in ``value`` after the command succeeds.
+
 .. _minimal-sequence-plugin-package:
 
 A minimal package for all seven families
@@ -525,7 +556,7 @@ State sweep
 
 :download:`Demo Sweep <examples/demo_sweep.py>` simulates a continuous voltage
 ramp. The inherited **Sweep** tab starts with a segment from 0 to 1 V at
-5 V/s. Nest a **Record Value** step with expression ``demo_sweep.value`` and
+5 V/s. Nest a **Record Value** step with expression ``demo_sweep.readback`` and
 units ``V`` to log the sampled voltage as it changes. Use ``demo_sweep`` as
 the sweep instance name. The generator polls the simulated state and the
 sweep runs its children at each yielded point.

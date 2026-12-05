@@ -29,11 +29,11 @@ class _ABCQObjectMeta(type(QObject), ABCMeta):
 class BaseSweepGenerator(QObject, metaclass=_ABCQObjectMeta):
     """Abstract base class for generators used by state-sweep plugins.
 
-    Iteration yields ``(index, value, stage, measure_flag)`` tuples. On each
+    Iteration yields ``(index, readback, stage, measure_flag)`` tuples. On each
     yielded point:
 
-    - :attr:`current_value_changed` emits the current value
-    - :attr:`current_point_changed` emits ``(index, value, stage)``
+    - :attr:`current_value_changed` emits the sampled readback
+    - :attr:`current_point_changed` emits ``(index, readback, stage)``
 
     The additional *stage* field lets preview widgets disambiguate repeated
     values that may occur in different sweep segments.
@@ -156,7 +156,7 @@ class BaseSweepGenerator(QObject, metaclass=_ABCQObjectMeta):
 
         Returns:
             (tuple[int, float, int, bool]):
-                The next ``(index, value, stage, measure_flag)`` tuple from the
+                The next ``(index, readback, stage, measure_flag)`` tuple from the
                 concrete generator implementation.
 
         Raises:
@@ -165,10 +165,10 @@ class BaseSweepGenerator(QObject, metaclass=_ABCQObjectMeta):
         """
         if self._iterator is None:
             self._iterator = iter(self.iter_points())
-        ix, value, stage, measure_flag = next(self._iterator)
-        self.current_value_changed.emit(float(value))
-        self.current_point_changed.emit(int(ix), float(value), int(stage))
-        return int(ix), float(value), int(stage), bool(measure_flag)
+        ix, readback, stage, measure_flag = next(self._iterator)
+        self.current_value_changed.emit(float(readback))
+        self.current_point_changed.emit(int(ix), float(readback), int(stage))
+        return int(ix), float(readback), int(stage), bool(measure_flag)
 
     @abstractmethod
     def iter_points(self) -> Iterator[tuple[int, float, int, bool]]:
@@ -176,7 +176,7 @@ class BaseSweepGenerator(QObject, metaclass=_ABCQObjectMeta):
 
         Yields:
             (tuple[int, float, int, bool]):
-                Successive ``(index, value, stage, measure_flag)`` tuples.
+                Successive ``(index, readback, stage, measure_flag)`` tuples.
         """
 
     @abstractmethod

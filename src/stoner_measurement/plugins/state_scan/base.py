@@ -302,6 +302,12 @@ class StateScanPlugin(StatePlugin):
       :class:`~stoner_measurement.plugins.state.base.StatePlugin`.
 
     Attributes:
+        value (float):
+            Requested set-point yielded by the scan generator.
+        readback (float):
+            State captured at the end of the point's ramp, in :attr:`units`.
+            Available to child steps. Defaults to :attr:`value` when the scan
+            has no separate readback.
         settle_timeout_minutes (float | str):
             Maximum wait at each target before running child steps anyway,
             in minutes or as an expression evaluated at each point. Defaults
@@ -364,8 +370,19 @@ class StateScanPlugin(StatePlugin):
         """Initialise the Qt object hierarchy and create the built-in scan generator."""
         super().__init__(parent)
         self.timed_out: bool = False
+        self._readback: float | None = None
         self.settle_timeout_minutes: float | str = self._default_settle_timeout_minutes
         self.scan_generator: BaseScanGenerator = self._scan_generator_class(parent=self)
+
+    @property
+    def readback(self) -> float:
+        """Return the latest scan-point snapshot, or the set-point if unavailable."""
+        return float(self.value if self._readback is None else self._readback)
+
+    def _reset_iteration_state(self, initial_index: int = 0) -> None:
+        """Reset the readback together with the other scan-point metadata."""
+        super()._reset_iteration_state(initial_index)
+        self._readback = None
 
     def default_measure_condition_step(self):
         """Return an ``If`` command configured for this scan's measure flag."""
@@ -624,7 +641,7 @@ class StateScanPlugin(StatePlugin):
                     self.clear_data()
                 for self.ix, self.value, self.meas_flag, self.stage in self.scan_points():
                     with self.point_hook_scope():
-                        self.ramp_to(float(self.value))
+                        self._ramp_to_scan_point()
                         for sub_step in sub_steps:
                             sub_step()
         finally:
@@ -646,6 +663,8 @@ class StateScanPlugin(StatePlugin):
     @abstractmethod
     def get_state(self) -> float:
         """Return the current measured value of the controlled quantity.
+
+        Scans without a separate measurement return the current set-point.
 
         Returns:
             (float):
@@ -714,6 +733,7 @@ class StateScanPlugin(StatePlugin):
             [1.0]
         """
         self.timed_out = False
+        self._readback = float(self.value)
         lo, hi = self.limits
         if (math.isfinite(lo) and value < lo) or (math.isfinite(hi) and value > hi):
             self.state_error.emit(f"Target {value} is outside limits [{lo}, {hi}]")
@@ -739,9 +759,11 @@ class StateScanPlugin(StatePlugin):
                 )
             if self.is_at_target():
                 break
-            self.state_changed.emit(self.get_state())
+            reading = self.get_state()
+            self.state_changed.emit(reading)
             if time.monotonic() > deadline:
                 self.timed_out = True
+                self._readback = reading
                 self.state_error.emit(
                     f"Timeout after {timeout}s waiting for state to reach {value}"
                 )
@@ -759,7 +781,16 @@ class StateScanPlugin(StatePlugin):
                 revision = updates.revision
             else:
                 time.sleep(interval)
-        self.state_reached.emit(self.get_state())
+        self._readback = self.get_state()
+        self.state_reached.emit(self.readback)
+
+    def _ramp_to_scan_point(self) -> None:
+        """Ramp and publish the point readback before running any child steps."""
+        self._readback = None
+        self.ramp_to(float(self.value))
+        if self._readback is None:
+            # A custom ramp may bypass the base class's final reading.
+            self._readback = self.get_state()
 
     # ------------------------------------------------------------------
     # Code generation
@@ -828,10 +859,10 @@ class StateScanPlugin(StatePlugin):
             ),
             f"{loop_prefix}with {var_name}.point_hook_scope():",
             f"{point_prefix}wait_for_plot_ready()",
-            f"{point_prefix}{var_name}.ramp_to(float({var_name}.value))",
+            f"{point_prefix}{var_name}._ramp_to_scan_point()",
             (
                 f'{point_prefix}log.debug("%s: %.4g %s", '
-                f"{self.state_name!r}, {var_name}.get_state(), {self.units!r})"
+                f"{self.state_name!r}, {var_name}.readback, {self.units!r})"
             ),
         ]
         for sub_step in sub_steps:

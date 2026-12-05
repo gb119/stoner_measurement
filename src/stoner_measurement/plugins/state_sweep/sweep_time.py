@@ -51,7 +51,9 @@ class SweepTimePlugin(StateSweepPlugin):
         sweep_generator (BaseSweepGenerator):
             Inherited generator defining successive sequence points.
         value (float):
-            Inherited current sequence control value.
+            Configured target time, in seconds, or NaN when monitoring time.
+        readback (float):
+            Most recently sampled elapsed time, in seconds.
         ix (int):
             Inherited zero-based iteration index.
         meas_flag (bool):
@@ -71,7 +73,7 @@ class SweepTimePlugin(StateSweepPlugin):
         instance name if different; result data reflects completed steps::
 
             sweep_time.collect_data = True
-            sweep_time.value
+            sweep_time.readback
             sweep_time.data.df.head()
     """
 

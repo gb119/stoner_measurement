@@ -63,7 +63,9 @@ class MotorControllerSweepPlugin(MotorControllerPluginMixin, StateSweepPlugin):
         report_outputs (list[str] | None):
             Optional motor readbacks exposed to the sequence value catalogue.
         value (float):
-            Most recently sampled control value, in degrees.
+            Active target angle, in degrees, or NaN when the sweep has no target.
+        readback (float):
+            Most recently sampled angle, in degrees.
         ix (int):
             Index of the most recently yielded sweep point.
         instance_name (str):

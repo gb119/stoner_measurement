@@ -21,7 +21,7 @@ from __future__ import annotations
 from abc import abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, SupportsInt
+from typing import Any, ClassVar, SupportsInt
 
 import pandas as pd
 from qtpy.QtCore import QObject
@@ -77,7 +77,7 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
         ix (int):
             Zero-based index of the current iteration step.
         value (float):
-            Current set-point value at the most recent iteration step.
+            Requested target for the current scan point or sweep segment.
         stage (int):
             Stage index within the current iteration step.
         meas_flag (bool):
@@ -160,6 +160,12 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
     state_reached = pyqtSignal(float)
     state_error = pyqtSignal(str)
     engine_cache_max_age_seconds: float = 5.0
+    _state_output_attribute: ClassVar[str] = "value"
+
+    @property
+    def _state_output_value(self) -> float:
+        """Return the value used for the state output and collected coordinates."""
+        return getattr(self, self._state_output_attribute)
 
     def __init__(self, parent: QObject | None = None) -> None:
         """Initialise shared iteration state and data-collection fields."""
@@ -400,11 +406,11 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
         attached to a sequence engine (i.e. :attr:`sequence_engine` is not
         ``None``).  Both conditions must be met.  Evaluates
         :attr:`collect_filter`; if truthy, appends a row to :attr:`data` at the
-        current state value.  The row contains ``iteration`` and ``stage``,
-        followed by evaluated outputs from the engine's values catalogue. If
-        a selected output has an explicit ``"x"`` role, its evaluated readback
-        becomes the x axis and the commanded value is retained in an auxiliary
-        ``state`` column.
+        scan set-point or sweep readback. The row contains ``iteration`` and
+        ``stage``, followed by evaluated outputs from the engine's values
+        catalogue. If a selected output has an explicit ``"x"`` role, its
+        evaluated readback becomes the x axis and the default coordinate is
+        retained in an auxiliary ``state`` column.
 
         Keyword Parameters:
             outputs (list[str] | None):
@@ -447,11 +453,12 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
         output_values = self._evaluate_collect_outputs(values_cat, keys)
         explicit_x = next((key for key in keys if self.collect_output_roles.get(key) == "x"), None)
         row: dict[str, Any] = {"iteration": self.ix, "stage": self.stage}
+        state_value = self._state_output_value
         if explicit_x is None:
-            x_value = self.value
+            x_value = state_value
         else:
             x_value = output_values.pop(explicit_x)
-            row["state"] = self.value
+            row["state"] = state_value
         row.update(output_values)
 
         row = {"x": x_value, **row}
@@ -723,7 +730,9 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
         var = self.instance_name
         outputs = PluginOutputs(
             values={
-                f"{var}:{self.state_name}": ScalarOutput(f"{var}.value", self.units),
+                f"{var}:{self.state_name}": ScalarOutput(
+                    f"{var}.{self._state_output_attribute}", self.units
+                ),
                 f"{var}:Index": ScalarOutput(f"{var}.index"),
             }
         )
