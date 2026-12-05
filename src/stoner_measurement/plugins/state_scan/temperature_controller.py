@@ -60,7 +60,10 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
         scan_generator (BaseScanGenerator):
             Inherited generator defining successive sequence points.
         value (float):
-            Inherited current sequence control value.
+            Requested control temperature for the current point, in kelvin.
+        readback (float):
+            Control temperature snapshot taken at the end of the ramp wait,
+            in kelvin.
         ix (int):
             Inherited zero-based iteration index.
         meas_flag (bool):

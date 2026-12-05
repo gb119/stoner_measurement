@@ -89,7 +89,11 @@ class NetworkAnalyserPointScanPlugin(StateScanPlugin):
             Inherited owning engine and its live namespace; None while
             detached.
         value (float):
-            Inherited current sequence control value.
+            Requested frequency or source power for the current point, in
+            hertz or dBm according to the scan variable.
+        readback (float):
+            Programmed frequency or source power captured after the point
+            completes. S-parameter measurements are available separately.
         ix (int):
             Inherited zero-based iteration index.
         meas_flag (bool):

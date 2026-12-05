@@ -64,7 +64,9 @@ class MotorControllerScanPlugin(MotorControllerPluginMixin, StateScanPlugin):
             Inherited owning engine and its live namespace; None while
             detached.
         value (float):
-            Inherited current sequence control value.
+            Requested angle for the current point, in degrees.
+        readback (float):
+            Angle snapshot taken at the end of the move wait, in degrees.
         ix (int):
             Inherited zero-based iteration index.
         meas_flag (bool):

@@ -56,7 +56,11 @@ class XrayDiffractometerScanPlugin(XrayDiffractometerPluginMixin, StateScanPlugi
         scan_generator (BaseScanGenerator):
             Inherited generator defining successive sequence points.
         value (float):
-            Inherited current sequence control value.
+            Requested coordinate for the selected axes, in degrees.
+        readback (float):
+            Snapshot taken at the end of the move wait, in degrees. It is
+            the measured 2-theta angle in coupled and 2-theta modes, or the
+            measured theta angle in theta mode.
         ix (int):
             Inherited zero-based iteration index.
         meas_flag (bool):

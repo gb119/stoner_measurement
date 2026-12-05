@@ -120,7 +120,10 @@ class DaqmxPointScanPlugin(StateScanPlugin):
             Inherited owning engine and its live namespace; None while
             detached.
         value (float):
-            Inherited current sequence control value.
+            Requested output level for the current point, in :attr:`units`.
+        readback (float):
+            Output level captured after the point completes. It equals the
+            programmed level. Acquired input statistics are available separately.
         ix (int):
             Inherited zero-based iteration index.
         meas_flag (bool):

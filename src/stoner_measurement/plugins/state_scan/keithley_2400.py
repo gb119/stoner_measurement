@@ -210,7 +210,10 @@ class Keithley2400PointScanPlugin(StateScanPlugin):
         scan_generator (BaseScanGenerator):
             Inherited generator defining successive sequence points.
         value (float):
-            Inherited current sequence control value.
+            Requested source level for the current point, in :attr:`units`.
+        readback (float):
+            Programmed source level captured after the point completes. Measured
+            voltage and current are available separately.
         ix (int):
             Inherited zero-based iteration index.
         meas_flag (bool):

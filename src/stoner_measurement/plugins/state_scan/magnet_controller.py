@@ -50,7 +50,9 @@ class MagnetControllerScanPlugin(MagnetControllerPluginMixin, StateScanPlugin):
         scan_generator (BaseScanGenerator):
             Inherited generator defining successive sequence points.
         value (float):
-            Inherited current sequence control value.
+            Requested field for the current point, in tesla.
+        readback (float):
+            Field snapshot taken at the end of the ramp wait, in tesla.
         ix (int):
             Inherited zero-based iteration index.
         meas_flag (bool):

@@ -49,7 +49,10 @@ class CounterPlugin(StateScanPlugin):
         scan_generator (BaseScanGenerator):
             Inherited generator defining successive sequence points.
         value (float):
-            Inherited current sequence control value.
+            Requested counter value for the current point.
+        readback (float):
+            Counter value captured for the point before child steps run. It
+            equals the requested value.
         ix (int):
             Inherited zero-based iteration index.
         meas_flag (bool):
