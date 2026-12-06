@@ -1,4 +1,4 @@
-{% set version = "0.10.0b7" %}
+{% set version = "0.10.0b8" %}
 {% set python_min = "3.13" %}
 
 package:
