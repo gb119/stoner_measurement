@@ -143,7 +143,7 @@ class TestLakeshore625:
         assert t.write_log == [b"PSH?\r\n", b"PSH?\r\n"]
 
     def test_status_maps_heater_transition_states(self):
-        for psh_reply, expected in ((b"2\r\n", HeaterState.COOLING), (b"3\r\n", HeaterState.WARMING)):
+        for psh_reply, expected in ((b"2\r\n", HeaterState.WARMING), (b"3\r\n", HeaterState.COOLING)):
             t = _null(
                 responses=[b"2\r\n", b"0,0,0\r\n", psh_reply, b"1.1\r\n", b"0.3\r\n", b"0.2\r\n", b"1.1\r\n", b"0.1\r\n"]
             )
@@ -158,6 +158,7 @@ class TestLakeshore625:
                 b"2\r\n",
                 b"0,0,0\r\n",
                 b"0\r\n",
+                b"1,+50,+20\r\n",
                 b"1.1\r\n",
                 b"0.3\r\n",
                 b"0.2\r\n",
@@ -180,6 +181,7 @@ class TestLakeshore625:
             b"OPST?\r\n",
             b"ERST?\r\n",
             b"PSH?\r\n",
+            b"PSHS?\r\n",
             b"RDGI?\r\n",
             b"RDGF?\r\n",
             b"RDGV?\r\n",
@@ -187,6 +189,26 @@ class TestLakeshore625:
             b"SETI?\r\n",
             b"RATE?\r\n",
         ]
+
+    def test_status_identifies_disabled_switch_heater(self):
+        t = _null(
+            responses=[
+                b"2\r\n",
+                b"0,0,0\r\n",
+                b"0\r\n",
+                b"0,+50,+20\r\n",
+                b"1.1\r\n",
+                b"0.3\r\n",
+                b"0.2\r\n",
+                b"1.1\r\n",
+                b"0.1\r\n",
+            ]
+        )
+        status = Lakeshore625(transport=t).status
+        assert status.heater_state is HeaterState.NOT_FITTED
+        assert status.heater_on is None
+        assert b"PSHS?\r\n" in t.write_log
+        assert b"PSHIS?\r\n" not in t.write_log
 
     def test_status_maps_ramping_state(self):
         t = _null(

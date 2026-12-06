@@ -94,6 +94,8 @@ class HeaterState(Enum):
             Persistent switch heater is transitioning from on to off.
         FAULT:
             Heater state cannot be trusted due to an instrument fault.
+        NOT_FITTED:
+            The controller explicitly reports that it has no switch heater.
         UNKNOWN:
             Heater state is not available from the instrument.
     """
@@ -103,6 +105,7 @@ class HeaterState(Enum):
     WARMING = "warming"
     COOLING = "cooling"
     FAULT = "fault"
+    NOT_FITTED = "not_fitted"
     UNKNOWN = "unknown"
 
 
@@ -145,7 +148,7 @@ class MagnetStatus:
             ``True`` when the supply is operating in persistent mode.
         heater_on (bool | None):
             ``True`` when the persistent switch heater is energised,
-            ``False`` when it is off, or ``None`` if the state is unknown.
+            ``False`` when it is off, or ``None`` if absent or unknown.
         heater_state (HeaterState):
             Rich persistent-switch heater state including transition states.
         at_target (bool):
@@ -394,6 +397,11 @@ class MagnetController(BaseInstrument):
         >>> mc.status.state
         <MagnetState.STANDBY: 'standby'>
     """
+
+    @property
+    def heater_warmup_seconds(self) -> float:
+        """Return the minimum delay before an On readback establishes readiness."""
+        return 0.0
 
     def __init__(self, transport: BaseTransport, protocol: BaseProtocol) -> None:
         """Initialise the magnet controller.
@@ -865,7 +873,7 @@ class KepcoBOPGL(MagnetController, MagnetSupply):
             voltage=voltage,
             persistent=False,
             heater_on=None,
-            heater_state=HeaterState.UNKNOWN,
+            heater_state=HeaterState.NOT_FITTED,
             at_target=at_target and state is not MagnetState.FAULT,
             message=f"operation=0x{operation:X}, questionable=0x{questionable:X}",
         )

@@ -204,6 +204,20 @@ class TestOxfordMercuryIPS:
         m = OxfordMercuryIPS(transport=t)
         assert m.heater is False
 
+    @pytest.mark.parametrize("reply", [b"25000", b"25000ms"])
+    def test_switch_opening_time_uses_group_configuration(self, reply):
+        transport = _null([b"STAT:DEV:GRPZ:PSU:SWONT:" + reply + b"\n"])
+        driver = OxfordMercuryIPS(transport)
+
+        assert driver.heater_warmup_seconds == pytest.approx(25.0)
+        assert transport.write_log == [b"READ:DEV:GRPZ:PSU:SWONT\n"]
+
+    def test_invalid_switch_opening_time_is_rejected(self):
+        driver = OxfordMercuryIPS(_null([b"STAT:DEV:GRPZ:PSU:SWONT:60001\n"]))
+
+        with pytest.raises(ValueError, match="Invalid Mercury switch opening time"):
+            _ = driver.heater_warmup_seconds
+
     def test_heater_on_off_commands(self):
         t = _null()
         m = OxfordMercuryIPS(transport=t)

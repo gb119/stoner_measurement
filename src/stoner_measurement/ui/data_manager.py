@@ -18,6 +18,7 @@ from stoner_measurement.ui.font_aware_tabs import FontAwareTabWidget
 from stoner_measurement.ui.icons import make_data_manager_icon
 from stoner_measurement.ui.theme import muted_label_stylesheet
 from stoner_measurement.ui.trace_plot_dialog import TracePlotDialog, trace_column_label
+from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
 
@@ -314,9 +315,7 @@ class DataManagerWindow(QtWidgets.QWidget):
         window = self._plot_dialog or self
         if window is self:
             self.refresh_traces()
-        window.show()
-        window.raise_()
-        window.activateWindow()
+        show_window_in_front(window)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         """Close an active plot dialog during application shutdown."""

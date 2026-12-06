@@ -52,6 +52,13 @@ panel. Verify the configured group is GRPZ. Only then test an operator-chosen
 small target/rate and Hold under the laboratory's normal operating procedure.
 No hardware commands were executed during this audit.
 
+## Operator-confirmed switch heater activation
+
+The scan and sweep read the group's `PSU:SWONT` setting before issuing the
+checked `PSU:SIG:SWHT:ON` command. The command reference and switch settings
+in [Mercury iPS Operator's Manual, Issue 18, §§4.4.17 and 11.3.5.2](https://twist.phys.virginia.edu/work/Drell-Yan/Manuals/MercurySCM_PS.pdf)
+specify the delay in milliseconds and require it to elapse before ramping.
+
 ## 2026-11-20: Ignore undefined status bits
 
 Firmware 2.2.6.20 returned group STAT `40000000` while reporting HOLD, heater

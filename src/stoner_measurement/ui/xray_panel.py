@@ -31,6 +31,7 @@ from stoner_measurement.ui.font_aware_tabs import FontAwareTabWidget
 from stoner_measurement.ui.theme import colour, value_display_frame_stylesheet
 from stoner_measurement.ui.value_watch import seven_segment_font_family
 from stoner_measurement.ui.widgets import StatusLineEdit, VisaResourceStatus
+from stoner_measurement.ui.window_activation import show_window_in_front
 from stoner_measurement.xray_control import (
     XrayControllerEngine,
     XrayEngineState,
@@ -279,9 +280,8 @@ class XrayControlPanel(QWidget):
         self._on_engine_status_changed(self._engine.status)
 
     def show_and_raise(self) -> None:
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        """Show the X-ray controller panel and bring it to the front."""
+        show_window_in_front(self)
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         if self._allow_exit_close:

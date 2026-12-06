@@ -38,6 +38,7 @@ from qtpy.QtWidgets import (
 from stoner_measurement.qt_compat import pyqtSignal, pyqtSlot
 from stoner_measurement.ui.theme import colour, validation_error_lineedit_stylesheet
 from stoner_measurement.ui.time_utils import format_local_time
+from stoner_measurement.ui.window_activation import show_window_in_front
 
 #: Colour map from logging level to display colour.
 _LEVEL_COLOURS: dict[int, QColor] = {
@@ -435,9 +436,7 @@ class LogViewerWindow(QWidget):
             >>> viewer.isVisible()
             True
         """
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        show_window_in_front(self)
 
     @pyqtSlot()
     def clear(self) -> None:

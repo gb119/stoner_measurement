@@ -58,8 +58,8 @@ class MagnetReading:
             Output voltage in volts, or ``None`` if not available.
         heater_on (bool | None):
             ``True`` when the persistent switch heater is energised,
-            ``False`` when it is off, or ``None`` if unknown.
-        heater_state (HeaterState):
+            ``False`` when it is off, or ``None`` if absent or unknown.
+        heater_state (HeaterState | None):
             Rich heater state including transition states.
         state (MagnetState):
             Current operational state of the magnet supply.

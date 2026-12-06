@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QDialog
 
 from stoner_measurement import app as app_module
@@ -11,6 +13,53 @@ from stoner_measurement.ui.main_window import MainWindow
 
 
 class TestMainWindow:
+    def test_toolbar_activates_open_and_minimised_windows(
+        self, managed_measurement_app, monkeypatch, qapp, qtbot
+    ):
+        app = managed_measurement_app()
+        app.resize(1480, 800)
+        app.show()
+        qapp.processEvents()
+        windows = (
+            (app._act_show_value_watch, app._value_watch),
+            (app._act_show_log, app._log_viewer),
+            (app._act_show_data_manager, app._data_manager),
+            (app._act_show_temp_panel, app._temp_panel),
+            (app._act_show_magnet_panel, app._magnet_panel),
+            (app._act_show_motor_panel, app._motor_panel),
+            (app._act_show_pressure_panel, app._pressure_panel),
+            (app._act_show_xray_panel, app._xray_panel),
+        )
+
+        for action, window in windows:
+            button = app._toolbar.widgetForAction(action)
+            assert button is not None, action.text()
+            raise_states = []
+            raise_window = window.raise_
+            activate_window = Mock(wraps=window.activateWindow)
+
+            def record_raise():
+                raise_states.append((window.isVisible(), window.isMinimized()))
+                raise_window()
+
+            with monkeypatch.context() as patch:
+                patch.setattr(window, "raise_", record_raise)
+                patch.setattr(window, "activateWindow", activate_window)
+                qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+                assert window.isVisible(), action.text()
+
+                app.raise_()
+                qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+
+                window.showMinimized()
+                assert window.isMinimized(), action.text()
+                qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+                assert not window.isMinimized(), action.text()
+
+            assert raise_states == [(True, False)] * 3, action.text()
+            assert activate_window.call_count == 3, action.text()
+            window.hide()
+
     def test_refreshes_saved_preference_lists_after_cancel(self, managed_measurement_app, monkeypatch):
         app = managed_measurement_app()
         refreshed = []

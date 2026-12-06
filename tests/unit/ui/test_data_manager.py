@@ -118,8 +118,11 @@ def test_trace_plot_dialog_overlays_different_selected_columns(engine, managed_q
     assert dialog.isVisible()
     assert not dialog.isModal()
     assert not window.isVisible()
+    dialog.showMinimized()
+    assert dialog.isMinimized()
     window.show_and_raise()
     assert dialog.isVisible()
+    assert not dialog.isMinimized()
     assert not window.isVisible()
 
     x_combo = dialog.findChild(QComboBox, "xChannel")

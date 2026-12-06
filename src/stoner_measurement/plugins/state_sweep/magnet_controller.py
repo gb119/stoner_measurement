@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import time
+from typing import TYPE_CHECKING
+
 from stoner_measurement.plugins.state._magnet_controller_plugin import (
     MagnetControllerPluginMixin,
 )
 from stoner_measurement.plugins.state_sweep.base import StateSweepPlugin
+
+if TYPE_CHECKING:
+    from stoner_measurement.magnet_control.engine import (
+        MagnetControllerEngine,
+        SwitchHeaterNotReady,
+    )
 
 _LIMIT_READING_REL_TOLERANCE = 0.01
 
@@ -23,7 +32,11 @@ class MagnetControllerSweepPlugin(MagnetControllerPluginMixin, StateSweepPlugin)
     flags and timeout factor. **Settings** selects reported magnet readbacks;
     sweep motion rates come from generator segments. **Data** selects collected
     values and column roles. Shared-engine status supplies field and stability
-    readbacks; a reported quench stops execution.
+    readbacks; a reported quench stops execution. If the persistent-switch
+    heater is off when a field move is due, the sequence waits for you to
+    choose **Turn On Heater** or **Abort Script**. After approval, the
+    controller checks that activation is safe and the sweep resumes when the
+    switch is ready. This wait is excluded from the sweep timeout.
 
     Rates for multi-segment ramp sweeps are interpreted in ``T/min`` and the
     default timeout factor for this plugin is ``2.0``. Together, those define
@@ -104,6 +117,16 @@ class MagnetControllerSweepPlugin(MagnetControllerPluginMixin, StateSweepPlugin)
     def __next__(self) -> bool:
         """Advance the sweep using the configured sweep generator semantics."""
         return super().__next__()
+
+    def _prepare_switch_heater(
+        self, engine: MagnetControllerEngine, pending: SwitchHeaterNotReady
+    ) -> None:
+        """Exclude operator confirmation and heater warm-up from the sweep timeout."""
+        started = time.monotonic()
+        super()._prepare_switch_heater(engine, pending)
+        elapsed = time.monotonic() - started
+        self._sweep_start_time += elapsed
+        self._sweep_deadline += elapsed
 
     @property
     def limits(self) -> tuple[float, float]:

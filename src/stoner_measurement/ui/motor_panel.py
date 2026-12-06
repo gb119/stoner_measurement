@@ -55,6 +55,7 @@ from stoner_measurement.ui.widgets import (
     set_address_widget_status,
     show_transport_widget,
 )
+from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
 
@@ -120,9 +121,7 @@ class MotorControlPanel(QWidget):
 
     def show_and_raise(self) -> None:
         """Show the window and raise it above other top-level windows."""
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        show_window_in_front(self)
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         """Hide the panel instead of destroying it when the user closes it."""

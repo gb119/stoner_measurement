@@ -575,6 +575,15 @@ class OxfordMercuryIPS(MagnetController, MagnetSupply):
         """
         self.write(f"SET:DEV:{self._uid}:PSU:ACTN:HOLD")
 
+    @property
+    def heater_warmup_seconds(self) -> float:
+        """Read the group's configured switch opening delay in seconds."""
+        raw = self._read(f"DEV:{self._uid}:PSU:SWONT")
+        delay_ms = float(raw.removesuffix("ms"))
+        if not 0 <= delay_ms <= 60_000:
+            raise ValueError(f"Invalid Mercury switch opening time: {raw!r}")
+        return delay_ms / 1000
+
     def heater_on(self) -> None:
         """Energise the persistent switch heater.
 

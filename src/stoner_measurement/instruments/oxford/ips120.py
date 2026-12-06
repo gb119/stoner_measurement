@@ -180,7 +180,7 @@ class OxfordIPS120(MagnetController, MagnetSupply):
         current = self.current
         field = self.field
         voltage = self.voltage
-        heater_code = tokens.get("H", 8)
+        heater_code = tokens.get("H")
         heater_state = self._decode_heater_state(heater_code)
         persistent = heater_code == 2
         heater_on = (
@@ -387,6 +387,11 @@ class OxfordIPS120(MagnetController, MagnetSupply):
         """Enable the persistent switch heater."""
         self.write("H1")
 
+    @property
+    def heater_warmup_seconds(self) -> float:
+        """Return the switch opening delay specified in the IPS120 handbook."""
+        return 15.0
+
     def heater_off(self) -> None:
         """Disable the persistent switch heater."""
         self.write("H0")
@@ -419,14 +424,16 @@ class OxfordIPS120(MagnetController, MagnetSupply):
         raise TimeoutError("Timed out waiting for Oxford IPS120 ramp to complete.")
 
     @staticmethod
-    def _decode_heater_state(value: int) -> HeaterState:
+    def _decode_heater_state(value: int | None) -> HeaterState:
         """Convert the IPS120 H-token into a shared heater state."""
+        if value is None:
+            return HeaterState.UNKNOWN
         return {
             0: HeaterState.OFF,
             1: HeaterState.ON,
             2: HeaterState.OFF,
             5: HeaterState.FAULT,
-            8: HeaterState.UNKNOWN,
+            8: HeaterState.NOT_FITTED,
         }.get(value, HeaterState.UNKNOWN)
 
     def _set_safe_remote_mode(self) -> None:

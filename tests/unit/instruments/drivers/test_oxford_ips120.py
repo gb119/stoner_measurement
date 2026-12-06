@@ -170,7 +170,8 @@ class TestOxfordIPS120:
             (1, HeaterState.ON),
             (2, HeaterState.OFF),
             (5, HeaterState.FAULT),
-            (8, HeaterState.UNKNOWN),
+            (8, HeaterState.NOT_FITTED),
+            (None, HeaterState.UNKNOWN),
         ],
     )
     def test_heater_status_codes_follow_ips120_status_format(self, code, expected):

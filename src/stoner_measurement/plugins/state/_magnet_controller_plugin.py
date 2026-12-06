@@ -3,19 +3,105 @@
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Iterable
+from dataclasses import dataclass, field
+from threading import Event
 from typing import TYPE_CHECKING
 
-from qtpy.QtWidgets import QCheckBox, QFormLayout, QHBoxLayout, QVBoxLayout, QWidget
+from qtpy.QtCore import QEventLoop, QObject, Qt, QThread, QTimer
+from qtpy.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QFormLayout,
+    QHBoxLayout,
+    QMessageBox,
+    QVBoxLayout,
+    QWidget,
+)
 
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
-from stoner_measurement.magnet_control.engine import MagnetControllerEngine
+from stoner_measurement.instruments.magnet_controller import HeaterState
+from stoner_measurement.magnet_control.engine import MagnetControllerEngine, SwitchHeaterNotReady
+from stoner_measurement.qt_compat import pyqtSignal, pyqtSlot
 from stoner_measurement.ui.widgets import SISpinBox
 
 if TYPE_CHECKING:
+    from stoner_measurement.instruments.magnet_controller import MagnetController
     from stoner_measurement.magnet_control.types import MagnetEngineState
 
 _OUTPUT_OPTIONS = ("field", "current", "voltage")
+_HEATER_TRANSITION_TIMEOUT_SECONDS = 120.0
+
+
+@dataclass
+class _HeaterConfirmation:
+    stop_event: Event | None
+    done: Event = field(default_factory=Event)
+    confirmed: bool = False
+    error: Exception | None = None
+
+    def cancelled(self) -> bool:
+        return self.done.is_set() or (self.stop_event is not None and self.stop_event.is_set())
+
+
+class _HeaterConfirmationDialog(QObject):
+    """Ask for consent on the GUI thread while the sequence worker waits."""
+
+    requested = pyqtSignal(object)
+
+    def __init__(self, parent: QObject) -> None:
+        super().__init__(parent)
+        self.requested.connect(self._show, Qt.ConnectionType.QueuedConnection)
+
+    def confirm(self, stop_event: Event | None) -> bool:
+        app = QApplication.instance()
+        if not isinstance(app, QApplication):
+            raise RuntimeError("Switch heater activation requires an operator confirmation dialog.")
+        if self.thread() != app.thread():
+            raise RuntimeError("The switch heater dialog requires a magnet plugin owned by the GUI thread.")
+        request = _HeaterConfirmation(stop_event)
+        if QThread.currentThread() == app.thread():
+            self._show(request)
+        else:
+            try:
+                self.requested.emit(request)
+                while not request.done.wait(0.05):
+                    if request.cancelled():
+                        return False
+            finally:
+                request.done.set()
+        if request.error is not None:
+            raise request.error
+        return request.confirmed and (stop_event is None or not stop_event.is_set())
+
+    @pyqtSlot(object)
+    def _show(self, request: _HeaterConfirmation) -> None:
+        try:
+            if request.cancelled():
+                return
+            box = QMessageBox(QApplication.activeWindow())
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("Magnet Switch Heater")
+            box.setText("The switch heater is off. Turn it on and continue the sequence?")
+            activate = box.addButton("Turn On Heater", QMessageBox.ButtonRole.AcceptRole)
+            abort = box.addButton("Abort Script", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(abort)
+            box.setEscapeButton(abort)
+            timer = QTimer(box)
+            if request.stop_event is not None:
+                timer.timeout.connect(lambda: box.reject() if request.cancelled() else None)
+                timer.start(50)
+            try:
+                box.exec()
+                request.confirmed = box.clickedButton() is activate
+            finally:
+                timer.stop()
+                box.deleteLater()
+        except Exception as exc:
+            request.error = exc
+        finally:
+            request.done.set()
 
 
 def _normalise_outputs(values: Iterable[str] | None) -> list[str] | None:
@@ -47,6 +133,7 @@ class MagnetControllerPluginMixin:
         self.ramp_rate: float | str = 0.1
         self.use_plugin_ramp_rate: bool = True
         self.report_outputs: list[str] | None = None
+        self._heater_confirmation = _HeaterConfirmationDialog(self)
 
     def _refresh_catalogs(self) -> None:
         if self.sequence_engine is not None:
@@ -106,13 +193,64 @@ class MagnetControllerPluginMixin:
         self._raise_if_quenched(self._engine_state(refresh=True))
         if self.use_plugin_ramp_rate:
             engine.set_ramp_rate_field(self.eval_float(self.ramp_rate))
-        engine.ramp_to_field(float(value))
+        self._start_field_ramp(engine, float(value))
 
     def set_target(self, value: float) -> None:
         engine = self._ensure_connected()
         self._raise_if_quenched(self._engine_state(refresh=True))
-        engine.set_target_field(float(value))
-        engine.ramp_to_target()
+        self._start_field_ramp(engine, float(value))
+
+    def _start_field_ramp(self, engine: MagnetControllerEngine, value: float) -> None:
+        try:
+            engine.ramp_to_field(value, require_heater_on=True)
+        except SwitchHeaterNotReady as exc:
+            self._prepare_switch_heater(engine, exc)
+            engine.ramp_to_field(value, require_heater_on=True, expected_driver=exc.driver)
+
+    def _prepare_switch_heater(
+        self, engine: MagnetControllerEngine, pending: SwitchHeaterNotReady
+    ) -> None:
+        """Obtain approval when needed and wait for the switch to open."""
+        thread = getattr(self.sequence_engine, "_thread", None)
+        stop_event = getattr(thread, "_stop_event", None)
+        driver = pending.driver
+        state = pending.state
+        if state in {HeaterState.WARMING, HeaterState.COOLING}:
+            state = self._wait_for_switch_heater(
+                engine, driver, {HeaterState.ON, HeaterState.OFF}, stop_event
+            )
+        if state is HeaterState.OFF:
+            if not self._heater_confirmation.confirm(stop_event):
+                raise KeyboardInterrupt("Magnet switch heater activation declined.")
+            engine.confirm_heater_on(driver)
+        self._wait_for_switch_heater(engine, driver, {HeaterState.ON}, stop_event)
+
+    @staticmethod
+    def _wait_for_switch_heater(
+        engine: MagnetControllerEngine,
+        driver: MagnetController,
+        ready_states: set[HeaterState],
+        stop_event: Event | None,
+    ) -> HeaterState:
+        started = time.monotonic()
+        while time.monotonic() - started < _HEATER_TRANSITION_TIMEOUT_SECONDS:
+            if stop_event is not None and stop_event.is_set():
+                raise KeyboardInterrupt("Sequence stopped while waiting for the magnet switch heater.")
+            state = engine.read_switch_heater_state(driver)
+            if state in ready_states:
+                return state
+            if state not in {HeaterState.ON, HeaterState.OFF, HeaterState.WARMING, HeaterState.COOLING}:
+                raise RuntimeError("Cannot verify magnet switch heater readiness.")
+            app = QApplication.instance()
+            if app is not None and QThread.currentThread() == app.thread():
+                loop = QEventLoop()
+                QTimer.singleShot(500, loop.quit)
+                loop.exec()
+            elif stop_event is not None:
+                stop_event.wait(0.5)
+            else:
+                time.sleep(0.5)
+        raise TimeoutError("Timed out waiting for the magnet switch heater.")
 
     def set_rate(self, value: float) -> None:
         self.ramp_rate = max(0.0, float(value))

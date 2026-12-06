@@ -53,6 +53,7 @@ from stoner_measurement.ui.widgets import (
     set_address_widget_status,
     show_transport_widget,
 )
+from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
 
@@ -126,9 +127,8 @@ class PressureControlPanel(QWidget):
         self._connect_engine_signals()
 
     def show_and_raise(self) -> None:
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        """Show the pressure controller panel and bring it to the front."""
+        show_window_in_front(self)
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         if self._allow_exit_close:

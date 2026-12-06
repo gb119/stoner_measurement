@@ -70,8 +70,6 @@ class _FakeMagnetEngine:
         self.connect_calls: list[tuple[str, str, str]] = []
         self.ramp_rate_calls: list[float] = []
         self.ramp_to_field_calls: list[float] = []
-        self.target_field_calls: list[float] = []
-        self.ramp_to_target_calls = 0
         self.read_calls = 0
         self.disconnect_calls = 0
         self.state_cache_age_seconds = 0.0
@@ -117,14 +115,9 @@ class _FakeMagnetEngine:
     def set_ramp_rate_field(self, value: float) -> None:
         self.ramp_rate_calls.append(float(value))
 
-    def ramp_to_field(self, value: float) -> None:
+    def ramp_to_field(self, value: float, *, require_heater_on: bool) -> None:
+        assert require_heater_on
         self.ramp_to_field_calls.append(float(value))
-
-    def set_target_field(self, value: float) -> None:
-        self.target_field_calls.append(float(value))
-
-    def ramp_to_target(self) -> None:
-        self.ramp_to_target_calls += 1
 
     def get_limits(self):
         return self._limits
@@ -376,8 +369,7 @@ def test_magnet_controller_sweep_plugin_serialises(monkeypatch, qapp):
 
     restored = BasePlugin.from_json(plugin.to_json())
 
-    assert engine.target_field_calls == [1.1]
-    assert engine.ramp_to_target_calls == 1
+    assert engine.ramp_to_field_calls == [1.1]
     assert engine.ramp_rate_calls[-1] == 0.5
     assert isinstance(restored, MagnetControllerSweepPlugin)
     assert restored.ramp_rate == 0.5
@@ -694,7 +686,7 @@ def test_magnet_controller_sweep_advances_targets_from_multisegment_generator(mo
     plugin._begin_sweep()
 
     assert next(plugin) is True
-    assert engine.target_field_calls[-1] == 1.0
+    assert engine.ramp_to_field_calls[-1] == 1.0
     assert math.isclose(engine.ramp_rate_calls[-1], 0.2)
 
 

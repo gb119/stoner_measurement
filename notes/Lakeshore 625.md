@@ -148,6 +148,10 @@ These configure:
 * heater delay
 * persistent-mode behaviour
 
+The first field of `PSHS?` reports whether the switch is enabled. A disabled
+switch with `PSH?` reporting off is treated as absent during scan and sweep
+preflight. See [Model 625 User's Manual, p. 5-40](https://www.lakeshore.com/docs/default-source/product-downloads/manuals/625_manual.pdf#page=92).
+
 ---
 
 ### Quench protection

@@ -393,4 +393,13 @@ The IPS120 is:
 * Persistent mode must be handled carefully
 * Status parsing (`X`) is essential for safe control
 
+An explicit `H8` reports that no switch is fitted. A missing heater status
+is unknown. See the [IPS120 status code table in QCoDeS](https://qcodes.github.io/Qcodes_contrib_drivers/_modules/qcodes_contrib_drivers/drivers/OxfordInstruments/IPS120.html).
+
+After an operator-approved `H1`, the sequence waits at least 15 seconds
+and verifies the On status before setting a field target. The
+[IPS120-10 Operator's Handbook](https://www.jlab.org/div_dept/physics_division/dsg/technical_documentation/HDice/Manuals_and_Specifications/Oxford%20IPS120-10.pdf)
+specifies the switch opening interval in §6.4 and the current-matching
+check for `H1` in §8.2.
+
 ***

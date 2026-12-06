@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from stoner_measurement.instruments import KepcoBOPGL
-from stoner_measurement.instruments.magnet_controller import MagnetLimits, MagnetState
+from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetLimits, MagnetState
 from stoner_measurement.instruments.protocol import ScpiProtocol
 from stoner_measurement.instruments.transport import NullTransport
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
@@ -123,6 +123,7 @@ class TestKepcoBOPGL:
         assert status.state is MagnetState.RAMPING
         assert status.field == pytest.approx(0.05)
         assert status.heater_on is None
+        assert status.heater_state is HeaterState.NOT_FITTED
         assert supply.heater is False
 
     def test_heater_commands_are_explicitly_unsupported(self):

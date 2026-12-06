@@ -22,6 +22,7 @@ from stoner_measurement.ui.theme import (
     muted_label_stylesheet,
     value_display_frame_stylesheet,
 )
+from stoner_measurement.ui.window_activation import show_window_in_front
 
 _SETTINGS_GROUP = "ValueWatch"
 _CONFIG_BUTTON_TEXT = "Configure…"
@@ -591,11 +592,9 @@ class ValueWatchWindow(QtWidgets.QWidget):
 
     def show_and_raise(self) -> None:
         """Show the window and bring it to the front."""
-        self.show()
+        show_window_in_front(self)
         self._refresh_timer.start()
         self._queue_refresh_values()
-        self.raise_()
-        self.activateWindow()
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         """Start periodic refresh when the window is shown."""

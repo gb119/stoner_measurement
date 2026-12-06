@@ -193,6 +193,11 @@ class Lakeshore625(MagnetController, MagnetSupply):
             else:
                 state = MagnetState.RAMPING
         heater_state = self._read_heater_state()
+        if heater_state is HeaterState.OFF:
+            # PSH? also reports off when the switch is disabled (manual, p. 5-40).
+            switch_setup = self.query("PSHS?").split(",")
+            if len(switch_setup) == 3 and switch_setup[0].strip() == "0":
+                heater_state = HeaterState.NOT_FITTED
         current = self.current
         field = self.field
         voltage = self.voltage
@@ -209,7 +214,7 @@ class Lakeshore625(MagnetController, MagnetSupply):
             field=field,
             voltage=voltage,
             persistent=persistent,
-            heater_on=heater_state is HeaterState.ON,
+            heater_on=None if heater_state is HeaterState.NOT_FITTED else heater_state is HeaterState.ON,
             heater_state=heater_state,
             at_target=at_target,
             persistent_current=persistent_current,
@@ -481,9 +486,8 @@ class Lakeshore625(MagnetController, MagnetSupply):
     def _read_heater_state(self) -> HeaterState:
         """Read and decode the persistent-switch heater state.
 
-        The ``PSH?`` response is interpreted as a two-bit flag:
-        bit 0 is the nominal heater state (1 = on, 0 = off), and
-        bit 1 indicates the state is transitioning.
+        The Model 625 manual lists ``PSH?`` modes 0 to 3 as
+        off, on, warming and cooling, respectively.
 
         Returns:
             (HeaterState):
@@ -497,8 +501,8 @@ class Lakeshore625(MagnetController, MagnetSupply):
         return {
             0: HeaterState.OFF,
             1: HeaterState.ON,
-            2: HeaterState.COOLING,
-            3: HeaterState.WARMING,
+            2: HeaterState.WARMING,
+            3: HeaterState.COOLING,
         }.get(value, HeaterState.UNKNOWN)
 
 

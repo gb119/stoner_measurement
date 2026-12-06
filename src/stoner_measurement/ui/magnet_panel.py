@@ -88,6 +88,7 @@ from stoner_measurement.ui.widgets import (
     set_address_widget_status,
     show_transport_widget,
 )
+from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
 
@@ -249,9 +250,7 @@ class MagnetControlPanel(QWidget):
             >>> panel.isVisible()
             True
         """
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        show_window_in_front(self)
 
     # ------------------------------------------------------------------
     # QWidget overrides
@@ -1546,6 +1545,8 @@ class MagnetControlPanel(QWidget):
             label = "Fault"
             fg = "#ffffff"
             bg = "#c62828"
+        elif heater_state is HeaterState.NOT_FITTED:
+            label = "Not fitted"
 
         self._heater_state_label.setText(label)
         self._heater_state_label.setStyleSheet(indicator_label_stylesheet(bg, fg))

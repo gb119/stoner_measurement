@@ -95,6 +95,7 @@ from stoner_measurement.ui.widgets import (
     VisaResourceStatus,
     restore_connection_address,
 )
+from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
 
@@ -263,9 +264,7 @@ class TemperatureControlPanel(TemperatureConnectionMixin, QWidget):
             >>> panel.isVisible()
             True
         """
-        self.show()
-        self.raise_()
-        self.activateWindow()
+        show_window_in_front(self)
 
     # ------------------------------------------------------------------
     # QWidget overrides

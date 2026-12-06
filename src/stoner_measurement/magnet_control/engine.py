@@ -36,9 +36,11 @@ from stoner_measurement.instruments.addressing import (
 )
 from stoner_measurement.instruments.driver_manager import InstrumentDriverManager
 from stoner_measurement.instruments.magnet_controller import (
+    HeaterState,
     MagnetController,
     MagnetLimits,
     MagnetState,
+    MagnetStatus,
     current_is_at_target,
 )
 from stoner_measurement.instruments.protocol import LakeshoreProtocol, OxfordProtocol, ScpiProtocol
@@ -74,6 +76,15 @@ _HISTORY_SIZE = 60
 
 #: Default polling interval in milliseconds.
 _DEFAULT_POLL_INTERVAL_MS = 1000
+
+
+class SwitchHeaterNotReady(RuntimeError):
+    """A guarded field move found the switch heater off or in transition."""
+
+    def __init__(self, state: HeaterState, driver: MagnetController, message: str) -> None:
+        super().__init__(message)
+        self.state = state
+        self.driver = driver
 
 
 class MagnetControllerEngine(QObject):
@@ -125,6 +136,7 @@ class MagnetControllerEngine(QObject):
         self._connected_driver_name: str | None = None
         self._connected_transport_name: str | None = None
         self._connected_address: str | None = None
+        self._heater_ready_at = 0.0
 
         self._preferred_driver_name: str = ""
         self._preferred_transport_name: str = "Null (test)"
@@ -294,6 +306,7 @@ class MagnetControllerEngine(QObject):
                 self._set_status(MagnetEngineStatus.DISCONNECTED)
                 raise
             self._driver = driver
+            self._heater_ready_at = 0.0
             self._connected_driver_name = type(driver).__name__
             self._history.clear()
             self._is_at_target = False
@@ -505,6 +518,7 @@ class MagnetControllerEngine(QObject):
             if self._driver is not None:
                 self._disconnect_driver(self._driver, log_context="on disconnect")
             self._driver = None
+            self._heater_ready_at = 0.0
             self._connected_driver_name = None
             self._connected_transport_name = None
             self._connected_address = None
@@ -771,24 +785,47 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to start ramp to target")
 
-    def ramp_to_field(self, field: float) -> None:
+    def ramp_to_field(
+        self,
+        field: float,
+        *,
+        require_heater_on: bool = False,
+        expected_driver: MagnetController | None = None,
+    ) -> None:
         """Set a new target field and begin ramping.
 
         Args:
             field (float):
                 Desired target field in tesla.
+
+        Keyword Parameters:
+            require_heater_on (bool):
+                Verify the switch heater is on or explicitly absent before
+                setting the field target. Propagate failures to the caller.
+            expected_driver (MagnetController | None):
+                Require the same connection after an operator confirmation.
+
+        Raises:
+            RuntimeError:
+                If a guarded ramp finds no controller or the heater is not ready.
         """
         with self._engine_lock:
+            if expected_driver is not None:
+                self._check_heater_connection(expected_driver)
             if self._driver is None:
+                if require_heater_on:
+                    raise RuntimeError("Cannot ramp the magnet field without a connected controller.")
                 return
             try:
-                self._validate_ramp_allowed()
+                self._validate_ramp_allowed(require_heater_on=require_heater_on)
                 self._driver.set_target_field(field)
                 self._target_field = field
                 self._zero_target_active = False
                 self._mark_target_pending()
                 self._driver.ramp_to_target()
             except Exception:
+                if require_heater_on:
+                    raise
                 logger.exception("Failed to ramp to field %s T", field)
 
     def pause_ramp(self) -> None:
@@ -846,6 +883,52 @@ class MagnetControllerEngine(QObject):
                 self._driver.heater_on()
             except Exception:
                 logger.exception("Failed to turn heater on")
+
+    def confirm_heater_on(self, driver: MagnetController) -> None:
+        """Energise the switch heater after operator approval and track its opening delay."""
+        with self._engine_lock:
+            status = self._read_heater_status(driver)
+            if status.heater_state in {HeaterState.ON, HeaterState.WARMING}:
+                self._heater_ready_at = max(
+                    self._heater_ready_at, time.monotonic() + driver.heater_warmup_seconds
+                )
+                return
+            if status.heater_state is not HeaterState.OFF:
+                raise RuntimeError("The magnet switch heater state changed before activation.")
+            if status.state is MagnetState.RAMPING:
+                raise RuntimeError("Cannot turn the switch heater on while the supply is ramping.")
+            self._validate_heater_on_allowed(status)
+            delay = driver.heater_warmup_seconds
+            try:
+                driver.heater_on()
+            finally:
+                # A write can reach the controller even when the acknowledgement fails.
+                self._heater_ready_at = time.monotonic() + delay
+
+    def read_switch_heater_state(self, driver: MagnetController) -> HeaterState:
+        """Read heater readiness from the controller involved in the confirmation."""
+        with self._engine_lock:
+            status = self._read_heater_status(driver)
+            return self._effective_heater_state(status)
+
+    def _effective_heater_state(self, status: MagnetStatus) -> HeaterState:
+        heater = status.heater_state
+        if heater in (None, HeaterState.UNKNOWN) and status.heater_on is True:
+            heater = HeaterState.ON
+        if heater in {HeaterState.ON, HeaterState.OFF} and time.monotonic() < self._heater_ready_at:
+            return HeaterState.WARMING
+        return heater
+
+    def _check_heater_connection(self, driver: MagnetController) -> None:
+        if self._driver is not driver:
+            raise RuntimeError("The magnet controller connection changed during the heater check.")
+
+    def _read_heater_status(self, driver: MagnetController) -> MagnetStatus:
+        self._check_heater_connection(driver)
+        status = driver.status
+        if status.state in {MagnetState.FAULT, MagnetState.QUENCH, MagnetState.UNKNOWN}:
+            raise RuntimeError("Cannot proceed with switch heater activation. Check the magnet controller status.")
+        return status
 
     def heater_off(self) -> None:
         """De-energise the persistent switch heater."""
@@ -1224,16 +1307,34 @@ class MagnetControllerEngine(QObject):
             self._at_target_since = None
             self._try_clear_stable(now, cfg)
 
-    def _validate_ramp_allowed(self) -> None:
+    def _validate_ramp_allowed(self, *, require_heater_on: bool = False) -> None:
         """Raise if a field change should be blocked for heater-safety reasons."""
         status = self._driver.status
-        heater_state = getattr(status.heater_state, "value", str(status.heater_state)).lower()
+        heater = self._effective_heater_state(status) if require_heater_on else status.heater_state
+        heater_state = getattr(heater, "value", str(heater)).lower()
         if heater_state in {"warming", "cooling"}:
-            raise RuntimeError("Cannot change magnetic field while the switch heater is transitioning.")
+            message = "Cannot change magnetic field while the switch heater is transitioning."
+            if require_heater_on:
+                raise SwitchHeaterNotReady(HeaterState(heater_state), self._driver, message)
+            raise RuntimeError(message)
+        if not require_heater_on:
+            return
+        if status.state is MagnetState.QUENCH:
+            raise RuntimeError("Magnet controller reported a quench condition.")
+        if heater in {HeaterState.ON, HeaterState.NOT_FITTED}:
+            return
+        if heater is HeaterState.OFF:
+            raise SwitchHeaterNotReady(
+                heater, self._driver, "The magnet switch heater is off."
+            )
+        raise RuntimeError(
+            "Cannot verify that the magnet switch heater is on. Check the controller before running the scan or sweep."
+        )
 
-    def _validate_heater_on_allowed(self) -> None:
+    def _validate_heater_on_allowed(self, status: MagnetStatus | None = None) -> None:
         """Raise if turning the heater on would be unsafe in persistent mode."""
-        status = self._driver.status
+        if status is None:
+            status = self._driver.status
         heater_state = getattr(status.heater_state, "value", str(status.heater_state)).lower()
         if heater_state in {"warming", "cooling"}:
             raise RuntimeError("Cannot turn switch heater on while it is already transitioning.")
@@ -1241,7 +1342,14 @@ class MagnetControllerEngine(QObject):
             return
         persistent_field = status.persistent_field
         supply_field = status.field
-        if persistent_field is None or supply_field is None:
+        if persistent_field is None and status.persistent_current is not None and self._magnet_constant:
+            persistent_field = status.persistent_current * self._magnet_constant
+        if (
+            persistent_field is None
+            or supply_field is None
+            or not math.isfinite(persistent_field)
+            or not math.isfinite(supply_field)
+        ):
             raise RuntimeError(
                 "Cannot safely turn the switch heater on in persistent mode because the trapped and supply fields cannot be verified."
             )

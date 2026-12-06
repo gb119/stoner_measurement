@@ -27,7 +27,11 @@ class MagnetControllerScanPlugin(MagnetControllerPluginMixin, StateScanPlugin):
     expression) and reported controller outputs.
     **Scan** defines targets in tesla; **Data** selects collected values and
     column roles. Target and stability status comes from the shared magnet
-    engine. A reported quench stops execution.
+    engine. A reported quench stops execution. If the persistent-switch heater
+    is off when a field move is due, the sequence waits for you to choose
+    **Turn On Heater** or **Abort Script**. After approval, the controller
+    checks that activation is safe and the scan resumes when the switch is
+    ready.
 
     Attributes:
         settle_timeout_minutes (float | str):
