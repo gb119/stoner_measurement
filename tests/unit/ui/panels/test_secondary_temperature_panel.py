@@ -330,9 +330,11 @@ def test_control_edits_survive_poll_until_explicit_read(
     assert position.isEnabled()
 
 
-@pytest.mark.parametrize("mode_name", ["CLOSED_LOOP", "ZONE", "OPEN_LOOP", "OFF"])
+@pytest.mark.parametrize(("mode_name", "sensor"), [
+    ("CLOSED_LOOP", "B"), ("ZONE", "A"), ("ZONE", "B"), ("OPEN_LOOP", "B"), ("OFF", "B"),
+])
 def test_primary_itc503_apply_reaches_hardware(
-    rig, managed_qt_widget, mode_name, monkeypatch, wait_temperature_tasks
+    rig, managed_qt_widget, mode_name, sensor, monkeypatch, wait_temperature_tasks
 ):
     from qtpy.QtWidgets import QPushButton
 
@@ -342,12 +344,19 @@ def test_primary_itc503_apply_reaches_hardware(
     from stoner_measurement.ui.temperature_panel import _LoopControlGroup
 
     mode = ControlMode[mode_name]
-    responses = [b"H\r", b"T\r"]
-    expected = [b"H2\r", b"T12.0\r"]
+    responses = [b"X0A3C3S00H1L1\r"]
+    expected = [b"X\r"]
+    if sensor == "B":
+        responses.extend([b"A\r", b"H\r", b"A\r"])
+        expected.extend([b"A2\r", b"H2\r", b"A3\r"])
+    responses.append(b"T\r")
+    expected.append(b"T12.0\r")
     if mode is not ControlMode.ZONE:
         responses.extend([b"L\r", b"P\r", b"I\r", b"D\r"])
         expected.extend([b"L0\r", b"P30.0\r", b"I4.0\r", b"D0.5\r"])
-    responses.extend([b"X0A3C3S00H2L0\r", b"L\r", b"A\r"])
+    responses.extend([
+        f"X0A3C3S00H{1 if sensor == 'A' else 2}L{int(mode is ControlMode.ZONE)}\r".encode(), b"L\r", b"A\r",
+    ])
     expected.extend([b"X\r", b"L1\r" if mode is ControlMode.ZONE else b"L0\r"])
     expected.append(b"A3\r" if mode in (ControlMode.CLOSED_LOOP, ControlMode.ZONE) else b"A2\r")
     if mode in (ControlMode.OFF, ControlMode.OPEN_LOOP):
@@ -361,10 +370,10 @@ def test_primary_itc503_apply_reaches_hardware(
     from stoner_measurement.temperature_control.types import LoopSettings
 
     monkeypatch.setattr(rig, "get_loop_settings", lambda loop: LoopSettings(
-        4.2, ControlMode.CLOSED_LOOP, "A", False, 0, 1, 1, 1,
+        4.2, ControlMode.ZONE, "A", False, 0, 1, 1, 1,
     ))
     assert group.read_from_hardware()
-    group._channel_combo.setCurrentIndex(group._channel_combo.findData("B"))
+    group._channel_combo.setCurrentIndex(group._channel_combo.findData(sensor))
     group._mode_combo.setCurrentIndex(group._mode_combo.findData(mode))
     group._sp_spin.setValue(12)
     group._pid_p_spin.setValue(30)

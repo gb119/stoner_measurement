@@ -108,6 +108,7 @@ class TestOxfordTemperatureControllers:
                 b"R4.0\r",
                 b"R0.0\r",
                 b"X0A1C3S00H1L0\r",
+                b"X0A0C3S00H1L0\r",
             ]
         )
         tc = OxfordITC503(transport=t)
@@ -135,6 +136,7 @@ class TestOxfordTemperatureControllers:
             b"X\r",
             b"L0\r",
             b"A0\r",
+            b"X\r",
             b"H2\r",
             b"L0\r",
             b"P30.0\r",
@@ -429,13 +431,38 @@ class TestOxfordTemperatureControllers:
         tc.confirm_identity()
         assert t.write_log == [b"V\r", b"C3\r"]
 
-    @pytest.mark.parametrize("sensor,channel", [(1, "A"), (2, "B"), (3, "C")])
-    def test_itc503_sensor_selection_is_hardware_backed(self, sensor, channel):
-        t = _null([f"X0A1C3S00H{sensor}L0\r".encode()])
+    @pytest.mark.parametrize(("initial_sensor", "sensor", "channel"), [(2, 1, "A"), (1, 2, "B"), (1, 3, "C")])
+    def test_itc503_sensor_selection_is_hardware_backed(self, initial_sensor, sensor, channel):
+        t = _null([
+            f"X0A2C3S00H{initial_sensor}L0\r".encode(),
+            f"X0A2C3S00H{sensor}L0\r".encode(),
+        ])
         tc = OxfordITC503(transport=t)
         tc.set_input_channel(1, channel)
         assert tc.get_input_channel(1) == channel
-        assert t.write_log == [f"H{sensor}\r".encode(), b"X\r"]
+        assert t.write_log == [b"X\r", f"H{sensor}\r".encode(), b"X\r"]
+
+    @pytest.mark.parametrize(("status", "manual", "restored"), [
+        (b"X0A1C3S00H1L1\r", b"A0\r", b"A1\r"),
+        (b"X0A3C3S00H1L1\r", b"A2\r", b"A3\r"),
+        (b"X0A5C3S00H1L1\r", b"A0\r", b"A1\r"),
+    ])
+    def test_itc503_changes_sensor_in_manual_then_restores_heater_mode(self, status, manual, restored):
+        t = _null([status])
+        OxfordITC503(transport=t).set_input_channel(1, "B")
+        assert t.write_log == [b"X\r", manual, b"H2\r", restored]
+
+    def test_itc503_skips_writing_the_already_selected_sensor(self):
+        t = _null([b"X0A1C3S00H1L1\r"])
+        OxfordITC503(transport=t).set_input_channel(1, "A")
+        assert t.write_log == [b"X\r"]
+
+    def test_itc503_restores_heater_mode_after_rejected_sensor_change(self):
+        t = NullTransport(responses=[b"X0A1C3S00H1L1\r", b"A\r", b"?H2\r", b"A\r"])
+        t.open()
+        with pytest.raises(InstrumentError, match="H2"):
+            OxfordITC503(transport=t).set_input_channel(1, "B")
+        assert t.write_log == [b"X\r", b"A0\r", b"H2\r", b"A1\r"]
 
     @pytest.mark.parametrize("status", range(8))
     @pytest.mark.parametrize("enabled", [False, True])

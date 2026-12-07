@@ -470,10 +470,34 @@ class OxfordITC503(_OxfordTemperatureControllerBase):
         return {1: "A", 2: "B", 3: "C"}[self._read_status_tokens()["H"]]
 
     def set_input_channel(self, loop: int, channel: str) -> None:
-        """Assign the heater sensor with H1, H2 or H3."""
+        """Assign the heater sensor, temporarily selecting manual heater control.
+
+        Args:
+            loop (int): Control loop number (1).
+            channel (str): Heater sensor A, B or C.
+
+        Notes:
+            The ITC503 accepts H commands with the heater in manual control.
+            An already selected sensor requires no write. A sensor change can
+            reset the instrument setpoint.
+        """
         self._normalise_loop(loop)
         channel = self._normalise_channel(channel)
-        self.write(self._input_command(loop, channel))
+        command = self._input_command(loop, channel)
+        with self._lock:
+            status = self._read_status_tokens()
+            if command == f"H{status['H']}":
+                return
+            if not status["A"] & 1:
+                self.write(command)
+                return
+
+            gas_auto = status["A"] & 2
+            self.write(f"A{gas_auto}")
+            try:
+                self.write(command)
+            finally:
+                self.write(f"A{gas_auto | 1}")
 
     def get_gas_flow(self) -> float:
         """Return the gas-flow needle valve position as a percentage."""

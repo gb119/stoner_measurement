@@ -42,6 +42,15 @@ Bit 2 indicates AutoGFS calibration and is not copied into a command. Invalid X 
 raise an error rather than supplying assumed control states. Hardware may reject gas
 commands during calibration; those errors propagate to the caller.
 
+Bench testing on 7 December 2026 found that `Hn` is only accepted with the heater in
+manual control. The driver reads `X` and skips `Hn` if the requested sensor is already
+selected. To change sensors while the heater is automatic, use `A0 → Hn → A1` with
+manual gas control or `A2 → Hn → A3` with automatic gas control. With the heater already
+manual, send `Hn` directly. The driver restores the previous heater mode even if the
+sensor command is rejected. The `L` flag is independent of these commands. A sensor
+change can reset the setpoint, so write the desired target after selecting the sensor
+(handbook §§4.1 and 4.3).
+
 The driver maps automatic heater control with L0 to Closed Loop and with L1 to Zone.
 Open Loop selects manual heater control. Off also writes zero manual heater output;
 hardware subsequently reports Open Loop because there is no separate off status flag.
