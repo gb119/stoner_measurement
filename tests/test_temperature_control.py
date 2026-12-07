@@ -10,6 +10,7 @@ Covers:
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from datetime import UTC, datetime, timedelta
 
@@ -143,8 +144,9 @@ class TestStabilityConfig:
 
 
 class TestComputeRate:
-    def test_empty_history_returns_zero(self):
-        assert _compute_rate(deque()) == pytest.approx(0.0)
+    @pytest.mark.parametrize("values", [[], [math.nan], [math.nan, math.inf, -math.inf]])
+    def test_history_without_valid_points_returns_nan(self, values):
+        assert math.isnan(_compute_rate(_make_history(values)))
 
     def test_single_point_returns_zero(self):
         history = _make_history([300.0])

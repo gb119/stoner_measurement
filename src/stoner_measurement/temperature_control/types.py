@@ -59,8 +59,8 @@ class TemperatureChannelReading:
             Validity/range status of the reading.
         rate_of_change (float):
             Estimated rate of change of the temperature in Kelvin per minute.
-            Calculated from a rolling window of recent readings.  Defaults to
-            ``0.0`` until enough readings have accumulated.
+            Calculated from valid samples in the rolling window. The engine
+            reports ``0.0`` with one usable sample and ``nan`` with none.
 
     Examples:
         >>> from datetime import UTC, datetime

@@ -38,7 +38,7 @@ from stoner_measurement.instruments.addressing import (
 from stoner_measurement.instruments.driver_manager import InstrumentDriverManager
 from stoner_measurement.instruments.protocol import LakeshoreProtocol, OxfordProtocol
 from stoner_measurement.instruments.protocol.mercury import MercuryProtocol
-from stoner_measurement.instruments.temperature_controller import ControlMode
+from stoner_measurement.instruments.temperature_controller import ControlMode, SensorStatus
 from stoner_measurement.instruments.transport import (
     EthernetTransport,
     GpibTransport,
@@ -1502,7 +1502,9 @@ class _ControllerSession(QObject):
         for ch in caps.input_channels:
             raw = driver.get_temperature_reading(ch)
             history = self._history.setdefault(ch, deque(maxlen=_HISTORY_SIZE))
-            history.append((now, raw.value))
+            valid = raw.status is SensorStatus.OK and math.isfinite(raw.value)
+            # Keep the window bounded by polls, including those with no usable sample.
+            history.append((now, raw.value if valid else math.nan))
             rate = _compute_rate(history)
             readings[ch] = TemperatureChannelReading(
                 channel=ch,
@@ -1618,8 +1620,6 @@ class _ControllerSession(QObject):
                 self._stable[lp] = False
                 self._stability_value_history.pop(lp, None)
                 self._stability_sources[lp] = sources
-            from stoner_measurement.instruments.temperature_controller import SensorStatus
-
             valid = all(
                 reading is not None and reading.status is SensorStatus.OK
                 and math.isfinite(reading.value) and math.isfinite(reading.rate_of_change)
@@ -1860,9 +1860,8 @@ def _reading_for_channel(
 def _compute_rate(history: deque[tuple[datetime, float]]) -> float:
     """Compute the rate of temperature change in Kelvin per minute.
 
-    Uses a simple linear fit (least-squares slope) over the available
-    timestamped history.  Returns ``0.0`` when fewer than two readings are
-    available.
+    Fits the finite samples in the timestamped history. Returns ``nan``
+    with no usable readings and ``0.0`` with one usable reading.
 
     Args:
         history (deque[tuple[datetime, float]]):
@@ -1872,17 +1871,16 @@ def _compute_rate(history: deque[tuple[datetime, float]]) -> float:
         (float):
             Estimated rate of change in Kelvin per minute.
     """
-    if len(history) < 2:
+    samples = [(ts, value) for ts, value in history if math.isfinite(value)]
+    if not samples:
+        return math.nan
+    if len(samples) == 1:
         return 0.0
 
     # Convert to (seconds_offset, value) pairs relative to the first point.
-    t0, _v0 = history[0]
-    xs = []
-    ys = []
-    for ts, val in history:
-        dt = (ts - t0).total_seconds()
-        xs.append(dt)
-        ys.append(val)
+    t0 = samples[0][0]
+    xs = [(ts - t0).total_seconds() for ts, _ in samples]
+    ys = [value for _, value in samples]
 
     n = len(xs)
     sum_x = sum(xs)

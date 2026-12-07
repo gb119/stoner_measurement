@@ -1564,7 +1564,7 @@ class TemperatureControlPanel(TemperatureConnectionMixin, QWidget):
         if state.secondary is not None:
             readings.update({f"secondary:{key}": value for key, value in state.secondary.readings.items()})
         reading = readings.get(source)
-        valid = reading is not None and reading.status is SensorStatus.OK and np.isfinite(reading.value) and np.isfinite(reading.rate_of_change)
+        valid = reading is not None and np.isfinite(reading.rate_of_change)
         if source != self._rate_source_channel or not valid:
             self._chart_times.pop("dT/dt", None)
             self._chart_values.pop("dT/dt", None)
@@ -1580,7 +1580,20 @@ class TemperatureControlPanel(TemperatureConnectionMixin, QWidget):
         self._chart_widget.assign_trace_axes("dT/dt", y_axis="rate")
         self._chart_widget.set_trace_style("dT/dt", colour=colour("muted_text"))
         self._update_legend_value("dT/dt", f"{rates[-1]:.3f} K/min" if rates else "Unavailable")
-        self._legend_items["dT/dt"].setToolTip(0, f"Stability rate sensor: {self._sensor_label(source)}" if source else "No active stability sensor")
+        tooltip = f"Stability rate sensor: {self._sensor_label(source)}" if source else "No active stability sensor"
+        if source:
+            if reading is None:
+                tooltip += "\nNo reading in the latest controller update"
+            elif not valid:
+                tooltip += "\nNo usable rate estimate"
+            elif not rates:
+                tooltip += "\nLatest reading is outside the chart window"
+            elif isinstance(reading.status, SensorStatus) and reading.status is not SensorStatus.OK:
+                tooltip += f"\nSensor reports {reading.status.value}. Using earlier valid samples."
+            elif not np.isfinite(reading.value):
+                tooltip += "\nLatest temperature is non-finite. Using earlier valid samples."
+        self._legend_items["dT/dt"].setToolTip(0, tooltip)
+        self._legend_items["dT/dt"].setToolTip(1, tooltip)
 
     def _stability_channels(self):
         return tuple(

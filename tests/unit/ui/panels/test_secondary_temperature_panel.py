@@ -254,6 +254,64 @@ def test_chart_splitter_resizes_and_single_rate_follows_selected_sensor(
     assert panel._chart_widget.y_data("dT/dt") == []
 
 
+@pytest.mark.parametrize(("bad_value", "bad_status", "reason"), [
+    (float("nan"), "OK", "Latest temperature is non-finite"),
+    (1000.0, "FAULT", "Sensor reports fault"),
+])
+def test_chart_rate_recovers_after_invalid_secondary_sample(
+    rig, managed_temperature_panel, monkeypatch, bad_value, bad_status, reason,
+):
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+
+    from stoner_measurement.instruments.temperature_controller import SensorStatus
+    from stoner_measurement.temperature_control.types import StabilityBand, StabilityConfig
+
+    rig.connect_instrument(SimulatedTemperatureController())
+    secondary = SimulatedTemperatureController()
+    rig.connect_instrument(secondary, controller_id="secondary")
+    rig.set_stability_config(StabilityConfig(bands=[StabilityBand(rate_channel="secondary:B")]))
+    panel = managed_temperature_panel()
+    now = datetime.now(tz=UTC) - timedelta(seconds=5)
+
+    class PollClock:
+        @staticmethod
+        def now(*, tz):
+            return now.astimezone(tz)
+
+    invalid = bad_value, SensorStatus[bad_status]
+    samples = iter([invalid, (300.0, SensorStatus.OK), (301.0, SensorStatus.OK), invalid, (303.0, SensorStatus.OK)])
+    read_temperature = secondary.get_temperature_reading
+
+    def read_with_dropout(channel):
+        reading = read_temperature(channel)
+        if channel == "B":
+            value, status = next(samples)
+            return replace(reading, value=value, status=status)
+        return reading
+
+    monkeypatch.setattr(engine_module, "datetime", PollClock)
+    monkeypatch.setattr(secondary, "get_temperature_reading", read_with_dropout)
+    for expected, detail in (
+        ("Unavailable", "No usable rate estimate"),
+        ("0.000 K/min", ""),
+        ("60.000 K/min", ""),
+        ("60.000 K/min", reason),
+        ("60.000 K/min", ""),
+    ):
+        state = rig.read_controller_state()
+        assert state.stability_rate_channel == "secondary:B"
+        item = panel._legend_items["dT/dt"]
+        assert item.text(1) == expected
+        tooltip = item.toolTip(1)
+        if detail:
+            assert detail in tooltip
+            assert not state.stable[1]
+        else:
+            assert tooltip == "Stability rate sensor: B.2"
+        now += timedelta(seconds=1)
+
+
 def test_stability_rows_can_be_reordered(rig, managed_temperature_panel):
     from stoner_measurement.temperature_control.types import StabilityBand, StabilityConfig
 
