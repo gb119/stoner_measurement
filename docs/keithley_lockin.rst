@@ -68,3 +68,14 @@ Per-instrument settings
 
 Give each instrument a meaningful label so that you can identify its channels
 when plotting or saving the result. See :doc:`data_workflows` for that workflow.
+
+For the SR830, configuration with **Reset Lockin** disabled removes expansion
+before clearing the existing X, Y and R output offsets. It waits for the
+outputs to settle and for overload to clear, then applies the configured
+offsets at unity gain before applying the configured expand factor.
+**Run auto-offset** does this for the selected outputs and restores their
+previous expand factors after finding the new offsets.
+
+The plugin waits for reset completion before programming the lock-in. It
+allows the output filters to settle before automatic gain, phase or offset.
+On the SR830, the active time constant and slope determine the settling time.

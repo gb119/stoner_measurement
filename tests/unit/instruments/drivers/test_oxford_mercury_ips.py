@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
 
 from stoner_measurement.instruments.errors import InstrumentError
@@ -10,7 +12,7 @@ from stoner_measurement.instruments.magnet_controller import (
     MagnetState,
     MagnetStatus,
 )
-from stoner_measurement.instruments.oxford import OxfordMercuryIPS
+from stoner_measurement.instruments.oxford import OxfordMercuryIPS, mercury_ips
 from stoner_measurement.instruments.protocol.mercury import MercuryIPSProtocol
 from stoner_measurement.instruments.transport import NullTransport
 
@@ -100,6 +102,28 @@ class TestOxfordMercuryIPS:
             driver.ramp_to_field(1.0)
 
         assert transport.write_log == [b"READ:DEV:GRPZ:PSU:ACTN\n", b"READ:DEV:GRPZ:PSU:STAT\n"]
+
+    def test_retarget_times_out_when_hold_is_acknowledged_but_never_reported(self, monkeypatch):
+        transport = _null([
+            b"STAT:DEV:GRPZ:PSU:ACTN:RTOS\n",
+            b"STAT:DEV:GRPZ:PSU:STAT:00000000\n",
+            b"STAT:DEV:GRPZ:PSU:ACTN:RTOS\n",
+            b"STAT:DEV:GRPZ:PSU:ACTN:RTOS\n",
+        ])
+        clock = Mock()
+        clock.monotonic.side_effect = [0.0, 0.1, 3.0]
+        monkeypatch.setattr(mercury_ips, "time", clock)
+
+        with pytest.raises(TimeoutError, match="did not report HOLD.*RTOS"):
+            OxfordMercuryIPS(transport).ramp_to_field(1.0)
+
+        assert transport.write_log == [
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
+            b"READ:DEV:GRPZ:PSU:STAT\n",
+            b"SET:DEV:GRPZ:PSU:ACTN:HOLD\n",
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
+        ]
 
     def test_set_acknowledgement_is_consumed_before_read(self):
         transport = _null([b"STAT:DEV:GRPZ:PSU:ACTN:HOLD\n", b"STAT:DEV:GRPZ:PSU:SIG:FLD:0.5T\n"])
@@ -333,7 +357,11 @@ class TestOxfordMercuryIPS:
         ]
 
     def test_ramp_to_current_sends_correct_commands(self):
-        t = _null([b"STAT:DEV:GRPZ:PSU:ACTN:RTOZ\n", b"STAT:DEV:GRPZ:PSU:STAT:00000000\n"])
+        t = _null([
+            b"STAT:DEV:GRPZ:PSU:ACTN:RTOZ\n",
+            b"STAT:DEV:GRPZ:PSU:STAT:00000000\n",
+            b"STAT:DEV:GRPZ:PSU:ACTN:HOLD\n",
+        ])
         m = OxfordMercuryIPS(transport=t)
         m.set_magnet_constant(0.5)
         m.ramp_to_current(2.0)
@@ -341,11 +369,12 @@ class TestOxfordMercuryIPS:
             b"READ:DEV:GRPZ:PSU:ACTN\n",
             b"READ:DEV:GRPZ:PSU:STAT\n",
             b"SET:DEV:GRPZ:PSU:ACTN:HOLD\n",
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
             b"SET:DEV:GRPZ:PSU:SIG:FSET:1.000000\n",
             b"SET:DEV:GRPZ:PSU:ACTN:RTOS\n",
         ]
 
-    def test_engine_starts_next_sweep_leg_when_action_still_reports_rtos(self, qapp):
+    def test_engine_waits_for_hold_readback_before_starting_next_sweep_leg(self, qapp):
         from stoner_measurement.magnet_control.engine import MagnetControllerEngine
 
         transport = _null([
@@ -359,6 +388,8 @@ class TestOxfordMercuryIPS:
             b"STAT:DEV:GRPZ:PSU:SIG:RFST:0.100000T/m\n",
             b"STAT:DEV:GRPZ:PSU:ACTN:RTOS\n",
             b"STAT:DEV:GRPZ:PSU:STAT:40000000\n",
+            b"STAT:DEV:GRPZ:PSU:ACTN:RTOS\n",
+            b"STAT:DEV:GRPZ:PSU:ACTN:HOLD\n",
         ])
         engine = MagnetControllerEngine()
         engine.set_polling_rate(0)
@@ -368,8 +399,11 @@ class TestOxfordMercuryIPS:
         finally:
             engine.shutdown()
 
-        assert [command for command in transport.write_log if command.startswith(b"SET:")] == [
+        hold_index = transport.write_log.index(b"SET:DEV:GRPZ:PSU:ACTN:HOLD\n")
+        assert transport.write_log[hold_index:] == [
             b"SET:DEV:GRPZ:PSU:ACTN:HOLD\n",
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
             b"SET:DEV:GRPZ:PSU:SIG:FSET:-0.100000\n",
             b"SET:DEV:GRPZ:PSU:ACTN:RTOS\n",
         ]

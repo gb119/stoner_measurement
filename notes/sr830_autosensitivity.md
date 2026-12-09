@@ -99,11 +99,25 @@ The SR830 driver waits for the Instrument Finished Command status after every
 `AOFF` auto-offset operation. The multiple-SR830 plugin also waits for command
 completion after applying each `OEXP` offset/expand setting.
 
-Before either its configuration-time offset calculation or the user-triggered
-`AOFF` path, the plugin waits for the longer of the configured read-delay
-multiple and three filter time constants. This delay occurs after the 6221
-output is enabled and after signal-affecting SR830 configuration, ensuring the
-filter output has settled before an offset is sampled.
+With reset disabled, trace configuration reads X/Y/R `OEXP?`, removes all
+expansion while preserving the original offsets, then clears the offsets at
+unity gain. The standalone auto-offset action follows this order on the
+selected channels and restores their original expansion after `AOFF`.
+Both paths check for overload after settling and before setting new offsets.
+Configuration also checks status after applying the final output settings.
+[SR830 manual, OEXP and AOFF, p. 5-8][sr830-offset-command]
+
+The SR830 waits for IFC after reset. The 7265 uses its native completion
+check for `ADF 1`. Before automatic gain, phase or offset, SR830 settling
+uses the read-back time constant and filter slope. The manual's times to 99%
+are 5, 7, 9 and 10 time constants for 6, 12, 18 and 24 dB/octave respectively.
+The configured read cooldown can extend the wait. The 7265 setup uses a
+minimum of five time constants. [SR830 settling table, p. 3-21][sr830-filter-settling]
+· [SR830 reset and status commands, pp. 5-19–5-21][sr830-reset]
+
+[sr830-offset-command]: https://www.thinksrs.com/downloads/pdfs/manuals/SR830m.pdf#page=92
+[sr830-filter-settling]: https://www.thinksrs.com/downloads/pdfs/manuals/SR830m.pdf#page=49
+[sr830-reset]: https://www.thinksrs.com/downloads/pdfs/manuals/SR830m.pdf#page=103
 
 ## Auto-function completion timeouts (2026-10-01)
 

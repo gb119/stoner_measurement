@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from enum import Enum, IntFlag
 from math import ceil, isclose
 from time import perf_counter, sleep
@@ -667,14 +667,24 @@ class SR7265(LockInAmplifier):
             raise ValueError("Curve buffer number must be positive.")
         return self._parse_values(self.query(f"DC. {buffer}"))
 
-    def wait_for_settle(self, multiples: float = 5.0) -> None:
-        """Wait a configurable number of active output time constants."""
+    def wait_for_settle(
+        self, multiples: float = 5.0, *, wait: Callable[[float], None] | None = None
+    ) -> None:
+        """Wait a configurable number of active output time constants.
+
+        Args:
+            multiples (float): Number of time constants to wait.
+
+        Keyword Parameters:
+            wait (Callable[[float], None] | None): Optional interruptible wait in seconds.
+        """
         if multiples < 0.0:
             raise ValueError("Settle-time multiplier must be non-negative.")
         time_constant = (
             self._time_constant if self._time_constant is not None else self.get_time_constant()
         )
-        sleep(multiples * time_constant)
+        wait_for = sleep if wait is None else wait
+        wait_for(multiples * time_constant)
 
     def get_capabilities(self) -> LockInAmplifierCapabilities:
         """Return shared lock-in capabilities implemented by this driver."""

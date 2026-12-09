@@ -33,6 +33,8 @@ _TERMINAL_RAMP_STATES = {
     MagnetState.PERSISTENT,
     MagnetState.QUIESCENT,
 }
+_HOLD_TIMEOUT_S = 2.0
+_HOLD_POLL_INTERVAL_S = 0.1
 
 #: Maps Mercury iPS ACTN tokens to the shared MagnetState enum.
 _ACTION_STATE_MAP: dict[str, MagnetState] = {
@@ -410,8 +412,8 @@ class OxfordMercuryIPS(MagnetController, MagnetSupply):
     def set_target_field(self, field: float) -> None:
         """Set the target magnetic field.
 
-        Put the supply in Hold before changing the target if it still reports
-        a ramp action. A subsequent To Set command can then start the new ramp.
+        If the supply still reports a ramp action, request Hold and confirm
+        it by reading the action back before changing the target.
 
         Args:
             field (float):
@@ -424,6 +426,8 @@ class OxfordMercuryIPS(MagnetController, MagnetSupply):
                 If the target field is not finite.
             InstrumentError:
                 If the supply reports a fault during a ramp or rejects a command.
+            TimeoutError:
+                If the supply fails to report Hold after accepting the command.
         """
         if not math.isfinite(field):
             raise ValueError("Target field must be finite.")
@@ -432,6 +436,7 @@ class OxfordMercuryIPS(MagnetController, MagnetSupply):
                 if self._fault_detected():
                     raise InstrumentError("Mercury iPS reported a fault while preparing the field target.")
                 self.hold()
+                self._wait_for_hold()
             self.write(f"SET:DEV:{self._uid}:PSU:SIG:FSET:{field:.6f}")
 
     def set_ramp_rate_current(self, rate: float) -> None:
@@ -689,6 +694,21 @@ class OxfordMercuryIPS(MagnetController, MagnetSupply):
         additional state from undocumented flags.
         """
         return bool(int(self._read(f"DEV:{self._uid}:PSU:STAT"), 16) & _FAULT_STATUS_MASK)
+
+    def _wait_for_hold(self) -> None:
+        """Wait for action readback to confirm that the supply entered Hold."""
+        deadline = time.monotonic() + _HOLD_TIMEOUT_S
+        while True:
+            action = self._read_action()
+            if action == "HOLD":
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Mercury iPS {self._uid} did not report HOLD before changing the field target "
+                    f"(last action {action})."
+                )
+            time.sleep(min(remaining, _HOLD_POLL_INTERVAL_S))
 
     def _wait_for_ramp_complete(self, *, timeout: float = 600.0, poll_period: float = 0.25) -> None:
         """Wait for the ramp to reach a terminal state, timing out if unsuccessful.

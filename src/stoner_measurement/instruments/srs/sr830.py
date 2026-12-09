@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from enum import IntFlag
 from time import perf_counter, sleep
 
@@ -22,6 +23,8 @@ from stoner_measurement.instruments.lockin_amplifier import (
 from stoner_measurement.instruments.protocol.base import BaseProtocol
 from stoner_measurement.instruments.protocol.scpi import ScpiProtocol
 from stoner_measurement.instruments.transport.base import BaseTransport
+
+_FILTER_SETTLING_MULTIPLES = {6: 5.0, 12: 7.0, 18: 9.0, 24: 10.0}
 
 
 class SRS830LIAStatus(IntFlag):
@@ -728,7 +731,48 @@ class SRS830(LockInAmplifier):
             raise ValueError("Offset percentage must be between -105 and 105.")
         channel_codes = {LockInOutputChannel.X: 1, LockInOutputChannel.Y: 2, LockInOutputChannel.R: 3}
         expand_encode = {LockInExpandFactor.X1: 0, LockInExpandFactor.X10: 1, LockInExpandFactor.X100: 2}
-        self.write(f"OEXP {channel_codes[channel]},{offset_pct:.1f},{expand_encode[expand_factor]}")
+        self.write(f"OEXP {channel_codes[channel]},{offset_pct:.2f},{expand_encode[expand_factor]}")
+
+    def clear_output_offsets(
+        self, channels: Iterable[LockInOutputChannel]
+    ) -> dict[LockInOutputChannel, LockInExpandFactor]:
+        """Remove expansion before clearing offsets on the selected output channels.
+
+        Args:
+            channels (Iterable[LockInOutputChannel]): Outputs to return to zero offset and unity gain.
+
+        Returns:
+            (dict[LockInOutputChannel, LockInExpandFactor]):
+                Original expansion factors, read from the instrument.
+        """
+        with self._lock:
+            settings = {channel: self.get_output_offset(channel) for channel in channels}
+            for channel, (offset, expand) in settings.items():
+                if expand is not LockInExpandFactor.X1:
+                    self.set_output_offset(channel, offset, LockInExpandFactor.X1)
+                    self.wait_for_ifc()
+            for channel, (offset, _) in settings.items():
+                if offset != 0.0:
+                    self.set_output_offset(channel, 0.0, LockInExpandFactor.X1)
+                    self.wait_for_ifc()
+        return {channel: expand for channel, (_, expand) in settings.items()}
+
+    def wait_for_settle(
+        self, multiples: float = 5.0, *, wait: Callable[[float], None] | None = None
+    ) -> None:
+        """Allow the active output filters to settle to within 1% of a step.
+
+        Args:
+            multiples (float): Minimum number of active time constants to wait.
+                The active filter slope can require a longer delay.
+
+        Keyword Parameters:
+            wait (Callable[[float], None] | None): Optional interruptible wait in seconds.
+        """
+        time_constant = self.get_time_constant()
+        slope = self.get_filter_slope()
+        wait_for = sleep if wait is None else wait
+        wait_for(max(multiples, _FILTER_SETTLING_MULTIPLES[slope]) * time_constant)
 
     def get_input_source(self) -> LockInInputSource:
         """Return the input source configuration.

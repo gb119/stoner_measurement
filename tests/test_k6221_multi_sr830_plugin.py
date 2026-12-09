@@ -624,10 +624,14 @@ class TestConfiguration:
         lockin.read_lia_status.return_value = SRS830LIAStatus.INPUT_OR_RESERVE_OVERLOAD
         plugin._lockins = [lockin]
 
-        with pytest.raises(RuntimeError, match="overloaded after configuration"):
+        with (
+            patch("stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep"),
+            pytest.raises(RuntimeError, match="overloaded before applying output offsets"),
+        ):
             plugin.configure()
 
         assert plugin.status is TraceStatus.ERROR
+        lockin.set_output_offset.assert_not_called()
 
     def test_configure_auto_phase_uses_phase_state(self, qapp):
         plugin = _make_plugin()
@@ -695,8 +699,8 @@ class TestConfiguration:
             lockin.set_reference_phase.assert_called_once_with(0.0)
         plugin._lockins[0].set_output_offset.assert_called_once()
         plugin._lockins[1].set_output_offset.assert_not_called()
-        for lockin in plugin._lockins:
-            lockin.read_lia_status.assert_called_once_with()
+        assert plugin._lockins[0].read_lia_status.call_count == 2
+        plugin._lockins[1].read_lia_status.assert_called_once_with()
 
     def test_configure_leaves_6221_output_enabled(self, qapp):
         plugin = _make_plugin()
@@ -808,6 +812,9 @@ class TestAutoOffset:
         lockin.set_output_offset.side_effect = lambda channel, offset, expand: events.append(
             ("offset", channel, offset, expand)
         )
+        lockin.read_lia_status.side_effect = [
+            SRS830LIAStatus.OUTPUT_OVERLOAD, *([SRS830LIAStatus.NONE] * 5)
+        ]
         plugin._lockins = [lockin]
         entry = LockInEntry(
             label="A",
@@ -816,21 +823,25 @@ class TestAutoOffset:
             outputs=(LockInOutput.X, LockInOutput.Y),
             offset_auto=True,
             expand=LockInExpandFactor.X10,
+            reset_lockin=False,
         )
         plugin._lockin_entries = [entry]
 
-        with patch("stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep") as sleep:
+        with patch("stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep"):
             plugin.configure()
 
-        sleep.assert_has_calls([call(9.0), call(0.1)])
         lockin.measure_outputs.assert_called_once_with((LockInOutput.X, LockInOutput.Y))
-        lockin.set_output_offset.assert_has_calls(
-            [
-                call(LockInOutputChannel.X, 25.0, entry.expand),
-                call(LockInOutputChannel.Y, -50.0, entry.expand),
-            ]
-        )
-        assert lockin.wait_for_ifc.call_count == 2
+        assert lockin.set_output_offset.call_args_list == [
+            call(LockInOutputChannel.X, 25.0, LockInExpandFactor.X1),
+            call(LockInOutputChannel.Y, -50.0, LockInExpandFactor.X1),
+            call(LockInOutputChannel.X, 25.0, entry.expand),
+            call(LockInOutputChannel.Y, -50.0, entry.expand),
+        ]
+        steps = [item[0] for item in lockin.method_calls]
+        assert steps.index("clear_output_offsets") < steps.index("auto_gain")
+        assert steps.index("wait_for_settle") < steps.index("auto_gain")
+        assert steps[:steps.index("measure_outputs")].count("read_lia_status") == 5
+        assert lockin.wait_for_ifc.call_count == 4
         assert entry.auto_offsets == {"X": pytest.approx(25.0), "Y": pytest.approx(-50.0)}
         assert events.index(("output", True)) < events.index(
             ("read", (LockInOutput.X, LockInOutput.Y))
@@ -898,12 +909,15 @@ class TestAutoOffset:
         assert set(plugin._lockin_entries[0].auto_offsets) >= {"X", "Y"}
 
     def test_auto_offset_calls_aoff_and_reads_back(self, qapp):
+        from stoner_measurement.instruments.lockin_amplifier import LockInOutputChannel
+
         plugin = _make_plugin()
         plugin._time_constant = 0.01
         plugin._read_rate_multiple = 1.0
         plugin._k6221 = MagicMock()
         lockin = MagicMock()
-        lockin.get_output_offset.return_value = (15.0, MagicMock())
+        lockin.clear_output_offsets.return_value = {LockInOutputChannel.X: LockInExpandFactor.X10}
+        lockin.get_output_offset.return_value = (15.0, LockInExpandFactor.X1)
         plugin._lockins = [lockin]
         plugin._lockin_entries = [
             LockInEntry(label="A", resource="GPIB0::8::INSTR", outputs=(LockInOutput.X,))
@@ -912,15 +926,14 @@ class TestAutoOffset:
         with patch("stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep"):
             plugin.auto_offset()
 
-        from stoner_measurement.instruments.lockin_amplifier import LockInOutputChannel
-
         lockin.auto_offset_channel.assert_called_once_with(LockInOutputChannel.X)
         lockin.get_output_offset.assert_called_once_with(LockInOutputChannel.X)
+        lockin.set_output_offset.assert_called_once_with(LockInOutputChannel.X, 15.0, LockInExpandFactor.X10)
         assert plugin._lockin_entries[0].auto_offsets == {"X": pytest.approx(15.0)}
         plugin._k6221.enable_output.assert_any_call(True)
         plugin._k6221.enable_output.assert_called_with(False)
 
-    def test_auto_offset_waits_at_least_three_time_constants_before_aoff(self, qapp):
+    def test_auto_offset_waits_for_unexpanded_outputs_to_settle_before_aoff(self, qapp):
         plugin = _make_plugin()
         plugin._time_constant = 2.0
         plugin._read_rate_multiple = 0.5
@@ -935,10 +948,14 @@ class TestAutoOffset:
             LockInEntry(label="A", resource="GPIB0::8::INSTR", outputs=(LockInOutput.X,))
         ]
 
-        with patch("stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep") as sleep:
+        with patch("stoner_measurement.plugins.trace.k6221_multi_sr830.time.sleep"):
             plugin.auto_offset()
 
-        sleep.assert_called_once_with(6.0)
+        lockin.wait_for_settle.assert_called_once_with(multiples=5.0, wait=plugin._wait_during_lockin_setup)
+        steps = [item[0] for item in lockin.method_calls]
+        assert steps.index("clear_output_offsets") < steps.index("wait_for_settle")
+        assert steps.index("wait_for_settle") < steps.index("read_lia_status")
+        assert steps.index("read_lia_status") < steps.index("auto_offset_channel")
         assert events.index(("output", True)) < next(
             index for index, event in enumerate(events) if event[0] == "aoff"
         )

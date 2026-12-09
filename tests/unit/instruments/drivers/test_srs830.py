@@ -293,7 +293,40 @@ class TestSRS830:
         assert expand is LockInExpandFactor.X10
         k.set_oscillator_amplitude(1.0)
         k.set_output_offset(LockInOutputChannel.R, 5.0, LockInExpandFactor.X100)
-        assert t.write_log == [b"SLVL 1.0\n", b"OEXP 3,5.0,2\n"]
+        assert t.write_log == [b"SLVL 1.0\n", b"OEXP 3,5.00,2\n"]
+
+    def test_clear_output_offsets_removes_all_expansion_before_zeroing_offsets(self, monkeypatch):
+        transport = _null([b"12.34,1\n", b"-5.25,2\n", b"0.00,0\n"])
+        lockin = SRS830(transport)
+        monkeypatch.setattr(lockin, "read_status_byte", lambda: 2)
+
+        assert lockin.clear_output_offsets(LockInOutputChannel) == {
+            LockInOutputChannel.X: LockInExpandFactor.X10,
+            LockInOutputChannel.Y: LockInExpandFactor.X100,
+            LockInOutputChannel.R: LockInExpandFactor.X1,
+        }
+        assert transport.write_log == [
+            b"OEXP 1,12.34,0\n",
+            b"OEXP 2,-5.25,0\n",
+            b"OEXP 1,0.00,0\n",
+            b"OEXP 2,0.00,0\n",
+        ]
+
+    @pytest.mark.parametrize(
+        ("slope_code", "minimum", "delay"),
+        [(0, 3.0, 5.0), (3, 3.0, 10.0), (1, 12.0, 12.0)],
+    )
+    def test_wait_for_settle_uses_active_time_constant_and_filter_slope(
+        self, monkeypatch, slope_code, minimum, delay
+    ):
+        waits = []
+        monkeypatch.setattr("stoner_measurement.instruments.srs.sr830.sleep", waits.append)
+        transport = _null([b"10\n", f"{slope_code}\n".encode()])
+
+        SRS830(transport).wait_for_settle(multiples=minimum)
+
+        assert transport.write_log == [b"OFLT?\n", b"OFSL?\n"]
+        assert waits == [delay]
 
     def test_input_source_and_shielding(self):
         t = _null(responses=[b"1\n", b"1\n"])

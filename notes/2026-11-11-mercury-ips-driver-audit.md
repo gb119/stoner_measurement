@@ -88,6 +88,15 @@ passed under Conda with offscreen PyQt5, covering magnet drivers, target detecti
 controller scan and sweep plugins. Bench confirmation is pending for two successive operator-approved
 sweep legs on the affected controller.
 
+### Hold action readback
+
+The first retargeting fix checked the `SET:...:ACTN:HOLD` acknowledgement. The driver now also polls the
+group's `READ:...:ACTN` until it reports `HOLD`, then writes `SIG:FSET`. It polls at 100 ms intervals
+with a 2 s confirmation timeout and raises if the action still has not changed. [Group commands, §11.3.5.2][ips-group]
+
+The scripted engine test models a successful Hold acknowledgement followed by an `RTOS` readback and then
+`HOLD`. A second test verifies the timeout when the controller keeps reporting `RTOS`.
+
 [ips-ramp]: https://twist.phys.virginia.edu/work/Drell-Yan/Manuals/MercurySCM_PS.pdf#page=64
 [ips-group]: https://twist.phys.virginia.edu/work/Drell-Yan/Manuals/MercurySCM_PS.pdf#page=129
 [ips-quench]: https://twist.phys.virginia.edu/work/Drell-Yan/Manuals/MercurySCM_PS.pdf#page=69

@@ -500,13 +500,18 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
     offset, expand factor, and reserve mode. Multiple outputs may be selected
     for each lock-in using separate check boxes for X, Y, R, and THETA.
     **Reset Lockin** defaults to enabled for each instrument and controls resets
-    during both connect and configure. Temporary settings readback and auto-offset
-    actions preserve the instrument settings. If overload remains at the end of
-    configuration, the plugin allows up to ten recovery checks separated by
-    three time constants, or the read cooldown if longer. Each SR830 cycle
-    checks status, clears it, waits 0.1 seconds and checks again. Two consecutive
-    clear cycles confirm recovery. SR830 status is read and cleared at each observation;
-    the 7265 uses its native live status without a clear command.
+    during both connect and configure. Setup waits for reset completion and
+    allows the output filters to settle before automatic gain, phase or offset.
+    With reset disabled, SR830 setup removes expansion before clearing old X,
+    Y and R offsets. It waits for fresh overload status to clear, then applies
+    the new offsets at unity gain before expanding. **Run auto-offset** uses
+    the same order on the selected outputs and restores their original expand
+    factors after calculating the new offsets.
+    Persistent overload allows up to ten recovery checks separated by three
+    time constants or the read cooldown, whichever is longer. Each SR830
+    cycle checks status, clears it, waits 0.1 seconds and checks again. Two
+    consecutive clear cycles confirm recovery. The 7265 uses its native live
+    status.
 
     Source compliance can use a fixed voltage or a resistance-based limit:
     `(|offset| + |amplitude|) × resistance` at each scan point. Both levels
@@ -858,7 +863,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                     f"for resource {entry.resource!r}."
                 )
             if reset and entry.reset_lockin:
-                lockin.reset()
+                self._reset_lockin(entry, lockin)
         except Exception:
             try:
                 transport.close()
@@ -948,7 +953,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             entry = self._lockin_entries[index]
             transport, lockin = self._connect_one_lockin(entry, reset=False)
             try:
-                self._wait_for_offset_stability()
                 self._auto_offset_one_lockin(entry, lockin)
             finally:
                 try:
@@ -1035,6 +1039,13 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         self._record_read_timestamp(timestamp)
         self._set_status(TraceStatus.IDLE)
 
+    @staticmethod
+    def _reset_lockin(entry: LockInEntry, lockin: SupportedLockIn) -> None:
+        """Restore defaults and wait for the model's command-completion signal."""
+        lockin.reset()
+        if entry.model is LockInModel.SR830:
+            cast(SRS830, lockin).wait_for_ifc()
+
     def _configure_one_lockin(self, entry: LockInEntry, lockin: SupportedLockIn) -> None:
         """Apply common and per-entry settings to one lock-in.
 
@@ -1045,7 +1056,9 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 SR830 instrument driver to configure.
         """
         if entry.reset_lockin:
-            lockin.reset()
+            self._reset_lockin(entry, lockin)
+        elif entry.model is LockInModel.SR830:
+            cast(SRS830, lockin).clear_output_offsets(LockInOutputChannel)
         lockin.set_reference_source(LockInReferenceSource.EXTERNAL)
         lockin.set_reference_source(LockInReferenceSource.EXTERNAL, LockinRefenceEdge.FALLING)
         lockin.set_time_constant(self._time_constant)
@@ -1060,8 +1073,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         if entry.model is LockInModel.SR830:
             cast(SRS830, lockin).set_reserve_mode(entry.reserve_mode)
 
-    @staticmethod
-    def _configure_lockin_sensitivity(entry: LockInEntry, lockin: SupportedLockIn) -> None:
+    def _configure_lockin_sensitivity(self, entry: LockInEntry, lockin: SupportedLockIn) -> None:
         """Apply the startup sensitivity and remember the active hardware range."""
         scale = _sensitivity_driver_scale(entry.model, entry.input_source)
         sensitivity = entry.sensitivity
@@ -1074,6 +1086,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 else full_range
             )
             if bounds == full_range:
+                self._wait_for_lockin_settle(lockin)
                 lockin.auto_gain()
                 selected = lockin.get_sensitivity()
                 entry._active_sensitivity = (
@@ -1086,13 +1099,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
     def _configure_output_offsets(self) -> None:
         """Apply manual offsets or calculate automatic offsets after settling."""
-        has_auto_offset = any(
-            entry.offset_auto and _lockin_has_output_offsets(entry.model)
-            for entry in self._lockin_entries
-        )
-        if has_auto_offset:
-            self._wait_for_offset_stability()
-
         with ThreadPoolExecutor(max_workers=max(1, len(self._lockins))) as executor:
             futures = [
                 executor.submit(self._configure_one_lockin_offsets, entry, lockin)
@@ -1102,72 +1108,89 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 future.result()
         self._enable_offset_addition_for_nonzero_offsets()
 
-    def _wait_for_offset_stability(self) -> None:
-        """Wait at least three filter time constants before deriving an offset."""
-        wait_time = max(self.eval_float(self._read_rate_multiple), 3.0) * self._time_constant
-        if wait_time > 0.0:
-            time.sleep(wait_time)
+    def _wait_for_lockin_settle(self, lockin: SupportedLockIn) -> None:
+        """Wait for the active output filter and the configured read cooldown."""
+        lockin.wait_for_settle(
+            multiples=max(5.0, self.eval_float(self._read_rate_multiple)),
+            wait=self._wait_during_lockin_setup,
+        )
+
+    def _wait_during_lockin_setup(self, seconds: float) -> None:
+        """Allow an active sequence to interrupt a filter or overload wait."""
+        thread = getattr(self.sequence_engine, "_thread", None)
+        if thread is None or not thread.isRunning():
+            time.sleep(seconds)
+        elif thread._stop_event.wait(seconds):
+            raise KeyboardInterrupt("Sequence stopped while waiting for a lock-in to settle.")
 
     def _configuration_overload_interval(self) -> float:
         """Wait three time constants, or the read cooldown if longer."""
         return max(3.0, self.eval_float(self._read_rate_multiple)) * self._time_constant
 
     def _clear_configuration_lia_status(self) -> None:
-        """Confirm persistent overload only after bounded, fresh recovery checks."""
+        """Check for overload after applying the final output settings."""
         for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True):
-            is_sr830 = entry.model is LockInModel.SR830
+            self._wait_for_lockin_recovery(entry, lockin, "after configuration")
+
+    def _wait_for_lockin_recovery(
+        self, entry: LockInEntry, lockin: SupportedLockIn, stage: str
+    ) -> None:
+        """Wait for overload to clear using the model's fresh status checks."""
+        is_sr830 = entry.model is LockInModel.SR830
+        if is_sr830:
+            lockin.clear()
+            time.sleep(_SR830_STATUS_REFRESH_DELAY)
+
+        def read_status():
             if is_sr830:
-                lockin.clear()
-                time.sleep(_SR830_STATUS_REFRESH_DELAY)
+                return cast(SRS830, lockin).read_lia_status()
+            return cast(SR7265, lockin).read_status()
 
-            def read_status(lockin=lockin, is_sr830=is_sr830):
+        def overloaded(status):
+            if is_sr830:
+                return isinstance(status, SRS830LIAStatus) and status.has_overload
+            return isinstance(status, SR7265Status) and bool(status & SR7265Status.OVERLOAD)
+
+        status = read_status()
+        if overloaded(status):
+            interval = self._configuration_overload_interval()
+            self._log.warning(
+                "%s %s overloaded %s, checking recovery every %.3g s",
+                entry.model.display_name,
+                entry.resource,
+                stage,
+                interval,
+            )
+            clean_checks = 0
+            for _attempt in range(10):
+                self._wait_during_lockin_setup(interval)
+                status = read_status()
+                window_overload = overloaded(status)
                 if is_sr830:
-                    return cast(SRS830, lockin).read_lia_status()
-                return cast(SR7265, lockin).read_status()
-
-            def overloaded(status, is_sr830=is_sr830):
-                if is_sr830:
-                    return isinstance(status, SRS830LIAStatus) and status.has_overload
-                return isinstance(status, SR7265Status) and bool(status & SR7265Status.OVERLOAD)
-
-            status = read_status()
-            if overloaded(status):
-                interval = self._configuration_overload_interval()
-                self._log.warning(
-                    "%s %s overloaded after setup; checking recovery every %.3g s",
-                    entry.model.display_name,
-                    entry.resource,
-                    interval,
-                )
-                clean_checks = 0
-                for _attempt in range(10):
-                    time.sleep(interval)
+                    lockin.clear()
+                    time.sleep(_SR830_STATUS_REFRESH_DELAY)
                     status = read_status()
-                    window_overload = overloaded(status)
-                    if is_sr830:
-                        lockin.clear()
-                        time.sleep(_SR830_STATUS_REFRESH_DELAY)
-                        status = read_status()
-                    clean_checks = 0 if window_overload or overloaded(status) else clean_checks + 1
-                    if clean_checks >= 2:
-                        break
-                else:
-                    message = (
-                        f"{entry.model.display_name} {entry.resource} is overloaded after configuration: "
-                        f"recovery not confirmed after ten settling cycles of {interval:.3g} s "
-                        f"(two consecutive clear checks required; final status: {status.name or int(status)})"
-                    )
-                    self._log.error(message)
-                    raise RuntimeError(message)
-            if not is_sr830:
-                # Preserve reference-unlock and other native measurement errors.
-                cast(SR7265, lockin).check_measurement_status(status)
+                clean_checks = 0 if window_overload or overloaded(status) else clean_checks + 1
+                if clean_checks >= 2:
+                    break
+            else:
+                message = (
+                    f"{entry.model.display_name} {entry.resource} is overloaded {stage}: "
+                    f"recovery not confirmed after ten settling cycles of {interval:.3g} s "
+                    f"(two consecutive clear checks required; final status: {status.name or int(status)})"
+                )
+                self._log.error(message)
+                raise RuntimeError(message)
+        if not is_sr830:
+            # Preserve reference-unlock and other native measurement errors.
+            cast(SR7265, lockin).check_measurement_status(status)
 
-    @staticmethod
-    def _configure_one_lockin_offsets(entry: LockInEntry, lockin: SupportedLockIn) -> None:
+    def _configure_one_lockin_offsets(self, entry: LockInEntry, lockin: SupportedLockIn) -> None:
         """Apply configured offset and expand values to one SR830."""
+        entry.auto_offsets.clear()
         if not _lockin_has_output_offsets(entry.model):
-            entry.auto_offsets.clear()
+            if entry.reset_lockin:
+                self._wait_for_lockin_settle(lockin)
             return
         sr830 = cast(SRS830, lockin)
         selected_offset_outputs: tuple[LockInOutput, ...] = tuple(
@@ -1178,10 +1201,12 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             offset_outputs = (LockInOutput.X, LockInOutput.Y)
         else:
             offset_outputs = selected_offset_outputs
-        entry.auto_offsets.clear()
-        measured_values = (
-            sr830.measure_outputs(offset_outputs) if entry.offset_auto and offset_outputs else {}
-        )
+        self._wait_for_lockin_settle(sr830)
+        if not offset_outputs:
+            return
+        self._wait_for_lockin_recovery(entry, sr830, "before applying output offsets")
+        measured_values = sr830.measure_outputs(offset_outputs) if entry.offset_auto else {}
+        offsets = {}
         for output in offset_outputs:
             channel = output.offset_channel()
             if channel is None:
@@ -1191,8 +1216,13 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 offset_pct = float(measured_values[output]) / entry.current_sensitivity * 100.0
                 offset_pct = max(-105.0, min(105.0, offset_pct))
                 entry.auto_offsets[channel.value] = offset_pct
-            sr830.set_output_offset(channel, offset_pct, entry.expand)
+            offsets[channel] = offset_pct
+            sr830.set_output_offset(channel, offset_pct, LockInExpandFactor.X1)
             sr830.wait_for_ifc()
+        if entry.expand is not LockInExpandFactor.X1:
+            for channel, offset_pct in offsets.items():
+                sr830.set_output_offset(channel, offset_pct, entry.expand)
+                sr830.wait_for_ifc()
 
     def auto_offset(self) -> None:
         """Enable the 6221, settle, and run auto-offset on all configured lock-in output channels.
@@ -1213,7 +1243,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             )
         self._k6221.enable_output(True)
         try:
-            self._wait_for_offset_stability()
             with ThreadPoolExecutor(max_workers=max(1, len(self._lockins))) as executor:
                 futures = [
                     executor.submit(self._auto_offset_one_lockin, entry, lockin)
@@ -1243,12 +1272,22 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             raise ValueError(f"{entry.model.display_name} does not support output auto-offset.")
         sr830 = cast(SRS830, lockin)
         entry.auto_offsets.clear()
-        for output in entry.outputs:
-            channel = output.offset_channel()
-            if channel is not None:
-                sr830.auto_offset_channel(channel)
-                offset_pct, _expand = sr830.get_output_offset(channel)
-                entry.auto_offsets[channel.value] = float(offset_pct)
+        channels = tuple(
+            channel for output in entry.outputs if (channel := output.offset_channel()) is not None
+        )
+        if not channels:
+            return
+        original_expands = sr830.clear_output_offsets(channels)
+        self._wait_for_lockin_settle(sr830)
+        self._wait_for_lockin_recovery(entry, sr830, "before auto-offset")
+        for channel in channels:
+            sr830.auto_offset_channel(channel)
+            offset_pct, _expand = sr830.get_output_offset(channel)
+            entry.auto_offsets[channel.value] = float(offset_pct)
+        for channel, expand in original_expands.items():
+            if expand is not LockInExpandFactor.X1:
+                sr830.set_output_offset(channel, entry.auto_offsets[channel.value], expand)
+                sr830.wait_for_ifc()
 
     def disconnect(self) -> None:
         """Disable the 6221 output and close all active instrument sessions."""
@@ -2325,16 +2364,18 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             raise RuntimeError("Not connected.")
         self._k6221.enable_output(True)
         try:
-            wait_time = self._time_constant * self.eval_float(self._read_rate_multiple)
-            if wait_time > 0.0:
-                time.sleep(wait_time)
             phase_lockins = [
                 lockin
                 for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True)
                 if entry.phase is None
             ]
+
+            def settle_and_auto_phase(lockin):
+                self._wait_for_lockin_settle(lockin)
+                lockin.auto_phase()
+
             with ThreadPoolExecutor(max_workers=max(1, len(phase_lockins))) as executor:
-                futures = [executor.submit(lockin.auto_phase) for lockin in phase_lockins]
+                futures = [executor.submit(settle_and_auto_phase, lockin) for lockin in phase_lockins]
                 for future in futures:
                     future.result()
         finally:

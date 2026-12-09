@@ -317,6 +317,13 @@ def test_reset_option_controls_connection_and_configuration(qapp, model, reset):
         plugin._connect_one_lockin(entry, reset=False)
         assert lockin.reset.call_count == 2 * int(reset)
     lockin.set_time_constant.assert_called_once_with(plugin._time_constant)
+    calls = [item[0] for item in lockin.method_calls]
+    if model is LockInModel.SR830 and reset:
+        assert calls.index("reset") < calls.index("wait_for_ifc") < calls.index("set_reference_source")
+        assert lockin.wait_for_ifc.call_count == 2
+    else:
+        lockin.wait_for_ifc.assert_not_called()
+    assert calls.index("wait_for_settle") < calls.index("auto_gain")
 
 
 @pytest.mark.parametrize("model", list(LockInModel))
@@ -374,6 +381,25 @@ def test_configuration_recovery_respects_time_constant_and_cooldown(qapp, multip
     plugin._time_constant = 1.0
     plugin._read_rate_multiple = multiple
     assert plugin._configuration_overload_interval() == expected
+
+
+def test_stopping_during_the_filter_wait_aborts_auto_offset(qapp):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin.sequence_engine = MagicMock()
+    thread = plugin.sequence_engine._thread
+    thread.isRunning.return_value = True
+    thread._stop_event.wait.return_value = True
+    plugin._k6221 = MagicMock()
+    lockin = MagicMock(spec=SRS830)
+    lockin.wait_for_settle.side_effect = lambda *, multiples, wait: wait(10.0)
+    plugin._lockins = [lockin]
+
+    with pytest.raises(KeyboardInterrupt, match="waiting for a lock-in to settle"):
+        plugin.auto_offset()
+
+    thread._stop_event.wait.assert_called_once_with(10.0)
+    lockin.auto_offset_channel.assert_not_called()
+    plugin._k6221.enable_output.assert_called_with(False)
 
 
 def test_7265_status_check_does_not_send_scpi_clear(qapp):
