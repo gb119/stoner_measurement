@@ -141,6 +141,8 @@ class MagnetEngineState:
             stability window with an acceptably low rate of change.
         engine_status (MagnetEngineStatus):
             Current operational status of the engine.
+        stability_diagnostics (MagnetStabilityDiagnostics | None):
+            Latest field error, drift and ranges for the active stability window.
 
     Examples:
         >>> from stoner_measurement.magnet_control.types import (
@@ -162,6 +164,7 @@ class MagnetEngineState:
     at_target: bool = False
     stable: bool = False
     engine_status: MagnetEngineStatus = field(default=MagnetEngineStatus.DISCONNECTED)
+    stability_diagnostics: MagnetStabilityDiagnostics | None = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +192,42 @@ class MagnetStabilityBand:
         ):
             if not math.isfinite(value) or value < 0:
                 raise ValueError(f"{label} must be finite and non-negative.")
+
+
+@dataclass(frozen=True)
+class MagnetStabilityDiagnostics:
+    """Live values and extrema within the active field stability window.
+
+    Attributes:
+        band (MagnetStabilityBand): Active tolerance, drift limit and window.
+        field_error_t (float): Measured field minus target field in tesla.
+        min_field_error_t (float): Lowest signed field error in the window in tesla.
+        max_field_error_t (float): Highest signed field error in the window in tesla.
+        field_rate_t_per_min (float): Latest estimated drift in tesla per minute.
+        min_field_rate_t_per_min (float): Lowest drift estimate in the window.
+        max_field_rate_t_per_min (float): Highest drift estimate in the window.
+        within_tolerance_s (float | None): Continuous time inside the stability
+            tolerance in seconds, or ``None`` while outside tolerance.
+    """
+
+    band: MagnetStabilityBand
+    field_error_t: float
+    min_field_error_t: float
+    max_field_error_t: float
+    field_rate_t_per_min: float
+    min_field_rate_t_per_min: float
+    max_field_rate_t_per_min: float
+    within_tolerance_s: float | None = None
+
+    @property
+    def drift_within_limit(self) -> bool:
+        """Return whether the magnitude of the estimated drift is below the limit."""
+        return abs(self.field_rate_t_per_min) < self.band.min_rate
+
+    @property
+    def settling_window_met(self) -> bool:
+        """Return whether the field has stayed within tolerance for the full window."""
+        return self.within_tolerance_s is not None and self.within_tolerance_s >= self.band.window_s
 
 
 @dataclass

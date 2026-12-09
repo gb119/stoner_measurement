@@ -61,7 +61,9 @@ from stoner_measurement.magnet_control.types import (
     MagnetEngineState,
     MagnetEngineStatus,
     MagnetReading,
+    MagnetStabilityBand,
     MagnetStabilityConfig,
+    MagnetStabilityDiagnostics,
 )
 from stoner_measurement.qt_compat import pyqtSlot
 
@@ -148,6 +150,7 @@ class MagnetControllerEngine(QObject):
         self._history: deque[tuple[datetime, float]] = deque(maxlen=_HISTORY_SIZE)
 
         # Stability tracking.
+        self._stability_history: deque[tuple[datetime, float, float]] = deque()
         self._is_at_target: bool = False
         self._at_target_since: datetime | None = None
         self._unstable_since: datetime | None = None
@@ -296,6 +299,7 @@ class MagnetControllerEngine(QObject):
             self._timer.stop()
             if self._driver is not None:
                 self._disconnect_driver(self._driver, log_context="before replacing magnet controller")
+            self._mark_target_pending()
             try:
                 if not driver.is_connected:
                     driver.connect()
@@ -309,10 +313,6 @@ class MagnetControllerEngine(QObject):
             self._heater_ready_at = 0.0
             self._connected_driver_name = type(driver).__name__
             self._history.clear()
-            self._is_at_target = False
-            self._at_target_since = None
-            self._unstable_since = None
-            self._stable = False
             self._zero_target_active = False
             try:
                 self._synchronise_magnet_constant(driver)
@@ -523,6 +523,7 @@ class MagnetControllerEngine(QObject):
             self._connected_transport_name = None
             self._connected_address = None
             self._history.clear()
+            self._stability_history.clear()
             self._is_at_target = False
             self._at_target_since = None
             self._unstable_since = None
@@ -1004,8 +1005,11 @@ class MagnetControllerEngine(QObject):
                 self._is_at_target = False
                 self._stable = False
                 self._at_target_since = None
+                self._stability_history.clear()
                 self._latest_state_time = None
-                self._latest_state = replace(self._latest_state, at_target=False, stable=False)
+                self._latest_state = replace(
+                    self._latest_state, at_target=False, stable=False, stability_diagnostics=None
+                )
                 self._set_status(MagnetEngineStatus.ERROR)
                 self.publisher.state_updated.emit(self.get_engine_state())
                 return None
@@ -1114,6 +1118,7 @@ class MagnetControllerEngine(QObject):
             self._connected_driver_name = None
             self._connected_transport_name = None
             self._connected_address = None
+            self._stability_history.clear()
             self._set_status(MagnetEngineStatus.STOPPED)
             self._latest_state = MagnetEngineState(
                 target_field=self._target_field,
@@ -1196,10 +1201,8 @@ class MagnetControllerEngine(QObject):
         if field_val is not None:
             self._history.append((now, field_val))
 
-        field_rate = _compute_rate(self._history)
-
-        # Evaluate stability.
-        self._evaluate_stability(field_val, now)
+        diagnostics = self._evaluate_stability(field_val, now)
+        field_rate = diagnostics.field_rate_t_per_min if diagnostics is not None else _compute_rate(self._history)
         healthy_state = status.state not in {
             MagnetState.FAULT,
             MagnetState.QUENCH,
@@ -1256,6 +1259,7 @@ class MagnetControllerEngine(QObject):
             at_target=self._is_at_target,
             stable=self._stable,
             engine_status=MagnetEngineStatus.POLLING,
+            stability_diagnostics=diagnostics,
         )
 
     def _read_driver_float_attr(self, attr_name: str, fallback: float | None) -> float | None:
@@ -1272,40 +1276,73 @@ class MagnetControllerEngine(QObject):
             return fallback
         return float(value)
 
-    def _evaluate_stability(self, field: float | None, now: datetime) -> None:
-        """Update the stability flag based on the current field reading.
+    def _evaluate_stability(self, field: float | None, now: datetime) -> MagnetStabilityDiagnostics | None:
+        """Update stability and return diagnostics for the current field reading.
 
         Args:
             field (float | None):
                 Current field in tesla, or ``None`` if unavailable.
             now (datetime):
                 Current UTC timestamp.
+
+        Returns:
+            (MagnetStabilityDiagnostics | None):
+                Live window values when a field and target are available.
         """
         cfg = self._stability_config
         if field is None or self._target_field is None:
             self._is_at_target = False
             self._at_target_since = None
+            self._stability_history.clear()
             self._try_clear_stable(now, cfg)
-            return
+            return None
 
         band = cfg.band_for_target(self._target_field)
-        currently_at = abs(field - self._target_field) < band.tolerance_t
-        self._is_at_target = currently_at
+        field_error = field - self._target_field
+        self._is_at_target = abs(field_error) < band.tolerance_t
         field_rate = _compute_rate(self._history)
 
-        if currently_at:
+        within_tolerance_s = None
+        if self._is_at_target:
             if self._at_target_since is None:
                 self._at_target_since = now
-            elapsed = (now - self._at_target_since).total_seconds()
-            rate_ok = abs(field_rate) < band.min_rate
-            if elapsed >= band.window_s and rate_ok:
-                self._unstable_since = None
-                self._stable = True
-            else:
-                self._try_clear_stable(now, cfg)
+            within_tolerance_s = (now - self._at_target_since).total_seconds()
         else:
             self._at_target_since = None
+
+        diagnostics = self._record_stability_diagnostics(now, band, field_error, field_rate, within_tolerance_s)
+        if diagnostics is not None and diagnostics.settling_window_met and diagnostics.drift_within_limit:
+            self._unstable_since = None
+            self._stable = True
+        else:
             self._try_clear_stable(now, cfg)
+
+        return diagnostics
+
+    def _record_stability_diagnostics(
+        self, now: datetime, band: MagnetStabilityBand, field_error: float, field_rate: float,
+        within_tolerance_s: float | None,
+    ) -> MagnetStabilityDiagnostics | None:
+        """Capture the values and extrema within the selected band's window."""
+        history = self._stability_history
+        if not math.isfinite(field_error) or not math.isfinite(field_rate):
+            history.clear()
+            return None
+
+        history.append((now, field_error, field_rate))
+        while (now - history[0][0]).total_seconds() > band.window_s:
+            history.popleft()
+        _, errors, rates = zip(*history)
+        return MagnetStabilityDiagnostics(
+            band=band,
+            field_error_t=field_error,
+            min_field_error_t=min(errors),
+            max_field_error_t=max(errors),
+            field_rate_t_per_min=field_rate,
+            min_field_rate_t_per_min=min(rates),
+            max_field_rate_t_per_min=max(rates),
+            within_tolerance_s=within_tolerance_s,
+        )
 
     def _validate_ramp_allowed(self, *, require_heater_on: bool = False) -> None:
         """Raise if a field change should be blocked for heater-safety reasons."""
@@ -1361,6 +1398,7 @@ class MagnetControllerEngine(QObject):
 
     def _mark_target_pending(self) -> None:
         """Invalidate cached target/stability flags after a new target command."""
+        self._stability_history.clear()
         self._is_at_target = False
         self._at_target_since = None
         self._unstable_since = None
@@ -1373,6 +1411,7 @@ class MagnetControllerEngine(QObject):
             reading=reading,
             at_target=False,
             stable=False,
+            stability_diagnostics=None,
         )
 
     def _try_clear_stable(self, now: datetime, cfg: MagnetStabilityConfig) -> None:

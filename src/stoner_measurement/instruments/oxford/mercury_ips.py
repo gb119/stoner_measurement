@@ -282,8 +282,9 @@ class OxfordMercuryIPS(MagnetController, MagnetSupply):
 
         Queries the action state, field, current, voltage, field setpoint, and
         switch heater state in sequence to build the snapshot.  The output is
-        considered *at target* when the action is ``HOLD`` and the measured
-        current satisfies the shared current/ramp-rate tolerance. The
+        considered *at target* when the measured current satisfies the shared
+        current/ramp-rate tolerance in a known, non-fault state. A ramp action
+        can therefore still be reported when the output is at target. The
         *persistent* flag reflects the switch heater state: the supply is
         treated as persistent when the heater is off.
 
@@ -409,6 +410,9 @@ class OxfordMercuryIPS(MagnetController, MagnetSupply):
     def set_target_field(self, field: float) -> None:
         """Set the target magnetic field.
 
+        Put the supply in Hold before changing the target if it still reports
+        a ramp action. A subsequent To Set command can then start the new ramp.
+
         Args:
             field (float):
                 Desired target field in tesla.
@@ -416,10 +420,19 @@ class OxfordMercuryIPS(MagnetController, MagnetSupply):
         Raises:
             ConnectionError:
                 If the transport is not open.
+            ValueError:
+                If the target field is not finite.
+            InstrumentError:
+                If the supply reports a fault during a ramp or rejects a command.
         """
         if not math.isfinite(field):
             raise ValueError("Target field must be finite.")
-        self.write(f"SET:DEV:{self._uid}:PSU:SIG:FSET:{field:.6f}")
+        with self._lock:
+            if self._read_action() in {"RTOS", "RTOZ"}:
+                if self._fault_detected():
+                    raise InstrumentError("Mercury iPS reported a fault while preparing the field target.")
+                self.hold()
+            self.write(f"SET:DEV:{self._uid}:PSU:SIG:FSET:{field:.6f}")
 
     def set_ramp_rate_current(self, rate: float) -> None:
         """Set the current ramp rate.

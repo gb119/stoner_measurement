@@ -1,5 +1,18 @@
 # Testing Restructure Plan
 
+## 2026-12-09 Keithley 6221 phase-marker angle
+
+- Section 7, Table 7-4 of the Keithley reference manual gives the `SOUR:WAVE:PMAR`
+  range as 0–360° and the reset default as 180°. The trace applies this setting
+  after reset and before arming the waveform. [Keithley reference manual, p. 7-27][6221-pmar]
+- Extended the driver and lock-in settings tests to check command bytes, range
+  validation, configuration order, and saved traces with and without the phase
+  setting. 256 tests passed under Conda with offscreen PyQt5. The plugin's
+  structural docstring audit passed. Pulse timing on the 6221 remains to be
+  verified on the bench.
+
+[6221-pmar]: https://download.tek.com/manual/622x-901-01%28B-Jun2005%29%28Ref%29.pdf#page=231
+
 ## 2026-12-05: Temporary motor polling during scans and sweeps
 
 - Motor scan and sweep execution scopes use the greater of 10 Hz and the

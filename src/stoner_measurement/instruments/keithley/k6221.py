@@ -229,6 +229,19 @@ class Keithley6221(CurrentSource):
         """Enable or disable the waveform phase-marker output."""
         self.write(f":SOUR:WAVE:PMAR:STAT {1 if state else 0}")
 
+    def set_phase_marker_phase(self, degrees: float) -> None:
+        """Set the waveform phase at which the 6221 emits its phase marker.
+
+        Args:
+            degrees (float): Phase angle in degrees, from 0 to 360 inclusive.
+
+        Raises:
+            ValueError: The phase angle is non-finite or outside the supported range.
+        """
+        if not 0.0 <= degrees <= 360.0:
+            raise ValueError("Phase-marker phase must be between 0 and 360 degrees.")
+        self.write(f":SOUR:WAVE:PMAR {degrees}")
+
     def get_phase_marker_output_line(self) -> int:
         """Return the configured phase-marker trigger-link output line."""
         return int(float(self.query(":SOUR:WAVE:PMAR:OLIN?").strip()))

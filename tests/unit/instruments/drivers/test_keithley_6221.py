@@ -95,6 +95,25 @@ class TestKeithley6221:
         with pytest.raises(ValueError, match="range 1..6"):
             Keithley6221(transport=_null()).set_phase_marker_output_line(0)
 
+    @pytest.mark.parametrize(
+        ("degrees", "command"),
+        [(0.0, b":SOUR:WAVE:PMAR 0.0\n"), (67.5, b":SOUR:WAVE:PMAR 67.5\n"), (360.0, b":SOUR:WAVE:PMAR 360.0\n")],
+    )
+    def test_set_phase_marker_phase(self, degrees, command):
+        transport = _null()
+        Keithley6221(transport=transport).set_phase_marker_phase(degrees)
+
+        assert transport.write_log == [command]
+
+    @pytest.mark.parametrize("degrees", [-0.1, 360.1, float("nan"), float("inf")])
+    def test_reject_invalid_phase_marker_phase(self, degrees):
+        transport = _null()
+
+        with pytest.raises(ValueError, match="between 0 and 360 degrees"):
+            Keithley6221(transport=transport).set_phase_marker_phase(degrees)
+
+        assert not transport.write_log
+
     def test_get_capabilities(self):
         caps = Keithley6221(transport=_null()).get_capabilities()
         assert isinstance(caps, CurrentSourceCapabilities)

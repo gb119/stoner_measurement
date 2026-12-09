@@ -458,8 +458,10 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
     In the configuration tabs you first choose the 6221 connection and source
     settings, including the GPIB resource, the waveform parameter to scan, the
-    fixed sine settings that are not being swept, the trigger-link output line,
-    and the source-range policy. **Auto** re-arms the waveform at each point
+    fixed sine settings, and the source-range policy. **Phase-marker line**
+    selects the Trigger Link output. **Phase-marker phase** sets where in the
+    sine cycle the pulse is emitted, from 0° to 360° with a default of 180°.
+    **Auto** re-arms the waveform at each point
     so the 6221 can choose the range for that setting. **Best Fixed** chooses
     the smallest range that covers startup and every scan point. **Fixed**
     holds the range selected in **Fixed range**. The peak current is the
@@ -547,6 +549,8 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             Resistance in ohms or a runtime expression.
         _phase_marker_tlink (int):
             Trigger-link output line used by the 6221 phase marker.
+        _phase_marker_phase (float):
+            Phase-marker angle in degrees, applied during configuration.
         _time_constant (float):
             Common lock-in time constant in seconds.
         _filter_slope (int):
@@ -598,6 +602,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         instance name if different; result data reflects completed steps::
 
             k6221_multi_sr830._time_constant = 0.1
+            k6221_multi_sr830._phase_marker_phase = 90.0
             k6221_multi_sr830._lockin_entries
             k6221_multi_sr830.data
     """
@@ -622,6 +627,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         self._compliance: float | str = 10.0
         self._compliance_resistance: float | str = 1000.0
         self._phase_marker_tlink: int = 4
+        self._phase_marker_phase: float = 180.0
 
         self._time_constant: float = 0.3
         self._filter_slope: int = 12
@@ -1004,6 +1010,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             self._k6221.set_offset_current(offset)
             self._k6221.set_frequency(self.eval_float(self._waveform_frequency))
             self._k6221.set_phase_marker_output_line(self._phase_marker_tlink)
+            self._k6221.set_phase_marker_phase(self._phase_marker_phase)
             self._k6221.enable_phase_marker(True)
             self._apply_source_range(peak_current)
             self._k6221.wave_start()
@@ -1282,6 +1289,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 "waveform_offset": self._waveform_offset,
                 "waveform_frequency": self._waveform_frequency,
                 "phase_marker_tlink": self._phase_marker_tlink,
+                "phase_marker_phase": self._phase_marker_phase,
                 "time_constant": self._time_constant,
                 "read_rate_multiple": self._read_rate_multiple,
                 "offset_enabled": self._offset_enabled,
@@ -1314,6 +1322,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         self._waveform_offset = data.get("waveform_offset", self._waveform_offset)
         self._waveform_frequency = data.get("waveform_frequency", self._waveform_frequency)
         self._phase_marker_tlink = int(data.get("phase_marker_tlink", self._phase_marker_tlink))
+        self._phase_marker_phase = float(data.get("phase_marker_phase", self._phase_marker_phase))
         self._time_constant = float(data.get("time_constant", self._time_constant))
         self._filter_slope = int(data.get("filter_slope", self._filter_slope))
         self._input_coupling = self._parse_enum(
@@ -1411,6 +1420,15 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             lambda index: setattr(self, "_phase_marker_tlink", int(phase_combo.itemData(index)))
         )
 
+        phase_marker_spin = SISpinBox(
+            value=self._phase_marker_phase, bounds=(0.0, 360.0), suffix="°", step=1.0
+        )
+        phase_marker_spin.setObjectName("phase_marker_phase")
+        phase_marker_spin.setToolTip("Waveform angle at which the 6221 emits the Trigger Link pulse.")
+        phase_marker_spin.valueChanged.connect(
+            lambda value: setattr(self, "_phase_marker_phase", float(value))
+        )
+
         range_combo = QComboBox()
         range_combo.setObjectName("source_range_mode")
         range_combo.addItem("Auto", "AUTO")
@@ -1487,6 +1505,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         source_form.addRow("Sine offset:", offset_sb)
         source_form.addRow("Sine frequency:", frequency_sb)
         source_form.addRow("Phase-marker line:", phase_combo)
+        source_form.addRow("Phase-marker phase:", phase_marker_spin)
         source_form.addRow("Source range:", range_combo)
         source_form.addRow(fixed_range_label, fixed_range_combo)
         sc_layout.addWidget(source_group)
@@ -2186,6 +2205,8 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             raise ValueError("Waveform frequency must be positive.")
         if not 1 <= self._phase_marker_tlink <= 6:
             raise ValueError("Phase-marker trigger-link line must be in the range 1..6.")
+        if not 0.0 <= self._phase_marker_phase <= 360.0:
+            raise ValueError("Phase-marker phase must be between 0 and 360 degrees.")
         if read_rate_multiple < 0.0:
             raise ValueError("Read cooldown multiple must be non-negative.")
         for model in {entry.model for entry in self._lockin_entries}:

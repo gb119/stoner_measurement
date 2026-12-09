@@ -54,6 +54,15 @@ effect immediately. **Connection > Save Settings to YAML** also applies the
 table and saves it with the other magnet settings. Existing single-limit
 configurations open as a one-row table.
 
+Select **Show live stability diagnostics** on the **Stability** tab to see
+the signed field error (readback minus target) and estimated field drift.
+The display shows the latest values, their minimum and maximum over the
+active stability window, and which criteria are met. **Time within tolerance**
+shows how long the field has stayed continuously within the applied band's
+tolerance, alongside the required settling time. It resets when the field
+leaves tolerance or the target changes. The **At target** indicator shows
+whether a continuous sweep has reached its current target.
+
 Sequences and results
 ---------------------
 

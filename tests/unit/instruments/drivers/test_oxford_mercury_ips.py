@@ -61,15 +61,48 @@ class TestOxfordMercuryIPS:
         b"\n",
     ])
     def test_rejected_or_mismatched_set_does_not_start_ramp(self, reply):
-        transport = NullTransport(responses=[reply])
+        transport = NullTransport(responses=[b"STAT:DEV:GRPZ:PSU:ACTN:HOLD\n", reply])
         transport.open()
         driver = OxfordMercuryIPS(transport)
         with pytest.raises(InstrumentError):
             driver.ramp_to_field(1)
-        assert transport.write_log == [b"SET:DEV:GRPZ:PSU:SIG:FSET:1.000000\n"]
+        assert transport.write_log == [
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
+            b"SET:DEV:GRPZ:PSU:SIG:FSET:1.000000\n",
+        ]
+
+    def test_rejected_hold_stops_before_programming_target(self):
+        transport = NullTransport(responses=[
+            b"STAT:DEV:GRPZ:PSU:ACTN:RTOS\n",
+            b"STAT:DEV:GRPZ:PSU:STAT:00000000\n",
+            b"STAT:SET:DEV:GRPZ:PSU:ACTN:HOLD:DENIED\n",
+        ])
+        transport.open()
+        driver = OxfordMercuryIPS(transport)
+
+        with pytest.raises(InstrumentError, match="DENIED"):
+            driver.ramp_to_field(1.0)
+
+        assert transport.write_log == [
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
+            b"READ:DEV:GRPZ:PSU:STAT\n",
+            b"SET:DEV:GRPZ:PSU:ACTN:HOLD\n",
+        ]
+
+    def test_retarget_does_not_hold_a_faulted_supply(self):
+        transport = _null([
+            b"STAT:DEV:GRPZ:PSU:ACTN:RTOS\n",
+            b"STAT:DEV:GRPZ:PSU:STAT:00000100\n",
+        ])
+        driver = OxfordMercuryIPS(transport)
+
+        with pytest.raises(InstrumentError, match="fault"):
+            driver.ramp_to_field(1.0)
+
+        assert transport.write_log == [b"READ:DEV:GRPZ:PSU:ACTN\n", b"READ:DEV:GRPZ:PSU:STAT\n"]
 
     def test_set_acknowledgement_is_consumed_before_read(self):
-        transport = _null([b"STAT:DEV:GRPZ:PSU:SIG:FLD:0.5T\n"])
+        transport = _null([b"STAT:DEV:GRPZ:PSU:ACTN:HOLD\n", b"STAT:DEV:GRPZ:PSU:SIG:FLD:0.5T\n"])
         driver = OxfordMercuryIPS(transport)
         driver.set_target_field(1)
         assert driver.field == pytest.approx(0.5)
@@ -228,18 +261,28 @@ class TestOxfordMercuryIPS:
             b"SET:DEV:GRPZ:PSU:SIG:SWHT:OFF\n",
         ]
 
-    def test_set_target_field_command(self):
-        t = _null()
+    @pytest.mark.parametrize("action", [b"HOLD", b"CLMP"])
+    def test_set_target_field_command(self, action):
+        t = _null([b"STAT:DEV:GRPZ:PSU:ACTN:" + action + b"\n"])
         m = OxfordMercuryIPS(transport=t)
         m.set_target_field(1.0)
-        assert t.write_log == [b"SET:DEV:GRPZ:PSU:SIG:FSET:1.000000\n"]
+        assert t.write_log == [b"READ:DEV:GRPZ:PSU:ACTN\n", b"SET:DEV:GRPZ:PSU:SIG:FSET:1.000000\n"]
 
     def test_set_target_current_uses_magnet_constant(self):
-        t = _null()
+        t = _null([b"STAT:DEV:GRPZ:PSU:ACTN:HOLD\n"])
         m = OxfordMercuryIPS(transport=t)
         m.set_magnet_constant(0.5)
         m.set_target_current(2.0)
-        assert t.write_log == [b"SET:DEV:GRPZ:PSU:SIG:FSET:1.000000\n"]
+        assert t.write_log == [b"READ:DEV:GRPZ:PSU:ACTN\n", b"SET:DEV:GRPZ:PSU:SIG:FSET:1.000000\n"]
+
+    def test_invalid_target_sends_no_commands(self):
+        transport = _null()
+        driver = OxfordMercuryIPS(transport)
+
+        with pytest.raises(ValueError, match="must be finite"):
+            driver.ramp_to_field(float("nan"))
+
+        assert transport.write_log == []
 
     def test_set_ramp_rate_field_command(self):
         t = _null()
@@ -280,21 +323,54 @@ class TestOxfordMercuryIPS:
         assert t.write_log == [b"SET:DEV:GRPZ:PSU:ACTN:HOLD\n"]
 
     def test_ramp_to_field_sends_correct_commands(self):
-        t = _null()
+        t = _null([b"STAT:DEV:GRPZ:PSU:ACTN:HOLD\n"])
         m = OxfordMercuryIPS(transport=t)
         m.ramp_to_field(1.5)
         assert t.write_log == [
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
             b"SET:DEV:GRPZ:PSU:SIG:FSET:1.500000\n",
             b"SET:DEV:GRPZ:PSU:ACTN:RTOS\n",
         ]
 
     def test_ramp_to_current_sends_correct_commands(self):
-        t = _null()
+        t = _null([b"STAT:DEV:GRPZ:PSU:ACTN:RTOZ\n", b"STAT:DEV:GRPZ:PSU:STAT:00000000\n"])
         m = OxfordMercuryIPS(transport=t)
         m.set_magnet_constant(0.5)
         m.ramp_to_current(2.0)
         assert t.write_log == [
+            b"READ:DEV:GRPZ:PSU:ACTN\n",
+            b"READ:DEV:GRPZ:PSU:STAT\n",
+            b"SET:DEV:GRPZ:PSU:ACTN:HOLD\n",
             b"SET:DEV:GRPZ:PSU:SIG:FSET:1.000000\n",
+            b"SET:DEV:GRPZ:PSU:ACTN:RTOS\n",
+        ]
+
+    def test_engine_starts_next_sweep_leg_when_action_still_reports_rtos(self, qapp):
+        from stoner_measurement.magnet_control.engine import MagnetControllerEngine
+
+        transport = _null([
+            b"STAT:DEV:GRPZ:PSU:ACTN:RTOS\n",
+            b"STAT:DEV:GRPZ:PSU:STAT:40000000\n",
+            b"STAT:DEV:GRPZ:PSU:SIG:FLD:0.100000T\n",
+            b"STAT:DEV:GRPZ:PSU:SIG:CURR:0.100000A\n",
+            b"STAT:DEV:GRPZ:PSU:SIG:VOLT:0V\n",
+            b"STAT:DEV:GRPZ:PSU:SIG:FSET:0.100000T\n",
+            b"STAT:DEV:GRPZ:PSU:SIG:SWHT:ON\n",
+            b"STAT:DEV:GRPZ:PSU:SIG:RFST:0.100000T/m\n",
+            b"STAT:DEV:GRPZ:PSU:ACTN:RTOS\n",
+            b"STAT:DEV:GRPZ:PSU:STAT:40000000\n",
+        ])
+        engine = MagnetControllerEngine()
+        engine.set_polling_rate(0)
+        engine._driver = OxfordMercuryIPS(transport)
+        try:
+            engine.ramp_to_field(-0.1, require_heater_on=True)
+        finally:
+            engine.shutdown()
+
+        assert [command for command in transport.write_log if command.startswith(b"SET:")] == [
+            b"SET:DEV:GRPZ:PSU:ACTN:HOLD\n",
+            b"SET:DEV:GRPZ:PSU:SIG:FSET:-0.100000\n",
             b"SET:DEV:GRPZ:PSU:ACTN:RTOS\n",
         ]
 
@@ -420,13 +496,14 @@ class TestOxfordMercuryIPS:
             m._wait_for_ramp_complete(timeout=0.05, poll_period=0.001)
 
     def test_custom_uid_in_commands(self):
-        t = _null()
+        t = _null([b"STAT:DEV:PSU.M2:PSU:ACTN:HOLD\n"])
         m = OxfordMercuryIPS(transport=t, device_uid="PSU.M2")
         m.set_target_field(1.0)
         m.ramp_to_target()
         m.pause_ramp()
         m.heater_on()
         assert t.write_log == [
+            b"READ:DEV:PSU.M2:PSU:ACTN\n",
             b"SET:DEV:PSU.M2:PSU:SIG:FSET:1.000000\n",
             b"SET:DEV:PSU.M2:PSU:ACTN:RTOS\n",
             b"SET:DEV:PSU.M2:PSU:ACTN:HOLD\n",

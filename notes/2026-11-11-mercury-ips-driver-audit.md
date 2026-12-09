@@ -71,3 +71,23 @@ explicitly requires ignoring undefined bits. Its defined alarms occupy bits
 to report FAULT. Bit 30's meaning remains unknown; it is not assigned a meaning
 by this change. Defined alarms still report a general fault, including when
 combined with undefined bits. No hardware commands were executed.
+
+## 2026-12-09 Field-sweep transitions
+
+Oxford describes entering Hold before starting a ramp with To Set and returning to Hold automatically
+at the end of the ramp. The software can reach its target tolerance earlier, while the group still reports
+a ramp action. [Mercury iPS Operator's Manual, Issue 18, chapter 5, pp. 55–56][ips-ramp]
+
+Before writing a new field target with `SIG:FSET` while the action is `RTOS` or `RTOZ`, the driver checks
+the group alarm flags and requires an acknowledgement of `ACTN:HOLD`. The engine can then start the next
+leg with `ACTN:RTOS`. Hold can reset a quenched group, so the driver blocks automatic Hold when a defined
+alarm is set. [Group commands, §11.3.5.2, p. 120][ips-group] · [Quench, §5.4, pp. 59–60][ips-quench]
+
+The new engine regression observed the missing Hold command on the previous driver. With the fix, 316 tests
+passed under Conda with offscreen PyQt5, covering magnet drivers, target detection, the magnet engine, and
+controller scan and sweep plugins. Bench confirmation is pending for two successive operator-approved
+sweep legs on the affected controller.
+
+[ips-ramp]: https://twist.phys.virginia.edu/work/Drell-Yan/Manuals/MercurySCM_PS.pdf#page=64
+[ips-group]: https://twist.phys.virginia.edu/work/Drell-Yan/Manuals/MercurySCM_PS.pdf#page=129
+[ips-quench]: https://twist.phys.virginia.edu/work/Drell-Yan/Manuals/MercurySCM_PS.pdf#page=69

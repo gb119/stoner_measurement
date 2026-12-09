@@ -26,6 +26,7 @@ from stoner_measurement.plugins.trace.k6221_multi_sr830 import (
     WaveformScanMode,
     _lockin_sensitivities,
 )
+from stoner_measurement.ui.widgets import SISpinBox
 
 _PLUGIN_MODULE = "stoner_measurement.plugins.trace.k6221_multi_sr830"
 
@@ -51,6 +52,43 @@ def test_source_range_menu_and_legacy_calculated_range(managed_plugin_config_tab
     assert not ranges.isEnabled()
     saved.pop("source_range")
     assert BasePlugin.from_json(saved)._source_range_mode == "BEST"
+
+
+def test_phase_marker_phase_survives_save_and_applies_before_waveform_start(managed_plugin_config_tabs):
+    plugin = Keithley6221_MultiSR830Plugin()
+    settings = dict(managed_plugin_config_tabs(plugin))["Settings"]
+    phase_spin = settings.findChild(SISpinBox, "phase_marker_phase")
+    assert phase_spin.value() == 180.0
+    phase_spin.setValue(67.5)
+
+    saved = json.loads(json.dumps(plugin.to_json()))
+    restored = BasePlugin.from_json(saved)
+    restored_settings = dict(managed_plugin_config_tabs(restored))["Settings"]
+    assert restored_settings.findChild(SISpinBox, "phase_marker_phase").value() == 67.5
+    source = restored._k6221 = MagicMock(spec=Keithley6221)
+    restored._lockins = [MagicMock(spec=SRS830)]
+    restored.configure()
+
+    source.set_phase_marker_phase.assert_called_once_with(67.5)
+    commands = [command for command, _, _ in source.method_calls]
+    assert commands.index("reset") < commands.index("set_phase_marker_phase")
+    assert commands.index("set_phase_marker_phase") < commands.index("enable_phase_marker")
+    assert commands.index("enable_phase_marker") < commands.index("wave_start")
+
+    saved.pop("phase_marker_phase")
+    assert BasePlugin.from_json(saved).to_json()["phase_marker_phase"] == 180.0
+
+
+def test_invalid_phase_marker_phase_is_rejected_before_programming(qapp):
+    plugin = Keithley6221_MultiSR830Plugin()
+    plugin._phase_marker_phase = 361.0
+    source = plugin._k6221 = MagicMock(spec=Keithley6221)
+    plugin._lockins = [MagicMock(spec=SRS830)]
+
+    with pytest.raises(ValueError, match="Phase-marker phase"):
+        plugin.configure()
+
+    assert not source.mock_calls
 
 
 @pytest.mark.parametrize(

@@ -10,7 +10,7 @@ The panel has four sections:
 * **Connection** — driver type, transport type, address, Connect/Disconnect.
 * **Configuration** — target field/current, ramp rates, persistent switch heater,
   magnet constants, and ramp control.
-* **Stability** — field bands for tolerance, drift and settling time.
+* **Stability** — field bands for tolerance, drift and settling time, with live diagnostics.
 * **Chart** — live scrolling pyqtgraph plot of field, current, voltage, and
   heater state.
 
@@ -736,6 +736,8 @@ class MagnetControlPanel(QWidget):
         connected = status in (MagnetEngineStatus.CONNECTED, MagnetEngineStatus.POLLING)
         self._btn_connect.setEnabled(not connected)
         self._btn_disconnect.setEnabled(connected)
+        if status is not MagnetEngineStatus.POLLING:
+            self._stability_settings.update_diagnostics(None)
 
     @pyqtSlot(MagnetEngineState)
     def _on_state_updated(self, state: MagnetEngineState) -> None:
@@ -756,6 +758,7 @@ class MagnetControlPanel(QWidget):
         self._update_ramp_controls(state)
         self._update_ramp_rate_labels(state)
         self._update_chart(state, now_ts)
+        self._stability_settings.update_diagnostics(state.stability_diagnostics)
 
         self._updated_label.setText(
             f"Last updated: {format_local_time(datetime.fromtimestamp(now_ts).astimezone())}"
@@ -1233,6 +1236,7 @@ class MagnetControlPanel(QWidget):
             QMessageBox.warning(self, "Stability Table", str(exc))
             return
         self._engine.set_stability_config(config)
+        self._stability_settings.update_diagnostics(None)
 
     @pyqtSlot()
     def _on_save_configuration(self) -> None:
@@ -1260,6 +1264,7 @@ class MagnetControlPanel(QWidget):
             self._engine.set_compliance_voltage(self._compliance_voltage_spin.value())
             if stability != self._engine.stability_config:
                 self._engine.set_stability_config(stability)
+                self._stability_settings.update_diagnostics(None)
             path = self._engine.save_configuration()
         except Exception as exc:
             QMessageBox.critical(

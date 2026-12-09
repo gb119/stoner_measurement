@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from qtpy.QtCore import Qt
 from qtpy.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
@@ -17,13 +19,17 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from stoner_measurement.magnet_control.types import MagnetStabilityBand, MagnetStabilityConfig
+from stoner_measurement.magnet_control.types import (
+    MagnetStabilityBand,
+    MagnetStabilityConfig,
+    MagnetStabilityDiagnostics,
+)
 from stoner_measurement.qt_compat import pyqtSignal
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import SISpinBox, WrappingLabel
 
 
 class MagnetStabilitySettingsWidget(QWidget):
-    """Edit bands and the shared holdoff for the Magnet Control panel."""
+    """Edit stability bands and inspect live values in the Magnet Control panel."""
 
     apply_requested = pyqtSignal()
 
@@ -73,6 +79,16 @@ class MagnetStabilitySettingsWidget(QWidget):
         apply_button.clicked.connect(self.apply_requested)
         actions.addWidget(apply_button)
         layout.addLayout(actions)
+
+        diagnostics_check = QCheckBox("Show live stability diagnostics", self)
+        diagnostics_check.setObjectName("magnet_stability_diagnostics_toggle")
+        layout.addWidget(diagnostics_check)
+        self._diagnostics_label = WrappingLabel("No stability data", self)
+        self._diagnostics_label.setObjectName("magnet_stability_diagnostics")
+        self._diagnostics_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._diagnostics_label.hide()
+        diagnostics_check.toggled.connect(self._diagnostics_label.setVisible)
+        layout.addWidget(self._diagnostics_label)
         layout.addStretch()
 
         for band in config.bands:
@@ -80,6 +96,27 @@ class MagnetStabilitySettingsWidget(QWidget):
                 tuple(map(str, (band.max_field_t, band.tolerance_t, band.min_rate, band.window_s)))
             )
         self._resize_table()
+
+    def update_diagnostics(self, diagnostics: MagnetStabilityDiagnostics | None) -> None:
+        """Show live stability criteria, values and time within tolerance."""
+        if diagnostics is None:
+            self._diagnostics_label.setText("No stability data")
+            return
+
+        band = diagnostics.band
+        elapsed = diagnostics.within_tolerance_s
+        field_result = "Within tolerance" if elapsed is not None else "Outside tolerance"
+        drift_result = "Below limit" if diagnostics.drift_within_limit else "At or above limit"
+        window_result = "Window met" if diagnostics.settling_window_met else "Window pending"
+        self._diagnostics_label.setText(
+            f"Field error {diagnostics.field_error_t:+.6g} T "
+            f"(min {diagnostics.min_field_error_t:+.6g}, max {diagnostics.max_field_error_t:+.6g}, "
+            f"limit ±{band.tolerance_t:g}) — {field_result}\n"
+            f"Field drift {diagnostics.field_rate_t_per_min:+.6g} T/min "
+            f"(min {diagnostics.min_field_rate_t_per_min:+.6g}, "
+            f"max {diagnostics.max_field_rate_t_per_min:+.6g}, limit ±{band.min_rate:g}) — {drift_result}\n"
+            f"Time within tolerance {elapsed or 0.0:.1f} s / {band.window_s:g} s — {window_result}"
+        )
 
     def configuration(self, base: MagnetStabilityConfig) -> MagnetStabilityConfig:
         """Validate the table and return its settings with the legacy defaults retained."""

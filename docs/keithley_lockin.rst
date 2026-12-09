@@ -14,6 +14,11 @@ Source and common settings
 
    Source setup and settings shared by the lock-ins.
 
+In **Settings → Source & Common**, use **Phase-marker phase** to set the
+angle in the sine cycle at which the 6221 emits a pulse on the selected
+**Phase-marker line**. Enter a value from 0° to 360°. The default is 180°.
+The plugin applies both settings before starting the waveform.
+
 **Source range** offers three policies:
 
 * **Auto** lets the 6221 choose a range for each setting. At each scan point,
