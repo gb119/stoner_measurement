@@ -56,10 +56,14 @@ The default environment includes the runtime and development tools. Alternative
 binding choices; inspect their Python constraints when selecting one. Use one
 environment definition consistently rather than mixing Qt stacks accidentally.
 
-To build the local Conda recipe, install Conda Build and run
-``conda build conda-recipe/`` followed by
-``conda install --use-local stoner_measurement``. This is a local package-build
-route, not a statement that a particular remote channel has a published build.
+To build both Qt variants locally, install Conda Build and run
+``conda build conda-recipe/ --no-anaconda-upload``. Select either build in a
+clean environment using ``conda install --use-local "stoner_measurement=*=pyqt5_*"``
+or ``conda install --use-local "stoner_measurement=*=pyqt6_*"``.
+
+The PyQt5 package includes ``pylablib`` for the Thorlabs KDC101/KPRMTE driver.
+Use that package on rigs that require this driver. The PyQt6 package leaves
+``pylablib`` optional because its Conda package depends on PyQt5.
 
 First launch
 -------------

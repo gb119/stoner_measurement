@@ -1,0 +1,93 @@
+name: Build Conda Packages
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - .github/workflows/conda-packages.yml
+      - conda-recipe/**
+      - src/stoner_measurement/**
+      - pyproject.toml
+      - MANIFEST.in
+      - LICENSE
+      - README.md
+  pull_request:
+    branches: [main, master]
+    paths:
+      - .github/workflows/conda-packages.yml
+      - conda-recipe/**
+      - src/stoner_measurement/**
+      - pyproject.toml
+      - MANIFEST.in
+      - LICENSE
+      - README.md
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      guide_artifact:
+        description: Artifact containing the freshly compiled release User Guide
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  package-conda:
+    name: Build and test Conda (${{ matrix.qt_backend }})
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        qt_backend: [pyqt5, pyqt6]
+    defaults:
+      run:
+        shell: bash -el {0}
+    env:
+      CONDA_BLD_PATH: D:\conda-bld
+      QT_QPA_PLATFORM: offscreen
+      QT_QPA_FONTDIR: C:\Windows\Fonts
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download verified release files
+        if: inputs.guide_artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.guide_artifact }}
+          path: ${{ runner.temp }}/release-packages
+
+      - name: Stage the freshly compiled User Guide
+        if: inputs.guide_artifact
+        shell: pwsh
+        run: |
+          $guide = Join-Path $env:RUNNER_TEMP 'release-packages/stoner_measurement.chm'
+          Copy-Item -LiteralPath $guide -Destination 'src/stoner_measurement/help/stoner_measurement.chm'
+
+      - name: Set up Conda Build
+        uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167
+        with:
+          miniforge-version: latest
+          conda-build-version: "*"
+          activate-environment: conda-packaging
+          channels: phygbu,conda-forge
+          channel-priority: flexible
+
+      - name: Build and test the Conda package
+        env:
+          QT_BACKEND: ${{ matrix.qt_backend }}
+        run: >-
+          conda build conda-recipe
+          --variants "{qt_backend: [$QT_BACKEND]}"
+          --no-anaconda-upload --package-format 2 --output-folder conda-dist
+
+      - name: Upload the verified Conda artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: conda-package-${{ matrix.qt_backend }}
+          path: conda-dist/noarch/stoner_measurement-*-${{ matrix.qt_backend }}_*.conda
+          if-no-files-found: error

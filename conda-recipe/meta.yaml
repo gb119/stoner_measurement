@@ -1,5 +1,9 @@
 {% set version = "0.10.0b8" %}
 {% set python_min = "3.13" %}
+{% set build_number = 0 %}
+{% set qt_package = {"pyqt5": "pyqt >=5.15,<6", "pyqt6": "pyqt6 >=6.7"}[qt_backend] %}
+{% set qt_binding = {"pyqt5": "PyQt5", "pyqt6": "PyQt6"}[qt_backend] %}
+{% set other_qt_binding = "PyQt6" if qt_backend == "pyqt5" else "PyQt5" %}
 
 package:
   name: stoner_measurement
@@ -9,8 +13,12 @@ source:
   path: ..
 
 build:
-  number: 0
+  number: {{ build_number }}
+  string: {{ qt_backend }}_{{ build_number }}
   noarch: python
+  # Preserve the PyQt5 default for installations that use the Kinesis driver.
+  track_features:  # [qt_backend == "pyqt6"]
+    - stoner_measurement_pyqt6  # [qt_backend == "pyqt6"]
   script: {{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation
   entry_points:
     - stoner-measurement = stoner_measurement.main:main
@@ -21,7 +29,7 @@ requirements:
   host:
     - python {{ python_min }}
     - pip
-    - setuptools >=75
+    - setuptools >=77
   run:
     - python >={{ python_min }}
     - asteval >=1.0
@@ -31,16 +39,17 @@ requirements:
     - jupyter_client >=8.0
     - pyyaml >=6.0
     - pandas >=2.0
-    - pyqt >=5.15
+    - {{ qt_package }}
     - qtpy >=2.4
     - pyqtgraph >=0.13
     - pyopengl >=3.1.7
     - numpy >=2.0
-    -  qtconsole >=5.5
+    - qtconsole-base >=5.5
     - pathspec >=1.1.1
     - scipy >=1.17.1
     - nidaqmx-python >=1.0
-    - pylablib>=1.4
+    # The KDC101/KPRMTE driver uses pylablib, whose Conda package requires PyQt5.
+    - pylablib >=1.4  # [qt_backend == "pyqt5"]
     - pyserial>=3.5
     - pyvisa>=1.13
     - ruff>=0.8
@@ -71,6 +80,11 @@ test:
     - stoner_measurement.instruments.thorlabs
   commands:
     - stoner-measurement --help
+    - >-
+      python -c "from importlib.util import find_spec;
+      from qtpy import API_NAME;
+      assert API_NAME == '{{ qt_binding }}', API_NAME;
+      assert find_spec('{{ other_qt_binding }}') is None, 'Unexpected Qt binding'"
     - >-
       python -c "from importlib.resources import files;
       p = files('stoner_measurement').joinpath('help', 'stoner_measurement.chm');

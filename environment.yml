@@ -17,7 +17,7 @@ dependencies:
   - twine
   - check-manifest
   - pyft232>=0.12
-  - setuptools>=61
+  - setuptools>=77
   # Runtime dependencies
   - asteval>=1.0
   - ipykernel>=6.0

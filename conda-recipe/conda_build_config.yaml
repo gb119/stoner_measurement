@@ -1,0 +1,3 @@
+qt_backend:
+  - pyqt5
+  - pyqt6
