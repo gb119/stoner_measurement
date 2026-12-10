@@ -465,12 +465,20 @@ as ``motor_controller.angle`` remain available for live values.
 ``StateSweepPlugin`` exposes the same properties. ``value`` holds the active
 target, including the evaluated endpoint of a ramp segment. It is NaN when
 the sweep has issued no target, as in a monitor-and-filter sweep. ``readback``
-holds the generator's sample for the current point. It supplies the default
-x coordinate, the sweep's state output, and the value in progress signals.
-For example, child steps can use ``axis.readback`` for either a scan or a
-sweep and ``axis.value`` for the requested target.
+holds the opening sample for the current point and supplies the value in
+progress signals. Child steps can use ``axis.readback`` for that sample and
+``axis.value`` for the requested target. Controller sweeps reuse cached
+readings up to 0.5 seconds old, or use a stricter configured cache limit.
+If the opening sample is more than one second old when the child sequence
+finishes, collection takes a fresh sample and uses the mean for the row's
+sweep coordinate. A closing controller reading updates the shared cache and
+can be reused at the next point.
 
 Sweep generators yield ``(index, readback, stage, measure_flag)`` tuples.
+Use ``sample_state()`` in a custom sweep generator to capture a value and its
+timestamp together. A controller-backed plugin can override
+``read_sweep_sample(refresh=False)`` to implement its cache limit and return
+the reading and its UTC timestamp. ``refresh=True`` requests a new sample.
 Use ``set_sweep_target(target)`` to issue an evaluated target from a custom
 generator. It calls the plugin's ``set_target()`` hardware hook, then stores
 the target in ``value`` after the command succeeds.

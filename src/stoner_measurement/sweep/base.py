@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 from abc import ABCMeta, abstractmethod
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from qtpy.QtCore import QObject
@@ -69,6 +70,25 @@ class BaseSweepGenerator(QObject, metaclass=_ABCQObjectMeta):
         super().__init__(parent)
         self._state_sweep = state_sweep
         self._iterator: Iterator[tuple[int, float, int, bool]] | None = None
+        self._sampled_at: datetime | None = None
+
+    @property
+    def sampled_at(self) -> datetime | None:
+        """Return the timestamp of the current point's state sample, if available."""
+        return self._sampled_at
+
+    def sample_state(self) -> float:
+        """Read the sweep state and keep its timestamp with the point."""
+        plugin = self.state_sweep
+        if plugin is None:
+            raise RuntimeError("Cannot sample the sweep state without an owning plugin.")
+        sampler = getattr(plugin, "read_sweep_sample", None)
+        if callable(sampler):
+            value, self._sampled_at = sampler()
+        else:
+            value = plugin.get_state()
+            self._sampled_at = datetime.now(tz=UTC)
+        return float(value)
 
     @classmethod
     def display_name(cls) -> str:
@@ -140,6 +160,7 @@ class BaseSweepGenerator(QObject, metaclass=_ABCQObjectMeta):
     def reset(self) -> None:
         """Reset cached iteration state."""
         self._iterator = None
+        self._sampled_at = None
 
     def __iter__(self) -> BaseSweepGenerator:
         """Return an iterator over sweep points.
@@ -165,6 +186,7 @@ class BaseSweepGenerator(QObject, metaclass=_ABCQObjectMeta):
         """
         if self._iterator is None:
             self._iterator = iter(self.iter_points())
+        self._sampled_at = None
         ix, readback, stage, measure_flag = next(self._iterator)
         self.current_value_changed.emit(float(readback))
         self.current_point_changed.emit(int(ix), float(readback), int(stage))

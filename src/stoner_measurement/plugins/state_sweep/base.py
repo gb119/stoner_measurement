@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from abc import abstractmethod
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, ClassVar, SupportsInt
 
 import numpy as np
@@ -40,6 +42,7 @@ from stoner_measurement.ui.widgets import SISpinBox
 
 _TIMEOUT_FACTOR_DEFAULT = 2.0
 _SPINBOX_MAX_ABS = 1e9
+_POINT_AVERAGING_AFTER_SECONDS = 1.0
 
 logger = logging.getLogger(__name__)
 
@@ -294,8 +297,9 @@ class StateSweepPlugin(StatePlugin):
         value (float):
             Active target in :attr:`units`, or NaN when no target has been set.
         readback (float):
-            Most recent sample yielded by the generator, in :attr:`units`.
-            Available to child steps and used for collection and progress.
+            Opening sample yielded by the generator, in :attr:`units`.
+            Child steps and progress signals use this value. Collection averages
+            it with a closing sample when the opening sample is older than one second.
         sweep_generator (BaseSweepGenerator):
             Active sweep generator instance.
         sweep_timeout_factor (float):
@@ -754,6 +758,63 @@ class StateSweepPlugin(StatePlugin):
                 Defaults to the most recent :attr:`readback`.
         """
         return float(self.readback)
+
+    def read_sweep_sample(self, *, refresh: bool = False) -> tuple[float, datetime]:
+        """Read a sweep value together with its UTC sample time.
+
+        Keyword Parameters:
+            refresh (bool): Request a new reading from a cache-backed controller.
+
+        Returns:
+            (tuple[float, datetime]): The measured value and its sample time.
+
+        Controller-backed sweeps override this hook to enforce cache freshness
+        and supply the timestamp from the same snapshot as the value.
+        """
+        del refresh
+        return float(self.get_state()), datetime.now(tz=UTC)
+
+    def _read_controller_sweep_sample(
+        self,
+        engine,
+        extract: Callable[[Any], tuple[float, datetime] | None],
+        *,
+        refresh: bool,
+    ) -> tuple[float, datetime]:
+        """Reuse a recent controller sample or request and validate a new snapshot."""
+        controller_id = getattr(self, "controller_id", None)
+        if not refresh:
+            state = engine.get_engine_state()
+            raise_for_controller_failure(state, self.state_name, controller_id)
+            sample = extract(state)
+            if sample is not None and math.isfinite(sample[0]):
+                age = (datetime.now(tz=UTC) - sample[1]).total_seconds()
+                if age <= self._controller_readback_max_age:
+                    return sample
+
+        state = engine.read_controller_state()
+        raise_for_controller_failure(
+            state if state is not None else engine.get_engine_state(), self.state_name, controller_id
+        )
+        sample = None if state is None else extract(state)
+        if sample is None or not math.isfinite(sample[0]):
+            raise RuntimeError(f"No fresh reading is available for the {self.name} sweep.")
+        return sample
+
+    def _collected_state_value(self) -> float:
+        """Use the mean of the opening and closing samples for a long point."""
+        opened_at = self.sweep_generator.sampled_at
+        opening = self.readback
+        if opened_at is None:
+            return opening
+        age = (datetime.now(tz=UTC) - opened_at).total_seconds()
+        if age <= _POINT_AVERAGING_AFTER_SECONDS:
+            return opening
+
+        closing, closed_at = self.read_sweep_sample(refresh=True)
+        if closed_at <= opened_at or not math.isfinite(closing):
+            raise RuntimeError(f"No newer reading is available for the {self.name} sweep point.")
+        return opening * 0.5 + closing * 0.5
 
     def set_sweep_target(self, value: float) -> None:
         """Command a sweep target and publish it after the setter succeeds.

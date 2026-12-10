@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from stoner_measurement.plugins.state._magnet_controller_plugin import (
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
         MagnetControllerEngine,
         SwitchHeaterNotReady,
     )
+    from stoner_measurement.magnet_control.types import MagnetEngineState
 
 _LIMIT_READING_REL_TOLERANCE = 0.01
 
@@ -27,6 +29,10 @@ class MagnetControllerSweepPlugin(MagnetControllerPluginMixin, StateSweepPlugin)
     changing. This is useful for field sweeps where the exact timing within
     the ramp matters, or where stopping to stabilise at many discrete points
     would be too slow.
+
+    Each point opens with a recent field reading. If that sample is more
+    than one second old after the nested steps, the collected field is the
+    mean of the opening field and a fresh reading.
 
     **Sweep** selects the trajectory, segment targets, rates, measurement
     flags and timeout factor. **Settings** selects reported magnet readbacks;
@@ -113,6 +119,17 @@ class MagnetControllerSweepPlugin(MagnetControllerPluginMixin, StateSweepPlugin)
     @property
     def units(self) -> str:
         return "T"
+
+    def read_sweep_sample(self, *, refresh: bool = False) -> tuple[float, datetime]:
+        """Read a recent field value with its timestamp from the magnet engine."""
+
+        def field_sample(state: MagnetEngineState) -> tuple[float, datetime] | None:
+            self._raise_if_quenched(state)
+            if state.reading is not None and state.reading.field is not None:
+                return state.reading.field, state.reading.timestamp
+            return None
+
+        return self._read_controller_sweep_sample(self._engine(), field_sample, refresh=refresh)
 
     def __next__(self) -> bool:
         """Advance the sweep using the configured sweep generator semantics."""

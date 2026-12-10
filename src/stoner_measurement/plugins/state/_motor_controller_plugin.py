@@ -154,7 +154,7 @@ class MotorControllerPluginMixin:
 
     def is_at_target(self) -> bool:
         """Return ``True`` when the engine reports the motor at its target."""
-        state = self._engine_state(max_age_seconds=min(self.engine_cache_max_age_seconds, 0.5))
+        state = self._engine_state(max_age_seconds=self._controller_readback_max_age)
         return bool(state.at_target)
 
     @property

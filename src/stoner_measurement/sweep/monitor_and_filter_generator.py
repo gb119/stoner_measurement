@@ -237,7 +237,7 @@ class MonitorAndFilterSweepGenerator(BaseSweepGenerator):
 
         while True:
             iteration_started = time.monotonic() if poll_period > 0.0 else None
-            current_state = float(plugin.get_state())
+            current_state = self.sample_state()
             if self._eval_bool(self._termination_condition):
                 return
 

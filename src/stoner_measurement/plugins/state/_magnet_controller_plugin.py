@@ -273,7 +273,7 @@ class MagnetControllerPluginMixin:
         return float(self._state_output_value)
 
     def is_at_target(self) -> bool:
-        state = self._engine_state(max_age_seconds=min(self.engine_cache_max_age_seconds, 0.5))
+        state = self._engine_state(max_age_seconds=self._controller_readback_max_age)
         self._raise_if_quenched(state)
         return bool(state.at_target)
 

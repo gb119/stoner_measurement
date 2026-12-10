@@ -231,7 +231,7 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
         poll_period = self.effective_poll_period_seconds(poll_seconds)
         while True:
             iteration_started = time.monotonic() if poll_period > 0.0 else None
-            readback = float(plugin.get_state())
+            readback = self.sample_state()
             yield ix, readback, stage_index, bool(measure_flag)
             ix += 1
 

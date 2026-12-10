@@ -167,6 +167,15 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
         """Return the value used for the state output and collected coordinates."""
         return getattr(self, self._state_output_attribute)
 
+    @property
+    def _controller_readback_max_age(self) -> float:
+        """Return the freshness limit used for controller target and sweep checks."""
+        return min(self.engine_cache_max_age_seconds, 0.5)
+
+    def _collected_state_value(self) -> float:
+        """Return the state coordinate for the row being collected."""
+        return self._state_output_value
+
     def __init__(self, parent: QObject | None = None) -> None:
         """Initialise shared iteration state and data-collection fields."""
         super().__init__(parent)
@@ -450,10 +459,10 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
         ns = self.engine_namespace
         values_cat: dict[str, str] = ns.get("_values", {})
         keys = self._resolve_collect_keys(values_cat, outputs)
-        output_values = self._evaluate_collect_outputs(values_cat, keys)
+        state_value = self._collected_state_value()
+        output_values = self._evaluate_collect_outputs(values_cat, keys, state_value)
         explicit_x = next((key for key in keys if self.collect_output_roles.get(key) == "x"), None)
         row: dict[str, Any] = {"iteration": self.ix, "stage": self.stage}
-        state_value = self._state_output_value
         if explicit_x is None:
             x_value = state_value
         else:
@@ -502,14 +511,15 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
         return [key for key in requested if key in values_cat]
 
     def _evaluate_collect_outputs(
-        self, values_cat: dict[str, str], keys: list[str]
+        self, values_cat: dict[str, str], keys: list[str], state_value: float
     ) -> dict[str, Any]:
         """Evaluate selected catalogue expressions, retaining failed values as ``None``."""
         output_values: dict[str, Any] = {}
+        state_expr = f"{self.instance_name}.{self._state_output_attribute}"
         for key in keys:
             expr = values_cat[key]
             try:
-                output_values[key] = self.eval(expr)
+                output_values[key] = state_value if expr == state_expr else self.eval(expr)
             except (RuntimeError, SyntaxError, ValueError, NameError, AttributeError) as exc:
                 self.log.warning("collect(): failed to evaluate %r: %s", expr, exc)
                 output_values[key] = None

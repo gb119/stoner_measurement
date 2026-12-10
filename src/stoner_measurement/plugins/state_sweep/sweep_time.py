@@ -35,6 +35,8 @@ class SweepTimePlugin(StateSweepPlugin):
 
     The **Data** tab enables collection, selects sequence outputs and their
     column roles, and controls when accumulated data is cleared or appended.
+    If the opening time sample is more than one second old after the nested
+    steps, the collected time is the midpoint of the opening and closing times.
 
     Attributes:
         _start_time (float):

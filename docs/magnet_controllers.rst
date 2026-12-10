@@ -70,6 +70,12 @@ See :doc:`Magnet Control commands </_generated/sequence_commands/group-magnet-co
 for setting targets, measuring field steps and sweeps, and collecting readbacks.
 To record the panel's chart as a trace, see :doc:`rig_controls`.
 
+During a continuous field sweep, each point reuses the latest field reading if
+it is at most 0.5 seconds old. If the reading is more than one second old
+when the nested steps finish, the sweep records the mean of that reading and
+a fresh field reading. The fresh sample is available in the shared cache for
+the next point.
+
 For scripted control, use the shared controller service described in
 :doc:`console_api` and its signatures in :doc:`api/core`. Plugin authors must
 preserve borrowed-session ownership; see :doc:`third_party_plugins`.

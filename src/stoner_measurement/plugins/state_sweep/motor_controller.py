@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import TYPE_CHECKING
+
 from stoner_measurement.plugins.state._motor_controller_plugin import (
     MotorControllerPluginMixin,
 )
 from stoner_measurement.plugins.state_sweep.base import StateSweepPlugin
+
+if TYPE_CHECKING:
+    from stoner_measurement.motor_control.types import MotorEngineState
 
 
 class MotorControllerSweepPlugin(MotorControllerPluginMixin, StateSweepPlugin):
@@ -23,6 +29,10 @@ class MotorControllerSweepPlugin(MotorControllerPluginMixin, StateSweepPlugin):
     the generator's polling interval without stopping the motor. Segment rates
     are interpreted in degrees per second. **Start from current value** skips
     the initial positioning move.
+
+    Each point opens with a recent angle reading. If that sample is more
+    than one second old after the nested steps, the collected angle is the
+    mean of the opening angle and a fresh reading.
 
     The **Sweep** tab also controls the timeout factor and optional temporary
     base polling rate. The engine polls at the greater of 10 Hz and the base
@@ -120,6 +130,16 @@ class MotorControllerSweepPlugin(MotorControllerPluginMixin, StateSweepPlugin):
     @property
     def units(self) -> str:
         return "deg"
+
+    def read_sweep_sample(self, *, refresh: bool = False) -> tuple[float, datetime]:
+        """Read a recent motor angle with its timestamp from the motor engine."""
+
+        def angle_sample(state: MotorEngineState) -> tuple[float, datetime] | None:
+            if state.reading is not None:
+                return state.reading.angle, state.reading.timestamp
+            return None
+
+        return self._read_controller_sweep_sample(self._engine(), angle_sample, refresh=refresh)
 
     def __next__(self) -> bool:
         return super().__next__()

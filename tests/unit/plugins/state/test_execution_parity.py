@@ -1,5 +1,6 @@
 """Direct and generated state execution must collect the same measurements."""
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pandas as pd
@@ -19,6 +20,7 @@ from stoner_measurement.plugins.command import (
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.plugins.state_scan import CounterPlugin, MotorControllerScanPlugin
 from stoner_measurement.plugins.state_sweep import MotorControllerSweepPlugin, StateSweepPlugin
+from stoner_measurement.plugins.state_sweep import base as sweep_base
 from stoner_measurement.plugins.trace import DummyPlugin
 from stoner_measurement.scan import ListScanGenerator
 from stoner_measurement.sweep import BaseSweepGenerator, MultiSegmentRampSweepGenerator
@@ -244,6 +246,64 @@ def test_ramp_sweep_keeps_targets_separate_from_sampled_coordinates(
     assert axis.data.x.tolist() == ([10.0, 20.0, 30.0] if explicit_x else [1.0, 2.0, 3.0])
     if explicit_x:
         assert axis.data.df["state"].tolist() == [1.0, 2.0, 3.0]
+
+
+@pytest.mark.parametrize("kind", ["sweep"])
+@pytest.mark.parametrize("path", ["direct", "generated"])
+@pytest.mark.parametrize("explicit_x", [False, True])
+def test_long_sweep_point_averages_readback_and_reuses_closing_sample(
+    state_case, monkeypatch, path, explicit_x
+):
+    axis, child_output, execute = state_case
+    axis.sweep_generator = MultiSegmentRampSweepGenerator(
+        start=0.0, segments=[(10.0, 1.0, True)], poll_seconds=0.0, state_sweep=axis
+    )
+    axis.collect_outputs = ["axis:Value", "readback:Measured"]
+    if explicit_x:
+        axis.collect_output_roles = {"readback:Measured": "x"}
+    reached_target = iter([True, False, True])
+    monkeypatch.setattr(axis, "is_at_target", lambda: next(reached_target))
+
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    monkeypatch.setattr(sweep_base, "datetime", SimpleNamespace(now=lambda *, tz: now))
+    cached_sample = (1.0, now - timedelta(seconds=0.6))
+    hardware_reads = []
+
+    def refresh_sample():
+        nonlocal cached_sample
+        hardware_reads.append(now)
+        # The opening refresh can share a recent poll that completed just before it.
+        if len(hardware_reads) == 1:
+            cached_sample = (2.0, now - timedelta(seconds=0.3))
+        else:
+            cached_sample = (4.0, now)
+        return cached_sample
+
+    controller = SimpleNamespace(
+        get_engine_state=lambda: cached_sample, read_controller_state=refresh_sample
+    )
+    monkeypatch.setattr(
+        axis,
+        "read_sweep_sample",
+        lambda *, refresh=False: axis._read_controller_sweep_sample(
+            controller, lambda sample: sample, refresh=refresh
+        ),
+    )
+    observed = []
+
+    def child():
+        nonlocal now
+        observed.append(axis.readback)
+        child_output.value = axis.readback * 10.0
+        now += timedelta(seconds=0.8 if axis.ix == 0 else 1.0)
+
+    assert not execute(path, child)
+    assert observed == [2.0, 4.0]
+    assert hardware_reads == [now - timedelta(seconds=1.8), now - timedelta(seconds=1.0)]
+    assert axis.data.df["axis:Value"].tolist() == [3.0, 4.0]
+    assert axis.data.x.tolist() == ([20.0, 40.0] if explicit_x else [3.0, 4.0])
+    if explicit_x:
+        assert axis.data.df["state"].tolist() == [3.0, 4.0]
 
 
 @pytest.mark.parametrize("kind", ["scan", "sweep"])

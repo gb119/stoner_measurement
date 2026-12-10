@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+from stoner_measurement.instruments.temperature_controller import SensorStatus
 from stoner_measurement.plugins.state._temperature_controller_plugin import (
     TemperatureControllerPluginMixin,
 )
 from stoner_measurement.plugins.state_sweep.base import StateSweepPlugin
+
+if TYPE_CHECKING:
+    from stoner_measurement.temperature_control.types import TemperatureEngineState
 
 
 class TemperatureControllerSweepPlugin(TemperatureControllerPluginMixin, StateSweepPlugin):
@@ -16,6 +23,10 @@ class TemperatureControllerSweepPlugin(TemperatureControllerPluginMixin, StateSw
     settling at a set of discrete points. This is useful for ramp-based
     measurements, thermal drift studies, and overview scans where waiting for
     full equilibration at every point would take too long.
+
+    Each point opens with a recent reading from the control sensor. If that
+    sample is more than one second old after the nested steps, the collected
+    temperature is the mean of the opening temperature and a fresh reading.
 
     **Settings** selects the control loop and reported sensors; a blank sensor
     list includes all known sensors. **Sweep** selects the generator, segment
@@ -108,6 +119,18 @@ class TemperatureControllerSweepPlugin(TemperatureControllerPluginMixin, StateSw
     @property
     def units(self) -> str:
         return "K"
+
+    def read_sweep_sample(self, *, refresh: bool = False) -> tuple[float, datetime]:
+        """Read a recent control temperature and timestamp for the selected loop."""
+
+        def temperature_sample(state: TemperatureEngineState) -> tuple[float, datetime] | None:
+            channel = self._control_channel(state)
+            reading = state.readings.get(channel) if channel is not None else None
+            if reading is not None and reading.status is SensorStatus.OK:
+                return reading.value, reading.timestamp
+            return None
+
+        return self._read_controller_sweep_sample(self._engine(), temperature_sample, refresh=refresh)
 
     def __next__(self) -> bool:
         """Advance the sweep using the configured sweep generator semantics."""
