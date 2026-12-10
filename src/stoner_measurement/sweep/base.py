@@ -84,7 +84,7 @@ class BaseSweepGenerator(QObject, metaclass=_ABCQObjectMeta):
             raise RuntimeError("Cannot sample the sweep state without an owning plugin.")
         sampler = getattr(plugin, "read_sweep_sample", None)
         if callable(sampler):
-            value, self._sampled_at = sampler()
+            value, self._sampled_at = sampler()  # pylint: disable=not-callable
         else:
             value = plugin.get_state()
             self._sampled_at = datetime.now(tz=UTC)
