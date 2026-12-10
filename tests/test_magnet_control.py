@@ -53,7 +53,6 @@ def _make_fake_driver(field: float = 1.0, current: float = 10.0):
             A concrete :class:`MagnetController` subclass instance.
     """
     from stoner_measurement.instruments.magnet_controller import (
-        HeaterState,
         MagnetController,
         MagnetState,
         MagnetStatus,
@@ -182,7 +181,6 @@ def _make_fake_driver(field: float = 1.0, current: float = 10.0):
 def _make_cached_constant_driver(field: float = 1.0, current: float = 10.0):
     """Build a fake driver whose magnet constant is refreshed explicitly."""
     from stoner_measurement.instruments.magnet_controller import (
-        HeaterState,
         MagnetController,
         MagnetState,
         MagnetStatus,
@@ -344,7 +342,7 @@ def _make_history(
 
 class TestMagnetReading:
     def test_defaults_field_rate(self):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
 
         r = MagnetReading(
             timestamp=datetime.now(tz=UTC),
@@ -360,7 +358,7 @@ class TestMagnetReading:
         assert r.field_rate == pytest.approx(0.0)
 
     def test_none_field(self):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
 
         r = MagnetReading(
             timestamp=datetime.now(tz=UTC),
@@ -386,7 +384,7 @@ class TestMagnetEngineState:
         assert state.magnet_constant is None
 
     def test_with_values(self):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
 
         reading = MagnetReading(
             timestamp=datetime.now(tz=UTC),
@@ -1266,7 +1264,6 @@ class TestEnginePublisher:
 
     def test_read_controller_state_normalizes_ramping_within_one_percent(self, monkeypatch, qapp):
         from stoner_measurement.instruments.magnet_controller import (
-            HeaterState,
             MagnetState,
             MagnetStatus,
         )
@@ -1300,7 +1297,6 @@ class TestEnginePublisher:
 
     def test_go_to_zero_preserves_zero_target_until_reached(self, monkeypatch, qapp):
         from stoner_measurement.instruments.magnet_controller import (
-            HeaterState,
             MagnetState,
             MagnetStatus,
         )
@@ -1349,7 +1345,7 @@ class TestEnginePublisher:
         engine.shutdown()
 
     def test_set_target_field_invalidates_cached_target_state(self, qapp):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
 
         engine = MagnetControllerEngine()
         driver = _make_fake_driver(field=1.0, current=10.0)
@@ -1625,7 +1621,7 @@ class TestMagnetControlPanel:
         assert panel._ramp_current_spin.value() == pytest.approx(12.5)
 
     def test_state_update_shows_ramp_rate_labels_and_chart_traces(self, qapp):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
         from stoner_measurement.ui.magnet_panel import MagnetControlPanel
 
         panel = MagnetControlPanel()
@@ -1664,7 +1660,7 @@ class TestMagnetControlPanel:
         assert panel._chart_target_rate == [pytest.approx(0.8)]
 
     def test_state_update_charts_persistent_field_and_current(self, qapp):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
         from stoner_measurement.ui.magnet_panel import MagnetControlPanel
 
         panel = MagnetControlPanel()
@@ -1693,7 +1689,7 @@ class TestMagnetControlPanel:
         assert panel._legend_items["Persistent Field"].text(1) == "1.2500 T"
 
     def test_at_target_state_overrides_stale_ramping_activity(self, qapp):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
         from stoner_measurement.ui.magnet_panel import MagnetControlPanel
 
         panel = MagnetControlPanel()
@@ -1738,7 +1734,7 @@ class TestMagnetControlPanel:
         assert panel._target_field_spin.value() == pytest.approx(1.75)
 
     def test_read_heater_updates_heater_state_label(self, monkeypatch, qapp):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
         from stoner_measurement.ui.magnet_panel import MagnetControlPanel
 
         panel = MagnetControlPanel()
@@ -1764,7 +1760,7 @@ class TestMagnetControlPanel:
         assert panel._heater_state_label.text() == "Off"
 
     def test_heater_buttons_follow_known_connected_heater_state(self, qapp):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
         from stoner_measurement.ui.magnet_panel import MagnetControlPanel
 
         panel = MagnetControlPanel()
@@ -1798,7 +1794,7 @@ class TestMagnetControlPanel:
         assert panel._btn_heater_off.isEnabled()
 
     def test_read_heater_enables_heater_on_for_h0_at_zero(self, monkeypatch, qapp):
-        from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetState
+        from stoner_measurement.instruments.magnet_controller import MagnetState
         from stoner_measurement.ui.magnet_panel import MagnetControlPanel
 
         panel = MagnetControlPanel()

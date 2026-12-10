@@ -664,8 +664,6 @@ class TestSweepGenerators:
         assert gen.estimated_duration() == 66.15
 
     def test_multisegment_estimated_duration_zero_rate_returns_inf(self, qapp):
-        import math
-
         gen = MultiSegmentRampSweepGenerator(
             start=0.0,
             segments=[(1.0, 0.0, True)],
@@ -796,8 +794,6 @@ class TestSweepGenerators:
         assert gen.start_timeout_seconds == 60.0
 
     def test_monitor_and_filter_estimated_duration_is_inf(self, qapp):
-        import math
-
         gen = MonitorAndFilterSweepGenerator()
         assert math.isinf(gen.estimated_duration())
 

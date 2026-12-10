@@ -1972,38 +1972,7 @@ class SequenceEngine(QObject):
             return (code, {}) if return_line_map else code
 
         ordered_plugins = self._collect_plugins_from_steps(steps, plugins)
-        previous_plugins = self._sequence_plugins
-        self._sequence_plugins = list(ordered_plugins)
-
-        from stoner_measurement.plugins.base_plugin import BasePlugin
-
-        def _resolve_validation_step(step: object) -> object:
-            """Resolve legacy entry-point names while preserving the nested tree."""
-            if isinstance(step, tuple):
-                plugin_or_name, sub_steps = step
-                plugin = (
-                    plugin_or_name
-                    if isinstance(plugin_or_name, BasePlugin)
-                    else plugins.get(str(plugin_or_name), plugin_or_name)
-                )
-                return (plugin, [_resolve_validation_step(child) for child in sub_steps])
-            if isinstance(step, BasePlugin):
-                return step
-            return plugins.get(str(step), step)
-
-        validation_steps = [_resolve_validation_step(step) for step in steps]
-        from stoner_measurement.plugins.command.reconfigure import rebuild_delayed_configuration
-
-        all_step_plugins = rebuild_delayed_configuration(validation_steps, previous_plugins)
-        from stoner_measurement.plugins.command.run_again import RunAgainCommand
-
-        for plugin in all_step_plugins:
-            if isinstance(plugin, RunAgainCommand):
-                with sequence_step_context(plugin, "binding the sequence steps"):
-                    plugin.bind_sequence_steps(validation_steps)
-        for plugin in ordered_plugins:
-            with sequence_step_context(plugin, "checking its position in the sequence"):
-                plugin.validate_sequence_position(validation_steps)
+        all_step_plugins = self._prepare_generation_steps(steps, plugins, ordered_plugins)
 
         if not ordered_plugins:
             code = "\n".join(header) + "# No sequence steps defined yet.\n"
@@ -2035,11 +2004,10 @@ class SequenceEngine(QObject):
             # action lines owned by the same plugin.  These survive Black, but
             # unlike inline markers they cannot invalidate valid continuation
             # syntax such as backslash-continued expressions.
-            action_lines = self._add_line_map_markers(action_lines, action_line_owner)
-
-        lines.extend(action_lines)
-        if return_line_map:
+            lines.extend(self._add_line_map_markers(action_lines, action_line_owner))
             lines.append("    # __SM_END__")
+        else:
+            lines.extend(action_lines)
         lines.append("finally:")
         for plugin in ordered_plugins:
             with sequence_step_context(plugin, "generating cleanup code"):
@@ -2063,6 +2031,47 @@ class SequenceEngine(QObject):
 
         code, line_map = self._rebuild_line_map(code, action_line_owner)
         return code, line_map
+
+    def _prepare_generation_steps(
+        self,
+        steps: list,
+        plugins: dict[str, BasePlugin],
+        ordered_plugins: list[BasePlugin],
+    ) -> list[BasePlugin]:
+        """Rebuild sequence bindings and validate positions for script generation."""
+        previous_plugins = self._sequence_plugins
+        self._sequence_plugins = list(ordered_plugins)
+
+        from stoner_measurement.plugins.base_plugin import BasePlugin
+
+        def resolve_step(step: object) -> object:
+            """Resolve legacy entry-point names while preserving the nested tree."""
+            if isinstance(step, tuple):
+                plugin_or_name, sub_steps = step
+                plugin = (
+                    plugin_or_name
+                    if isinstance(plugin_or_name, BasePlugin)
+                    else plugins.get(str(plugin_or_name), plugin_or_name)
+                )
+                return (plugin, [resolve_step(child) for child in sub_steps])
+            if isinstance(step, BasePlugin):
+                return step
+            return plugins.get(str(step), step)
+
+        validation_steps = [resolve_step(step) for step in steps]
+        from stoner_measurement.plugins.command.reconfigure import rebuild_delayed_configuration
+
+        all_step_plugins = rebuild_delayed_configuration(validation_steps, previous_plugins)
+        from stoner_measurement.plugins.command.run_again import RunAgainCommand
+
+        for plugin in all_step_plugins:
+            if isinstance(plugin, RunAgainCommand):
+                with sequence_step_context(plugin, "binding the sequence steps"):
+                    plugin.bind_sequence_steps(validation_steps)
+        for plugin in ordered_plugins:
+            with sequence_step_context(plugin, "checking its position in the sequence"):
+                plugin.validate_sequence_position(validation_steps)
+        return all_step_plugins
 
     def validate_generated_sequence(self) -> bool:
         """Check enabled steps from the last generation without running its script.

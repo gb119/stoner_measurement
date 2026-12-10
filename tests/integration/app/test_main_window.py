@@ -264,8 +264,6 @@ class TestMainWindow:
     def test_plugin_and_sequence_lists_use_adjustable_vertical_splitter(
         self, plugin_manager, managed_qt_widget
     ):
-        from qtpy.QtCore import Qt
-
         window = managed_qt_widget(MainWindow(plugin_manager=plugin_manager))
         dock = window.dock_panel
         splitter = dock._list_splitter
