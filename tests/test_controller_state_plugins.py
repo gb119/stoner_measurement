@@ -662,32 +662,57 @@ if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "--pdb"]))
 
 
-def test_magnet_controller_sweep_advances_targets_from_multisegment_generator(monkeypatch, qapp):
+def test_magnet_controller_sweep_advances_targets_from_multisegment_generator(monkeypatch, engine):
     from stoner_measurement.sweep import MultiSegmentRampSweepGenerator
 
-    engine = _FakeMagnetEngine()
-    engine.connected_driver = object()
+    magnet = _FakeMagnetEngine()
+    magnet.connected_driver = object()
     monkeypatch.setattr(
         magnet_module,
         "MagnetControllerEngine",
-        type("FakeMagnetControllerEngine", (), {"instance": staticmethod(lambda: engine)}),
+        type("FakeMagnetControllerEngine", (), {"instance": staticmethod(lambda: magnet)}),
     )
 
     plugin = MagnetControllerSweepPlugin()
+    plugin.ramp_rate = 0.5
     plugin.sweep_generator = MultiSegmentRampSweepGenerator(
         start=0.0,
+        start_rate="approach_rate / 2",
         segments=[(1.0, 0.2, True), (2.0, 0.3, True)],
         poll_seconds=0.0,
         state_sweep=plugin,
         parent=plugin,
     )
+    engine.add_plugin("magnet_sweep", plugin)
+    plugin.engine_namespace["approach_rate"] = 0.25
+    start_checks = []
+
+    def at_target():
+        if magnet.ramp_to_field_calls == [0.0]:
+            start_checks.append(magnet.ramp_rate_calls[:])
+            return len(start_checks) == 2
+        return True
+
+    monkeypatch.setattr(plugin, "is_at_target", at_target)
     plugin.connect()
     plugin.configure()
     plugin._begin_sweep()
 
     assert next(plugin) is True
-    assert engine.ramp_to_field_calls[-1] == 1.0
-    assert math.isclose(engine.ramp_rate_calls[-1], 0.2)
+    assert start_checks == [[0.125], [0.125]]
+    assert magnet.ramp_to_field_calls == [0.0, 1.0]
+    assert magnet.ramp_rate_calls == [0.125, 0.2]
+    assert next(plugin) is True
+    assert magnet.ramp_to_field_calls[-1] == 2.0
+    assert magnet.ramp_rate_calls[-1] == 0.3
+    assert next(plugin) is False
+    assert plugin.ramp_rate == 0.5
+
+    plugin.sweep_generator.start_rate = None
+    plugin._begin_sweep()
+    assert next(plugin) is True
+    assert magnet.ramp_to_field_calls[-2:] == [0.0, 1.0]
+    assert magnet.ramp_rate_calls[-2:] == [0.5, 0.2]
 
 
 def test_magnet_sweep_limits_allow_small_measured_overshoot(monkeypatch, qapp):

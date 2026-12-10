@@ -70,6 +70,13 @@ See :doc:`Magnet Control commands </_generated/sequence_commands/group-magnet-co
 for setting targets, measuring field steps and sweeps, and collecting readbacks.
 To record the panel's chart as a trace, see :doc:`rig_controls`.
 
+For a multi-segment field sweep, set **Start rate** in ``T/min`` beside
+**Start value**. The controller ramps to the start at this rate and reaches
+it before the first programmed segment begins. A zero **Start rate** uses
+the ramp rate on **Settings**. **Start from current value** begins directly
+with the first programmed segment. **Start wait timeout** sets the maximum
+wait for reaching the starting field.
+
 During a continuous field sweep, each point reuses the latest field reading if
 it is at most 0.5 seconds old. If the reading is more than one second old
 when the nested steps finish, the sweep records the mean of that reading and

@@ -7,9 +7,10 @@ ramps towards each configured target in turn.
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pyqtgraph as pg
 from qtpy import QtGui
@@ -40,6 +41,9 @@ from stoner_measurement.ui.generator_json import (
 )
 from stoner_measurement.ui.widgets import SISpinBox
 
+if TYPE_CHECKING:
+    from stoner_measurement.plugins.state_sweep.base import StateSweepPlugin
+
 _DEFAULT_POLL_SECONDS = 0.05
 _SPINBOX_MAX_ABS = 1e9
 _FLOAT_TOLERANCE = 1e-12
@@ -56,6 +60,9 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
     Args:
         start (float):
             Initial state value set before the first segment begins.
+        start_rate (float | str | None):
+            Rate or expression for the initial move, in the segment rate units.
+            None uses the owning plugin's normal move-to-start rate.
         segments (list[tuple[float, float, bool]] | None):
             Sweep segments as ``(target, rate, measure)`` tuples.
         poll_seconds (float):
@@ -79,6 +86,7 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
         self,
         *,
         start: float | str = 0.0,
+        start_rate: float | str | None = None,
         segments: list[tuple[float | str, float | str, bool]] | None = None,
         poll_seconds: float | str = _DEFAULT_POLL_SECONDS,
         start_timeout_seconds: float | str = 60.0,
@@ -87,6 +95,7 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
     ) -> None:
         super().__init__(state_sweep=state_sweep, parent=parent)
         self._start = start
+        self._start_rate = start_rate
         self._segments: list[tuple[float | str, float | str, bool]] = (
             [(1.0, 0.1, True)] if segments is None else list(segments)
         )
@@ -112,6 +121,17 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
                 Initial state value set before segment processing starts.
         """
         self._start = value
+        self._invalidate()
+
+    @property
+    def start_rate(self) -> float | str | None:
+        """Return the rate for the move to the start, or None for the plugin default."""
+        return self._start_rate
+
+    @start_rate.setter
+    def start_rate(self, value: float | str | None) -> None:
+        """Set the rate or expression used before the programmed segments."""
+        self._start_rate = value
         self._invalidate()
 
     @property
@@ -202,28 +222,12 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
         if not self._segments:
             return
 
-        if not plugin.start_from_current_value:
-            start = self.eval_float(self._start)
-            plugin.set_state(start)
-            plugin.value = start
-            start_wait_started = time.monotonic()
-            poll_seconds = self.eval_float(self._poll_seconds)
-            poll_period = self.effective_poll_period_seconds(poll_seconds)
-            while True:
-                iteration_started = time.monotonic() if poll_period > 0.0 else None
-                if plugin.is_at_target():
-                    break
-                if (
-                    self.eval_float(self._start_timeout_seconds) > 0.0
-                    and (time.monotonic() - start_wait_started)
-                    > self.eval_float(self._start_timeout_seconds)
-                ):
-                    return
-                self.pace_iteration(iteration_started, poll_seconds)
+        if not plugin.start_from_current_value and not self._move_to_start(plugin):
+            return
 
         stage_index = 0
         target, rate, measure_flag = self._segments[stage_index]
-        plugin.set_rate(self.eval_float(rate))
+        plugin.set_sweep_rate(self.eval_float(rate))
         plugin.set_sweep_target(self.eval_float(target))
 
         ix = 0
@@ -240,9 +244,34 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
                 if stage_index >= len(self._segments):
                     return
                 target, rate, measure_flag = self._segments[stage_index]
-                plugin.set_rate(self.eval_float(rate))
+                plugin.set_sweep_rate(self.eval_float(rate))
                 plugin.set_sweep_target(self.eval_float(target))
 
+            self.pace_iteration(iteration_started, poll_seconds)
+
+    def _move_to_start(self, plugin: StateSweepPlugin) -> bool:
+        """Move to the start and wait for the target before starting acquisition."""
+        start = self.eval_float(self._start)
+        if self._start_rate is None:
+            plugin.set_state(start)
+            plugin.value = start
+        else:
+            rate = self.eval_float(self._start_rate)
+            if not math.isfinite(rate) or rate <= 0.0:
+                raise ValueError("Start rate must be finite and positive.")
+            plugin.set_sweep_rate(rate)
+            plugin.set_sweep_target(start)
+
+        started = time.monotonic()
+        timeout = self.eval_float(self._start_timeout_seconds)
+        poll_seconds = self.eval_float(self._poll_seconds)
+        poll_period = self.effective_poll_period_seconds(poll_seconds)
+        while True:
+            iteration_started = time.monotonic() if poll_period > 0.0 else None
+            if plugin.is_at_target():
+                return True
+            if timeout > 0.0 and time.monotonic() - started > timeout:
+                return False
             self.pace_iteration(iteration_started, poll_seconds)
 
     def config_widget(self, parent: QWidget | None = None) -> QWidget:
@@ -330,6 +359,7 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
         return {
             "type": "MultiSegmentRampSweepGenerator",
             "start": self._start,
+            "start_rate": self._start_rate,
             "segments": [[target, rate, measure] for target, rate, measure in self._segments],
             "poll_seconds": self._poll_seconds,
             "start_timeout_seconds": self._start_timeout_seconds,
@@ -359,6 +389,7 @@ class MultiSegmentRampSweepGenerator(BaseSweepGenerator):
         ]
         return cls(
             start=data.get("start", 0.0),
+            start_rate=data.get("start_rate"),
             segments=segments,
             poll_seconds=data.get("poll_seconds", _DEFAULT_POLL_SECONDS),
             start_timeout_seconds=data.get("start_timeout_seconds", 60.0),
@@ -393,7 +424,9 @@ class MultiSegmentRampSweepWidget(QWidget):
         self._start_spin = SISpinBox(allow_expressions=True)
         self._start_spin.setOpts(bounds=(-_SPINBOX_MAX_ABS, _SPINBOX_MAX_ABS), decimals=6)
         self._start_spin.valueChanged.connect(self._on_start_changed)
-        form.addRow("Start value:", self._start_spin)
+        start_label = QLabel("Start value:")
+        start_label.setBuddy(self._start_spin)
+        form.addRow(start_label, self._build_start_row())
 
         self._poll_spin = SISpinBox(allow_expressions=True)
         self._poll_spin.setOpts(bounds=(0.0, 60.0), decimals=6, suffix="s")
@@ -485,6 +518,25 @@ class MultiSegmentRampSweepWidget(QWidget):
         spin.valueChanged.connect(self._sync_segments_from_table)
         return spin
 
+    def _build_start_row(self) -> QHBoxLayout:
+        """Place the start rate beside the start value."""
+        self._start_rate_spin = SISpinBox(allow_expressions=True)
+        self._start_rate_spin.setOpts(bounds=(0.0, _SPINBOX_MAX_ABS), decimals=6)
+        plugin = self._generator.state_sweep
+        if plugin is not None:
+            time_unit = {1.0: "s", 60.0: "min"}.get(plugin.sweep_rate_time_scale_seconds)
+            if plugin.units and time_unit:
+                self._start_rate_spin.setOpts(suffix=f"{plugin.units}/{time_unit}", siPrefix=True)
+        self._start_rate_spin.setToolTip("Rate for reaching the start value. Enter zero to use the plugin default.")
+        self._start_rate_spin.valueChanged.connect(self._on_start_rate_changed)
+        label = QLabel("Start rate:")
+        label.setBuddy(self._start_rate_spin)
+        row = QHBoxLayout()
+        row.addWidget(self._start_spin, 1)
+        row.addWidget(label)
+        row.addWidget(self._start_rate_spin, 1)
+        return row
+
     def _build_rate_spin(self, value: float | str) -> SISpinBox:
         spin = SISpinBox(self._table, allow_expressions=True)
         spin.setOpts(bounds=(0.0, _SPINBOX_MAX_ABS), decimals=6)
@@ -541,6 +593,7 @@ class MultiSegmentRampSweepWidget(QWidget):
             QMessageBox.warning(self, "Unable to load configuration", str(exc))
             return
         self._generator.start = loaded.start
+        self._generator.start_rate = loaded.start_rate
         self._generator.poll_seconds = loaded.poll_seconds
         self._generator.start_timeout_seconds = loaded.start_timeout_seconds
         self._generator.segments = loaded.segments
@@ -553,6 +606,8 @@ class MultiSegmentRampSweepWidget(QWidget):
 
     def _populate_from_generator(self) -> None:
         self._start_spin.setValue(self._generator.start)
+        rate = self._generator.start_rate
+        self._start_rate_spin.setValue(0.0 if rate is None else rate)
         self._poll_spin.setValue(self._generator.poll_seconds)
         self._start_timeout_spin.setValue(self._generator.start_timeout_seconds)
         self._table.setRowCount(0)
@@ -649,6 +704,9 @@ class MultiSegmentRampSweepWidget(QWidget):
     def _on_start_changed(self, value: float | str) -> None:
         self._generator.start = value
         self._refresh_preview()
+
+    def _on_start_rate_changed(self, value: float | str) -> None:
+        self._generator.start_rate = None if value == 0.0 else value
 
     def _on_poll_changed(self, value: float | str) -> None:
         self._generator.poll_seconds = value

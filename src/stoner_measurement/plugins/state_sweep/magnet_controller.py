@@ -10,6 +10,7 @@ from stoner_measurement.plugins.state._magnet_controller_plugin import (
     MagnetControllerPluginMixin,
 )
 from stoner_measurement.plugins.state_sweep.base import StateSweepPlugin
+from stoner_measurement.sweep import MultiSegmentRampSweepGenerator
 
 if TYPE_CHECKING:
     from stoner_measurement.magnet_control.engine import (
@@ -35,10 +36,15 @@ class MagnetControllerSweepPlugin(MagnetControllerPluginMixin, StateSweepPlugin)
     mean of the opening field and a fresh reading.
 
     **Sweep** selects the trajectory, segment targets, rates, measurement
-    flags and timeout factor. **Settings** selects reported magnet readbacks;
-    sweep motion rates come from generator segments. **Data** selects collected
-    values and column roles. Shared-engine status supplies field and stability
-    readbacks; a reported quench stops execution. If the persistent-switch
+    flags and timeout factor. For a multi-segment ramp, set **Start rate**
+    beside **Start value** to control the move to the initial field. After
+    reaching that field, the sweep applies the individual segment rates.
+    A zero **Start rate** uses the **Settings** ramp rate. **Start from
+    current value** begins directly with the first segment.
+
+    **Settings** also selects reported magnet readbacks. **Data** selects
+    collected values and column roles. The shared engine supplies field and
+    stability readbacks. A reported quench stops execution. If the persistent-switch
     heater is off when a field move is due, the sequence waits for you to
     choose **Turn On Heater** or **Abort Script**. After approval, the
     controller checks that activation is safe and the sweep resumes when the
@@ -67,7 +73,7 @@ class MagnetControllerSweepPlugin(MagnetControllerPluginMixin, StateSweepPlugin)
         ix (int):
             Index of the most recently yielded sweep point.
         ramp_rate (float | str):
-            Ramp rate in tesla per minute or runtime expression.
+            Default ramp rate in tesla per minute or a runtime expression.
         use_plugin_ramp_rate (bool):
             Use the plugin rate for applicable moves.
         report_outputs (list[str] | None):
@@ -119,6 +125,18 @@ class MagnetControllerSweepPlugin(MagnetControllerPluginMixin, StateSweepPlugin)
     @property
     def units(self) -> str:
         return "T"
+
+    def configure(self) -> None:
+        """Defer multi-segment rates until the generator issues each move."""
+        if isinstance(self.sweep_generator, MultiSegmentRampSweepGenerator):
+            self._raise_if_quenched(self._engine_state())
+        else:
+            super().configure()
+
+    def set_sweep_rate(self, value: float) -> None:
+        """Program the live field ramp rate for the next generator target."""
+        if self.use_plugin_ramp_rate:
+            self._apply_field_rate(max(0.0, float(value)), self._ensure_connected())
 
     def read_sweep_sample(self, *, refresh: bool = False) -> tuple[float, datetime]:
         """Read a recent field value with its timestamp from the magnet engine."""

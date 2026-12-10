@@ -568,9 +568,13 @@ class TestSweepGenerators:
         assert isinstance(restored, MonitorAndFilterSweepGenerator)
 
     def test_base_from_json_dispatches_multisegment_ramp(self, qapp):
-        gen = MultiSegmentRampSweepGenerator(start=0.0, segments=[(1.0, 0.5, True)])
-        restored = BaseSweepGenerator.from_json(gen.to_json())
+        gen = MultiSegmentRampSweepGenerator(start=0.0, start_rate=0.25, segments=[(1.0, 0.5, True)])
+        data = gen.to_json()
+        restored = BaseSweepGenerator.from_json(data)
         assert isinstance(restored, MultiSegmentRampSweepGenerator)
+        assert restored.start_rate == 0.25
+        del data["start_rate"]
+        assert BaseSweepGenerator.from_json(data).start_rate is None
 
     def test_monitor_and_filter_empty_expression_timeout_triggers(self, qapp):
         plugin = _TestSweepPlugin()
@@ -618,6 +622,7 @@ class TestSweepGenerators:
         plugin.set_state = _record_set_state
         gen = MultiSegmentRampSweepGenerator(
             start=0.0,
+            start_rate="unused_initial_rate",
             segments=[(1.0, 0.2, False)],
             poll_seconds=0.0,
             state_sweep=plugin,
@@ -730,7 +735,7 @@ class TestSweepGenerators:
 
     def test_multisegment_save_and_load_round_trip_updates_bound_generator(
         self,
-        qapp,
+        managed_qt_widget,
         tmp_path,
         monkeypatch,
     ):
@@ -740,7 +745,9 @@ class TestSweepGenerators:
             poll_seconds=0.2,
             start_timeout_seconds=15.0,
         )
-        widget = gen.config_widget()
+        widget = managed_qt_widget(gen.config_widget())
+        widget._start_rate_spin.setValue("initial_rate")
+        assert gen.start_rate == "initial_rate"
         saved_path = tmp_path / "multi-segment-sweep.json"
         monkeypatch.setattr(
             generator_json_module.QFileDialog,
@@ -751,6 +758,7 @@ class TestSweepGenerators:
         assert saved_path.is_file()
 
         gen.start = -4.0
+        gen.start_rate = None
         gen.poll_seconds = 1.0
         gen.start_timeout_seconds = 2.0
         gen.segments = []
@@ -762,6 +770,7 @@ class TestSweepGenerators:
         )
         widget._load_btn.click()
         assert gen.start == 2.0
+        assert gen.start_rate == widget._start_rate_spin.value() == "initial_rate"
         assert gen.poll_seconds == 0.2
         assert gen.start_timeout_seconds == 15.0
         assert gen.segments == [(3.0, 0.5, True), (1.0, 0.25, False)]

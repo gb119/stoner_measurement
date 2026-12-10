@@ -832,6 +832,10 @@ class StateSweepPlugin(StatePlugin):
     def set_rate(self, value: float) -> None:
         """Set the active sweep rate (NOP default)."""
 
+    def set_sweep_rate(self, value: float) -> None:
+        """Apply a generator-specified rate through the controller's rate hook."""
+        self.set_rate(value)
+
     def is_at_target(self) -> bool:
         """Return whether the target is reached (always ``True`` by default)."""
         return True

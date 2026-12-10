@@ -254,12 +254,14 @@ class MagnetControllerPluginMixin:
 
     def set_rate(self, value: float) -> None:
         self.ramp_rate = max(0.0, float(value))
-        if not self.use_plugin_ramp_rate:
-            return
+        if self.use_plugin_ramp_rate:
+            self._apply_field_rate(self.ramp_rate, self._engine())
+
+    def _apply_field_rate(self, rate: float, engine: MagnetControllerEngine) -> None:
+        """Set the field rate on the connected, healthy magnet engine."""
         self._raise_if_quenched(self._engine_state())
-        engine = self._engine()
         if engine.connected_driver is not None:
-            engine.set_ramp_rate_field(self.ramp_rate)
+            engine.set_ramp_rate_field(rate)
 
     def get_state(self) -> float:
         state = self._engine_state()
