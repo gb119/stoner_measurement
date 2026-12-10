@@ -388,6 +388,47 @@ def test_control_edits_survive_poll_until_explicit_read(
     assert position.isEnabled()
 
 
+@pytest.mark.parametrize(("model", "initial_ramp", "desired_ramp"), [
+    ("Lakeshore335", False, True),
+    ("Lakeshore335", True, True),
+    ("Lakeshore336", True, False),
+])
+def test_lakeshore_apply_configures_ramp_before_target(
+    rig, managed_qt_widget, monkeypatch, wait_temperature_tasks, model, initial_ramp, desired_ramp,
+):
+    from stoner_measurement.instruments import lakeshore
+    from stoner_measurement.instruments.temperature_controller import ControlMode
+    from stoner_measurement.instruments.transport import NullTransport
+    from stoner_measurement.temperature_control.types import LoopSettings
+    from stoner_measurement.ui.temperature_panel import _LoopControlGroup
+
+    initial_enable = int(initial_ramp)
+    transport = NullTransport(responses=[
+        b"1,1,0\r\n", f"{initial_enable},2.0\r\n".encode(), f"{initial_enable},5.0\r\n".encode(), b"1,1,0\r\n",
+    ])
+    transport.open()
+    driver = getattr(lakeshore, model)(transport=transport)
+    rig._driver = driver
+    group = managed_qt_widget(_LoopControlGroup(1, rig, driver.get_capabilities()))
+    monkeypatch.setattr(rig, "get_loop_settings", lambda loop: LoopSettings(
+        20.0, ControlMode.CLOSED_LOOP, "A", initial_ramp, 2.0, 20.0, 3.0, 1.0,
+    ))
+    assert group.read_from_hardware()
+    group._sp_spin.setValue(30.0)
+    group._ramp_enable.setChecked(desired_ramp)
+    group._ramp_rate_spin.setValue(5.0)
+    group._apply_button.click()
+    wait_temperature_tasks(rig)
+
+    assert group._apply_button.isEnabled()
+    assert transport.write_log[:7] == [
+        b"OUTMODE? 1\r\n", b"OUTMODE 1,1,1,0\r\n",
+        b"RAMP? 1\r\n", f"RAMP 1,{initial_enable},5.0\r\n".encode(),
+        b"RAMP? 1\r\n", f"RAMP 1,{int(desired_ramp)},5.0\r\n".encode(),
+        b"SETP 1,30.0\r\n",
+    ]
+
+
 @pytest.mark.parametrize(("mode_name", "sensor"), [
     ("CLOSED_LOOP", "B"), ("ZONE", "A"), ("ZONE", "B"), ("OPEN_LOOP", "B"), ("OFF", "B"),
 ])

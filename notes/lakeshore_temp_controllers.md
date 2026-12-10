@@ -38,10 +38,15 @@ routing or bipolar limits on connection. Its range editor is hidden, and Apply/M
 skip the unavailable range command. Heater ranges are labelled by index because their
 power depends on the configured current limit and heater resistance (section 6.12).
 
-Ramp rates use 0–100 K/min. The 340 PID values retain native semantics: proportional
-gain, integral reset, and derivative time in seconds (section 6.6). Apply configures ramp
-parameters before writing a new target, so the target uses the selected rate. This ordering
-is opted into by this driver; the tested 335 Apply path is preserved.
+Ramp rates use 0–100 K/min. The 340 PID values retain their native proportional gain,
+integral reset and derivative time in seconds (section 6.6). The Model 340 writes PID
+and heater range before the new target.
+
+Apply writes the ramp rate and enable state before the target on all controllers with
+continuous ramp support. The Model 331 handbook explains that a setpoint change initiates
+a ramp once ramping has been enabled. [Lake Shore Model 331 User's Manual, §4.12][331-ramp]
+
+[331-ramp]: https://www.lakeshore.com/docs/default-source/product-downloads/331_manual.pdf#page=70
 
 ## Native input setup
 

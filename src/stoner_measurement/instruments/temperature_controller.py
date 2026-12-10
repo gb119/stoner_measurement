@@ -376,7 +376,8 @@ class ControllerCapabilities:
             Loops with discrete heater ranges. None means all loops when
             has_heater_range is true; an empty tuple means none.
         setpoint_after_configuration (bool):
-            Configure ramp and output settings before writing the target in Apply.
+            Apply supported PID and heater-range settings before writing the target.
+            Ramp settings always precede the target when supported.
         input_settings_model (str):
             Input editor schema. The default uses the shared 335/336 layout;
             ``lakeshore340`` selects the Model 340 native input editor and

@@ -906,8 +906,8 @@ class _ControllerSession(ControllerSafeState, QObject):
     ) -> None:
         """Apply all control-loop settings in a single call.
 
-        Sends setpoint, control mode, input channel assignment, ramp
-        configuration, PID gains, and heater range to the instrument.
+        Assigns the input and configures ramping before writing the target.
+        Applies supported PID gains and heater range, then sets the loop mode.
 
         Args:
             loop (int):
@@ -943,9 +943,9 @@ class _ControllerSession(ControllerSafeState, QObject):
                 logger.exception("Failed to set input channel for loop %d", loop)
                 raise
             caps = self._driver.get_capabilities()
+            self._set_supported_ramp(loop, ramp_rate, ramp_enabled, caps.has_ramp)
             if not caps.setpoint_after_configuration:
                 self._apply_loop_setpoint(loop, setpoint)
-            self._set_supported_ramp(loop, ramp_rate, ramp_enabled, caps.has_ramp)
             try:
                 if caps.has_pid and mode is not ControlMode.ZONE:
                     self._driver.set_pid(loop, pid_p, pid_i, pid_d)
