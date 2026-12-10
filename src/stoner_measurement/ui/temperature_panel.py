@@ -92,6 +92,7 @@ from stoner_measurement.ui.time_utils import format_local_time
 from stoner_measurement.ui.widgets import (
     PercentSliderWidget,
     SISpinBox,
+    TimeIntervalSpinBox,
     VisaResourceStatus,
     restore_connection_address,
 )
@@ -509,8 +510,7 @@ class TemperatureControlPanel(TemperatureConnectionMixin, QWidget):
         self._stab_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self._stab_table)
 
-        self._stab_holdoff_spin = SISpinBox()
-        self._stab_holdoff_spin.setOpts(bounds=(0.0, 120.0), suffix="s", siPrefix=True)
+        self._stab_holdoff_spin = TimeIntervalSpinBox(bounds=(0.0, 120.0))
         self._stab_holdoff_spin.setValue(self._engine.stability_config.unstable_holdoff_s)
         holdoff_form = QFormLayout()
         holdoff_form.addRow("Unstable holdoff:", self._stab_holdoff_spin)
@@ -1684,7 +1684,7 @@ class TemperatureControlPanel(TemperatureConnectionMixin, QWidget):
                 )
             )
         return StabilityConfig(
-            unstable_holdoff_s=self._stab_holdoff_spin.value(),
+            unstable_holdoff_s=self._stab_holdoff_spin.seconds,
             bands=bands,
         )
 

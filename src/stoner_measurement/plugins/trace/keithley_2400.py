@@ -78,7 +78,12 @@ from stoner_measurement.plugins.trace.base import (
 )
 from stoner_measurement.scan import FunctionScanGenerator
 from stoner_measurement.ui.font_aware_tabs import FontAwareTabWidget
-from stoner_measurement.ui.widgets import FILTER_GPIB, SISpinBox, VisaResourceComboBox
+from stoner_measurement.ui.widgets import (
+    FILTER_GPIB,
+    SISpinBox,
+    TimeIntervalSpinBox,
+    VisaResourceComboBox,
+)
 
 _TIMEOUT_FACTOR: float = 5.0
 _TIMEOUT_MIN: float = 10.0
@@ -1343,12 +1348,12 @@ class Keithley2400SweepPlugin(TracePlugin):
             lambda idx: setattr(self, "_nplc", float(nplc_combo.itemData(idx)))
         )
 
-        source_delay_sb = SISpinBox(suffix="s", value=self._source_delay, allow_expressions=True)
+        source_delay_sb = TimeIntervalSpinBox(value=self._source_delay, allow_expressions=True)
         source_delay_sb.setMinimum(0.0)
         source_delay_sb.setMaximum(9999.0)
         source_delay_sb.valueChanged.connect(lambda value: setattr(self, "_source_delay", value))
 
-        trigger_delay_sb = SISpinBox(suffix="s", value=self._trigger_delay, allow_expressions=True)
+        trigger_delay_sb = TimeIntervalSpinBox(value=self._trigger_delay, allow_expressions=True)
         trigger_delay_sb.setMinimum(0.0)
         trigger_delay_sb.setMaximum(9999.0)
         trigger_delay_sb.valueChanged.connect(lambda value: setattr(self, "_trigger_delay", value))
@@ -1479,7 +1484,7 @@ class Keithley2400SweepPlugin(TracePlugin):
         arm_count_sb.setMaximum(100000)
         arm_count_sb.setValue(self._arm_count)
 
-        timer_sb = SISpinBox(suffix="s", value=self._timer_interval, allow_expressions=True)
+        timer_sb = TimeIntervalSpinBox(value=self._timer_interval, allow_expressions=True)
         timer_sb.setMinimum(1e-6)
         timer_sb.setMaximum(9999.0)
         timer_sb.setEnabled(self._trigger_routing is TriggerRouting.TIMER)
@@ -1711,8 +1716,8 @@ class Keithley2400SweepPlugin(TracePlugin):
 
         nplc = QComboBox()
         nplc.setObjectName("secondary_nplc")
-        trigger_delay = SISpinBox(
-            suffix="s", value=self._secondary_trigger_delay, allow_expressions=True
+        trigger_delay = TimeIntervalSpinBox(
+            value=self._secondary_trigger_delay, allow_expressions=True
         )
         trigger_delay.setObjectName("secondary_trigger_delay")
         trigger_delay.setMinimum(0.0)

@@ -44,6 +44,7 @@ from stoner_measurement.ui.widgets.round_dial_demo import RoundDialDemoWidget
 from stoner_measurement.ui.widgets.round_dial_panel import RoundDialPanel
 from stoner_measurement.ui.widgets.si_combo_box import SIComboBox
 from stoner_measurement.ui.widgets.si_spinbox import SISpinBox
+from stoner_measurement.ui.widgets.time_interval_spinbox import TimeIntervalSpinBox
 from stoner_measurement.ui.widgets.visa_resource_widget import (
     FILTER_ALL,
     FILTER_GPIB,
@@ -88,6 +89,7 @@ __all__ = [
     "SIComboBox",
     "SISpinBox",
     "StatusLineEdit",
+    "TimeIntervalSpinBox",
     "WrappingLabel",
     "load_connection_preferences",
     "restore_connection_address",

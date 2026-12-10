@@ -25,7 +25,7 @@ from stoner_measurement.magnet_control.types import (
     MagnetStabilityDiagnostics,
 )
 from stoner_measurement.qt_compat import pyqtSignal
-from stoner_measurement.ui.widgets import SISpinBox, WrappingLabel
+from stoner_measurement.ui.widgets import TimeIntervalSpinBox, WrappingLabel
 
 
 class MagnetStabilitySettingsWidget(QWidget):
@@ -56,9 +56,7 @@ class MagnetStabilitySettingsWidget(QWidget):
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         layout.addWidget(self._table)
 
-        self._holdoff = SISpinBox(
-            self, value=config.unstable_holdoff_s, bounds=(0, None), suffix="s", siPrefix=True
-        )
+        self._holdoff = TimeIntervalSpinBox(self, value=config.unstable_holdoff_s, bounds=(0, None))
         self._holdoff.setObjectName("magnet_stability_holdoff")
         holdoff_form = QFormLayout()
         holdoff_form.addRow("Unstable holdoff:", self._holdoff)
@@ -127,7 +125,7 @@ class MagnetStabilitySettingsWidget(QWidget):
                 bands.append(MagnetStabilityBand(upper, tolerance, rate, window))
             except ValueError as exc:
                 raise ValueError(f"Band {row + 1}: {exc}") from exc
-        return replace(base, bands=tuple(bands), unstable_holdoff_s=float(self._holdoff.value()))
+        return replace(base, bands=tuple(bands), unstable_holdoff_s=self._holdoff.seconds)
 
     def _row_text(self, row: int) -> tuple[str, ...]:
         return tuple(

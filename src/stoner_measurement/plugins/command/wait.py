@@ -8,12 +8,13 @@ execution for that duration.
 from __future__ import annotations
 
 import time
+from math import isfinite
 from typing import Any
 
 from qtpy.QtWidgets import QFormLayout, QWidget
 
 from stoner_measurement.plugins.command.base import CommandPlugin
-from stoner_measurement.ui.widgets import SISpinBox, WrappingLabel
+from stoner_measurement.ui.widgets import TimeIntervalSpinBox, WrappingLabel
 
 
 class WaitCommand(CommandPlugin):
@@ -24,8 +25,9 @@ class WaitCommand(CommandPlugin):
     delay between steps, or making the delay depend on values already present
     in the sequence namespace.
 
-    In the configuration panel, set the **delay expression** to either a fixed
-    number of seconds or a Python expression, for example::
+    In the configuration panel, enter an interval such as ``500 ms`` or
+    ``2 min``. You can also enter a Python expression that returns seconds,
+    for example::
 
         "settling_time * 1.5"
 
@@ -139,10 +141,8 @@ class WaitCommand(CommandPlugin):
     def config_widget(self, parent: QWidget | None = None) -> QWidget:
         """Return a settings widget with a delay-expression editor.
 
-        Displays a :class:`~PyQt6.QtWidgets.QFormLayout` containing an
-        :class:`~stoner_measurement.ui.widgets.SISpinBox` that accepts either
-        an SI-aware duration or a Python expression string, and a brief
-        description label.
+        The form contains a :class:`~stoner_measurement.ui.widgets.TimeIntervalSpinBox`
+        that accepts a duration or an expression, and a brief description label.
 
         Keyword Parameters:
             parent (QWidget | None):
@@ -163,23 +163,29 @@ class WaitCommand(CommandPlugin):
         widget = QWidget(parent)
         layout = QFormLayout(widget)
 
-        delay_edit = SISpinBox(
+        # Saved waits store fixed durations as strings as well as expressions.
+        initial_delay: float | str = self.delay_expr
+        try:
+            seconds = float(self.delay_expr)
+        except ValueError:
+            pass
+        else:
+            if isfinite(seconds):
+                initial_delay = seconds
+        delay_edit = TimeIntervalSpinBox(
             widget,
-            value=self.delay_expr,
-            suffix="s",
-            siPrefix=True,
+            value=initial_delay,
             allow_expressions=True,
         )
         delay_edit.setToolTip(
-            "Python expression evaluated in the sequence engine namespace. "
-            "Must produce a numeric value (seconds). "
-            "Example: 1.5 or settling_time * 2"
+            "Enter an interval such as 1.5 s or 2 min, or an expression "
+            "that returns seconds, such as settling_time * 2."
         )
 
-        def _apply() -> None:
-            self.delay_expr = str(delay_edit.value())
+        def _apply(value: float | str) -> None:
+            self.delay_expr = value if isinstance(value, str) else str(delay_edit.seconds)
 
-        delay_edit.editingFinished.connect(_apply)
+        delay_edit.valueChanged.connect(_apply)
         layout.addRow("Delay expression:", delay_edit)
         hint = WrappingLabel(
             "<i>Expression is evaluated at runtime in the sequence "

@@ -29,7 +29,12 @@ from stoner_measurement.plugins._point_voltmeter import (
 from stoner_measurement.plugins.state_scan.base import StateScanPlugin
 from stoner_measurement.plugins.trace._nanovoltmeter_support import NANOVOLTMETER_DRIVERS
 from stoner_measurement.ui.font_aware_tabs import FontAwareTabWidget
-from stoner_measurement.ui.widgets import FILTER_GPIB, SISpinBox, VisaResourceComboBox
+from stoner_measurement.ui.widgets import (
+    FILTER_GPIB,
+    SISpinBox,
+    TimeIntervalSpinBox,
+    VisaResourceComboBox,
+)
 
 
 class Keithley6221PointScanPlugin(StateScanPlugin):
@@ -379,7 +384,8 @@ class Keithley6221PointScanPlugin(StateScanPlugin):
         return widget
 
     def _number_control(self, form, label, key, suffix, minimum, maximum):
-        widget = SISpinBox(allow_expressions=True, suffix=suffix, value=getattr(self, "_" + key))
+        spin_type = TimeIntervalSpinBox if suffix == "s" else SISpinBox
+        widget = spin_type(allow_expressions=True, suffix=suffix, value=getattr(self, "_" + key))
         widget.setObjectName(key)
         widget.setMinimum(minimum)
         widget.setMaximum(maximum)

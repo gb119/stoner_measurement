@@ -11,7 +11,7 @@ from stoner_measurement.plugins.state._xray_diffractometer_plugin import (
 )
 from stoner_measurement.plugins.state_scan.base import StateScanPlugin
 from stoner_measurement.scan import SteppedScanGenerator
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import TimeIntervalSpinBox
 
 
 class XrayDiffractometerScanPlugin(XrayDiffractometerPluginMixin, StateScanPlugin):
@@ -147,8 +147,7 @@ class XrayDiffractometerScanPlugin(XrayDiffractometerPluginMixin, StateScanPlugi
     def _add_xray_settings_rows(
         self, layout: QFormLayout, parent: QWidget
     ) -> None:
-        count_time = SISpinBox(
-            suffix="s",
+        count_time = TimeIntervalSpinBox(
             value=self.count_time,
             allow_expressions=True,
             parent=parent,

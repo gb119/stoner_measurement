@@ -30,7 +30,12 @@ from stoner_measurement.instruments.electrometer import (
 from stoner_measurement.instruments.keithley import Keithley6485, Keithley6514, Keithley6517
 from stoner_measurement.instruments.transport import GpibTransport
 from stoner_measurement.plugins._electrometer import ELECTROMETER_DRIVERS, FUNCTION_CHANNELS
-from stoner_measurement.ui.widgets import FILTER_GPIB, SISpinBox, VisaResourceComboBox
+from stoner_measurement.ui.widgets import (
+    FILTER_GPIB,
+    SISpinBox,
+    TimeIntervalSpinBox,
+    VisaResourceComboBox,
+)
 
 
 @dataclass
@@ -306,7 +311,8 @@ def electrometer_config_page(plugin: Any, on_enabled: Any) -> QWidget:
         return widget
 
     def number(label: str, name: str, minimum: float, maximum: float, unit: str = "") -> SISpinBox:
-        widget = SISpinBox(value=getattr(settings, name), allow_expressions=True, suffix=unit)
+        spin_type = TimeIntervalSpinBox if unit == "s" else SISpinBox
+        widget = spin_type(value=getattr(settings, name), allow_expressions=True, suffix=unit)
         widget.setMinimum(minimum)
         widget.setMaximum(maximum)
         widget.valueChanged.connect(lambda value: setattr(settings, name, value))

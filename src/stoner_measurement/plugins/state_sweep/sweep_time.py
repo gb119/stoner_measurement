@@ -26,7 +26,9 @@ class SweepTimePlugin(StateSweepPlugin):
 
     The sweep-generator tab is therefore the main configuration surface for
     this plugin. It defines the time points, sample intervals, or multi-segment
-    timing profile to follow. The Help/About tab uses this docstring to explain
+    timing profile to follow. In a multi-segment sweep, the start and target
+    fields accept intervals such as ``30 s`` or ``2 min``. Bare numbers and
+    runtime expression results are in seconds. The Help/About tab explains
     that the plugin measures elapsed time rather than commanding an instrument.
 
     For script-oriented use, the internal state is the elapsed time measured

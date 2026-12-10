@@ -43,7 +43,7 @@ from stoner_measurement.scan import (
     RampScanGenerator,
     SteppedScanGenerator,
 )
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import TimeIntervalSpinBox
 
 
 class _StateScanTabContainer(QWidget):
@@ -312,7 +312,8 @@ class StateScanPlugin(StatePlugin):
             Maximum wait for stability at each target, in minutes or as an
             expression evaluated at each point. The default is one minute.
             Magnet and temperature scans default to 20 minutes.
-            The Settings tab provides the shared Stability timeout editor.
+            The Stability timeout editor on the Settings tab also accepts
+            explicit units such as ``90 s`` or ``1.5 min``.
         timed_out (bool):
             Whether the latest target wait expired before settling.
         _scan_generator_class (type[BaseScanGenerator]):
@@ -563,17 +564,20 @@ class StateScanPlugin(StatePlugin):
         settings_widget = QWidget()
         settings_layout = QVBoxLayout(settings_widget)
         timeout_form = QFormLayout()
-        timeout_spin = SISpinBox(settings_widget, allow_expressions=True)
+        timeout_spin = TimeIntervalSpinBox(settings_widget, suffix="min", allow_expressions=True)
         timeout_spin.setObjectName("scan_settle_timeout_minutes")
-        timeout_spin.setOpts(bounds=(0.1, 1.0e6), decimals=3, step=1.0, suffix="min")
+        timeout_spin.setOpts(bounds=(0.1, 1.0e6), decimals=3, step=1.0)
         timeout_spin.setValue(self.settle_timeout_minutes)
         timeout_spin.setToolTip(
             "Maximum time to reach the target and settle. "
-            "Numbers are minutes; expressions are evaluated at each scan point."
+            "Enter an interval such as 90 s or 1.5 min. "
+            "Bare numbers and per-point expression results are in minutes."
         )
-        timeout_spin.sigValueChanged.connect(
-            lambda spin: setattr(self, "settle_timeout_minutes", spin.value())
-        )
+
+        def apply_timeout(value: float | str) -> None:
+            self.settle_timeout_minutes = value if isinstance(value, str) else timeout_spin.minutes
+
+        timeout_spin.valueChanged.connect(apply_timeout)
         timeout_form.addRow("Stability timeout:", timeout_spin)
         self._add_scan_settings_rows(timeout_form)
         settings_layout.addLayout(timeout_form)

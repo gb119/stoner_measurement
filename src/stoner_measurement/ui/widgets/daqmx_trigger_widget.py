@@ -20,6 +20,7 @@ from qtpy.QtWidgets import (
 
 from stoner_measurement.qt_compat import pyqtSignal
 from stoner_measurement.ui.widgets.si_spinbox import SISpinBox
+from stoner_measurement.ui.widgets.time_interval_spinbox import TimeIntervalSpinBox
 
 
 class DaqmxInputTriggerMode(StrEnum):
@@ -392,8 +393,8 @@ class DaqmxOutputTriggerWidget(QGroupBox):
         self.layout().activate()
         self.setFixedSize(self.sizeHint())
 
-    def _time_spin(self) -> SISpinBox:
-        spin = SISpinBox(self, value=10e-9, suffix="s", siPrefix=True)
+    def _time_spin(self) -> TimeIntervalSpinBox:
+        spin = TimeIntervalSpinBox(self, value=10e-9)
         spin.setMinimum(0.0)
         spin.setMaximum(86_400.0)
         return spin
@@ -405,9 +406,9 @@ class DaqmxOutputTriggerWidget(QGroupBox):
             line=self.line_combo.currentText().strip(),
             idle_state=DaqmxTriggerIdleState(self.idle_combo.currentData()),
             phase_angle=float(self.phase_angle_spin.value()),
-            delay=float(self.delay_spin.value()),
-            high_time=float(self.high_time_spin.value()),
-            low_time=float(self.low_time_spin.value()),
+            delay=self.delay_spin.seconds,
+            high_time=self.high_time_spin.seconds,
+            low_time=self.low_time_spin.seconds,
         )
 
     def set_trigger(self, trigger: DaqmxOutputTrigger) -> None:

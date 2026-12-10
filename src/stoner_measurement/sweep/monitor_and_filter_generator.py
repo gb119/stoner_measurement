@@ -31,7 +31,7 @@ from qtpy.QtWidgets import (
 from stoner_measurement.qt_compat import pyqtSignal
 from stoner_measurement.sweep.base import BaseSweepGenerator
 from stoner_measurement.ui.aspect_ratio_widget import set_table_visible_row_count
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import SISpinBox, TimeIntervalSpinBox
 
 _DEFAULT_POLL_SECONDS = 0.05
 _SPINBOX_MAX_ABS = 1e9
@@ -352,8 +352,7 @@ class MonitorAndFilterSweepWidget(QWidget):
         root = QVBoxLayout(self)
 
         form = QFormLayout()
-        self._timeout_spin = SISpinBox(allow_expressions=True)
-        self._timeout_spin.setOpts(bounds=(0.0, 1e9), decimals=6, suffix="s")
+        self._timeout_spin = TimeIntervalSpinBox(bounds=(0.0, 1e9), decimals=6, allow_expressions=True)
         self._timeout_spin.valueChanged.connect(self._on_timeout_changed)
         form.addRow("Timeout:", self._timeout_spin)
 

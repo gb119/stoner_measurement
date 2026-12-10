@@ -3,7 +3,7 @@
 from qtpy.QtWidgets import QCheckBox, QComboBox, QFormLayout, QSpinBox, QWidget
 
 from stoner_measurement.instruments.nanovoltmeter import NanovoltmeterTriggerSource
-from stoner_measurement.ui.widgets import SIComboBox, SISpinBox
+from stoner_measurement.ui.widgets import SIComboBox, SISpinBox, TimeIntervalSpinBox
 
 METER_DEFAULTS = {
     "nplc": 1.0,
@@ -92,7 +92,8 @@ class PointVoltmeterSettings(QWidget):
             ("trigger_delay", "Trigger delay", "s", (0, 999.999)),
             ("relative_value", "Relative reference", "V", (-120, 120)),
         ):
-            spin = SISpinBox(allow_expressions=True, suffix=suffix, value=self._get(key))
+            spin_type = TimeIntervalSpinBox if suffix == "s" else SISpinBox
+            spin = spin_type(allow_expressions=True, suffix=suffix, value=self._get(key))
             spin.setMinimum(limits[0])
             spin.setMaximum(limits[1])
             spin.valueChanged.connect(lambda value, key=key: self._changed(key, value))

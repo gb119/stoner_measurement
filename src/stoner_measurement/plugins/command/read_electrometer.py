@@ -14,7 +14,12 @@ from stoner_measurement.instruments.keithley import Keithley6485, Keithley6514, 
 from stoner_measurement.instruments.transport import GpibTransport
 from stoner_measurement.plugins._electrometer import ELECTROMETER_DRIVERS, FUNCTION_CHANNELS
 from stoner_measurement.plugins.command.base import CommandPlugin
-from stoner_measurement.ui.widgets import FILTER_GPIB, SISpinBox, VisaResourceComboBox
+from stoner_measurement.ui.widgets import (
+    FILTER_GPIB,
+    SISpinBox,
+    TimeIntervalSpinBox,
+    VisaResourceComboBox,
+)
 
 _NUMERIC_SETTINGS = {
     "input_range": (1e-15, 1e18),
@@ -294,7 +299,8 @@ class ReadElectrometerCommand(CommandPlugin):
             return control
 
         def number(label: str, name: str, unit: str = "") -> SISpinBox:
-            control = SISpinBox(value=getattr(self, name), suffix=unit, allow_expressions=True)
+            spin_type = TimeIntervalSpinBox if unit == "s" else SISpinBox
+            control = spin_type(value=getattr(self, name), suffix=unit, allow_expressions=True)
             control.setObjectName(f"electrometer_{name}")
             control.setMinimum(_NUMERIC_SETTINGS[name][0])
             control.setMaximum(_NUMERIC_SETTINGS[name][1])

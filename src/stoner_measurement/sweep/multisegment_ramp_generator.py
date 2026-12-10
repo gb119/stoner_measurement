@@ -39,7 +39,7 @@ from stoner_measurement.ui.generator_json import (
     save_generator_json,
     set_generator_file_button_icons,
 )
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import SISpinBox, TimeIntervalSpinBox
 
 if TYPE_CHECKING:
     from stoner_measurement.plugins.state_sweep.base import StateSweepPlugin
@@ -421,20 +421,19 @@ class MultiSegmentRampSweepWidget(QWidget):
         config_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         form = QFormLayout()
-        self._start_spin = SISpinBox(allow_expressions=True)
-        self._start_spin.setOpts(bounds=(-_SPINBOX_MAX_ABS, _SPINBOX_MAX_ABS), decimals=6)
+        self._start_spin = self._new_target_spin()
         self._start_spin.valueChanged.connect(self._on_start_changed)
         start_label = QLabel("Start value:")
         start_label.setBuddy(self._start_spin)
         form.addRow(start_label, self._build_start_row())
 
-        self._poll_spin = SISpinBox(allow_expressions=True)
-        self._poll_spin.setOpts(bounds=(0.0, 60.0), decimals=6, suffix="s")
+        self._poll_spin = TimeIntervalSpinBox(bounds=(0.0, 60.0), decimals=6, allow_expressions=True)
         self._poll_spin.valueChanged.connect(self._on_poll_changed)
         form.addRow("Poll interval:", self._poll_spin)
 
-        self._start_timeout_spin = SISpinBox(allow_expressions=True)
-        self._start_timeout_spin.setOpts(bounds=(0.0, _SPINBOX_MAX_ABS), decimals=6, suffix="s")
+        self._start_timeout_spin = TimeIntervalSpinBox(
+            bounds=(0.0, _SPINBOX_MAX_ABS), decimals=6, allow_expressions=True
+        )
         self._start_timeout_spin.valueChanged.connect(self._on_start_timeout_changed)
         form.addRow("Start wait timeout:", self._start_timeout_spin)
         config_layout.addLayout(form)
@@ -511,9 +510,15 @@ class MultiSegmentRampSweepWidget(QWidget):
         self._generator.values_changed.connect(self._clear_current_marker)
         self._generator.current_point_changed.connect(self._on_current_point_changed)
 
+    def _new_target_spin(self, parent: QWidget | None = None) -> SISpinBox:
+        plugin = self._generator.state_sweep
+        spin_type = TimeIntervalSpinBox if plugin is not None and plugin.units == "s" else SISpinBox
+        return spin_type(
+            parent, bounds=(-_SPINBOX_MAX_ABS, _SPINBOX_MAX_ABS), decimals=6, allow_expressions=True
+        )
+
     def _build_target_spin(self, value: float | str) -> SISpinBox:
-        spin = SISpinBox(self._table, allow_expressions=True)
-        spin.setOpts(bounds=(-_SPINBOX_MAX_ABS, _SPINBOX_MAX_ABS), decimals=6)
+        spin = self._new_target_spin(self._table)
         spin.setValue(value)
         spin.valueChanged.connect(self._sync_segments_from_table)
         return spin
@@ -619,12 +624,14 @@ class MultiSegmentRampSweepWidget(QWidget):
             self._table.setCellWidget(row, 2, self._build_measure_checkbox(measure))
 
     def _sync_segments_from_table(self) -> None:
-        segments: list[tuple[float, float, bool]] = []
+        segments: list[tuple[float | str, float | str, bool]] = []
         for row in range(self._table.rowCount()):
             target_w = self._table.cellWidget(row, 0)
             rate_w = self._table.cellWidget(row, 1)
             measure_w = self._table.cellWidget(row, 2)
             target = target_w.value() if isinstance(target_w, SISpinBox) else 0.0
+            if isinstance(target_w, TimeIntervalSpinBox) and not isinstance(target, str):
+                target = target_w.seconds
             rate = rate_w.value() if isinstance(rate_w, SISpinBox) else 0.0
             measure = bool(measure_w.isChecked()) if isinstance(measure_w, QCheckBox) else True
             segments.append((target, rate, measure))

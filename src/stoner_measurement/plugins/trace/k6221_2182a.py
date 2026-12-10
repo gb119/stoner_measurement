@@ -88,6 +88,7 @@ from stoner_measurement.ui.widgets import (
     FILTER_GPIB,
     SIComboBox,
     SISpinBox,
+    TimeIntervalSpinBox,
     VisaResourceComboBox,
 )
 
@@ -1728,7 +1729,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             )
         )
 
-        delay_sb = SISpinBox(suffix="s", value=self._source_delay, allow_expressions=True)
+        delay_sb = TimeIntervalSpinBox(value=self._source_delay, allow_expressions=True)
         delay_sb.setMinimum(1e-3)
         delay_sb.setMaximum(9999.0)
         delay_sb.setToolTip("Settling delay after each source step before triggering the 2182A.")
@@ -1842,7 +1843,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
         digits_combo.setCurrentIndex(_digits_idx)
         digits_combo.setToolTip("Number of display and data digits for the 2182A.")
 
-        trigger_delay_sb = SISpinBox(suffix="s", value=self._trigger_delay, allow_expressions=True)
+        trigger_delay_sb = TimeIntervalSpinBox(value=self._trigger_delay, allow_expressions=True)
         trigger_delay_sb.setObjectName("trigger_delay")
         trigger_delay_sb.setMinimum(0.0)
         trigger_delay_sb.setMaximum(999999.999)
@@ -2161,8 +2162,8 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
 
         nplc = QComboBox()
         nplc.setObjectName("secondary_nplc")
-        trigger_delay = SISpinBox(
-            suffix="s", value=self._secondary_trigger_delay, allow_expressions=True
+        trigger_delay = TimeIntervalSpinBox(
+            value=self._secondary_trigger_delay, allow_expressions=True
         )
         trigger_delay.setObjectName("secondary_trigger_delay")
         trigger_delay.setMinimum(0.0)

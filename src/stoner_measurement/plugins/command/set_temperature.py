@@ -11,7 +11,7 @@ from stoner_measurement.plugins.command.set_engine_state import SetEngineStateCo
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.temperature_control.references import controller_id
 from stoner_measurement.ui.temperature_selectors import TemperatureLoopSelector
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import TimeIntervalSpinBox
 
 
 class SetTemperatureCommand(SetEngineStateCommand):
@@ -28,7 +28,8 @@ class SetTemperatureCommand(SetEngineStateCommand):
     in kelvin and may be a number or an expression evaluated in the sequence
     namespace when the step runs. The wait expression defaults to ``True``;
     set it to ``False`` or to another Boolean expression to continue after the
-    first state read. The stability timeout defaults to 20 minutes.
+    first state read. The stability timeout defaults to 20 minutes and accepts
+    explicit units such as ``90 s`` or ``1.5 min``.
 
     When execution finishes, the command publishes **Temperature**,
     **Setpoint**, **Heater Output**, **At Setpoint**, **Stable**, and
@@ -146,18 +147,21 @@ class SetTemperatureCommand(SetEngineStateCommand):
         loop = TemperatureLoopSelector(self, widget)
         layout.addRow("Control loop:", loop)
 
-        timeout = SISpinBox(widget, allow_expressions=True)
+        timeout = TimeIntervalSpinBox(widget, suffix="min", allow_expressions=True)
         timeout.setObjectName("temperature_settle_timeout_minutes")
-        timeout.setOpts(bounds=(0.1, 1.0e6), decimals=3, step=1.0, suffix="min")
+        timeout.setOpts(bounds=(0.1, 1.0e6), decimals=3, step=1.0)
         timeout.setValue(self.settle_timeout_minutes)
         timeout.setToolTip(
             "Maximum time to wait for the selected loop to satisfy the "
             "temperature stability criteria before the command continues. "
-            "Numbers are minutes; expressions are evaluated when the command runs."
+            "Enter an interval such as 90 s or 1.5 min. "
+            "Bare numbers and runtime expression results are in minutes."
         )
-        timeout.sigValueChanged.connect(
-            lambda spin: setattr(self, "settle_timeout_minutes", spin.value())
-        )
+
+        def apply_timeout(value: float | str) -> None:
+            self.settle_timeout_minutes = value if isinstance(value, str) else timeout.minutes
+
+        timeout.valueChanged.connect(apply_timeout)
         layout.addRow("Stability timeout:", timeout)
 
     def _specific_to_json(self) -> dict[str, Any]:

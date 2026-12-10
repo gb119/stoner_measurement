@@ -7,6 +7,7 @@ import time
 import pytest
 
 from stoner_measurement.plugins.command import WaitCommand
+from stoner_measurement.ui.widgets import TimeIntervalSpinBox
 
 
 class TestWaitCommand:
@@ -70,15 +71,30 @@ class TestWaitCommand:
         assert wrapped_height > hint.fontMetrics().height()
         assert hint.height() >= wrapped_height
 
-    def test_config_widget_updates_delay_expr(self, qapp):
-        from stoner_measurement.ui.widgets import SISpinBox
-
+    @pytest.mark.parametrize(
+        ("text", "saved_delay", "seconds"),
+        [("1.5 min", "90.0", 90.0), ("settling_time * 2", "settling_time * 2", 0.1)],
+    )
+    def test_config_widget_updates_delay_expr(
+        self, managed_qt_widget, engine, monkeypatch, text, saved_delay, seconds
+    ):
         command = WaitCommand()
-        widget = command.config_widget()
-        spin = widget.findChild(SISpinBox)
-        spin.lineEdit().setText("settling_time * 2")
+        command.delay_expr = "60"
+        engine.add_plugin("wait", command)
+        command.engine_namespace["settling_time"] = 0.05
+        widget = managed_qt_widget(command.config_widget())
+        spin = widget.findChild(TimeIntervalSpinBox)
+        assert spin.lineEdit().text() == "1 min"
+        assert command.delay_expr == "60"
+
+        spin.lineEdit().setText(text)
         spin.editingFinished.emit()
-        assert command.delay_expr == "settling_time * 2"
+
+        assert command.to_json()["delay_expr"] == saved_delay
+        calls = []
+        monkeypatch.setattr("stoner_measurement.plugins.command.wait.time.sleep", calls.append)
+        command.execute()
+        assert calls == [seconds]
 
     def test_execute_with_explicit_delay_sleeps(self, qapp):
         command = WaitCommand()

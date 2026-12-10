@@ -19,7 +19,7 @@ from stoner_measurement.plugins.command import (
     SetTemperatureCommand,
 )
 from stoner_measurement.plugins.command.pressure_set_flow import PressureSetFlowCommand
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import SISpinBox, TimeIntervalSpinBox
 
 
 class _StateEngine:
@@ -127,6 +127,17 @@ def test_temperature_timeout_continues_and_records_status(monkeypatch, qapp, eng
     assert command.reported_values()["set_temperature:Timed Out"] == (
         "set_temperature.output_value('Timed Out')"
     )
+
+
+def test_temperature_timeout_editor_keeps_minutes(managed_plugin_config_tabs):
+    command = SetTemperatureCommand()
+    settings = dict(managed_plugin_config_tabs(command))["General"]
+    editor = settings.findChild(TimeIntervalSpinBox, "temperature_settle_timeout_minutes")
+    editor.lineEdit().setText("90 s")
+    editor.editingFinished.emit()
+
+    assert command.to_json()["settle_timeout_minutes"] == 1.5
+    assert command.wait_timeout_seconds == 90.0
 
 
 def test_temperature_false_wait_expression_does_not_require_stability(monkeypatch, qapp, engine):

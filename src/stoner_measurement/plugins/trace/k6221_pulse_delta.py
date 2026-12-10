@@ -22,7 +22,12 @@ from stoner_measurement.plugins.trace.k6221_2182a import (
     Keithley6221_2182APlugin,
     SourceRangeMode,
 )
-from stoner_measurement.ui.widgets import FILTER_GPIB, SISpinBox, VisaResourceComboBox
+from stoner_measurement.ui.widgets import (
+    FILTER_GPIB,
+    SISpinBox,
+    TimeIntervalSpinBox,
+    VisaResourceComboBox,
+)
 
 
 @dataclass(frozen=True)
@@ -600,7 +605,8 @@ class Keithley6221PulseDeltaPlugin(Keithley6221_2182APlugin):
             ("Fixed source range:", "_source_range", "A", 2e-9, 0.1),
         )
         for label, attr, unit, minimum, maximum in fields:
-            spin = SISpinBox(
+            spin_type = TimeIntervalSpinBox if unit == "s" else SISpinBox
+            spin = spin_type(
                 value=getattr(self, attr),
                 suffix=unit,
                 siPrefix=True,
@@ -608,10 +614,8 @@ class Keithley6221PulseDeltaPlugin(Keithley6221_2182APlugin):
                 allow_expressions=True,
             )
             spin.setObjectName(attr.removeprefix("_"))
-            spin.sigValueChanged.connect(
-                lambda widget, attribute=attr: self._update_setting(
-                    attribute, widget.value(), preview
-                )
+            spin.valueChanged.connect(
+                lambda value, attribute=attr: self._update_setting(attribute, value, preview)
             )
             form.addRow(label, spin)
         for label, attr, choices in (

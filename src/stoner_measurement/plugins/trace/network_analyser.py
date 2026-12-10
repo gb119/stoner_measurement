@@ -44,6 +44,7 @@ from stoner_measurement.scan import NetworkAnalyserScanGenerator, RampMode
 from stoner_measurement.ui.widgets import (
     FILTER_GPIB,
     SISpinBox,
+    TimeIntervalSpinBox,
     VisaResourceComboBox,
 )
 
@@ -437,7 +438,7 @@ class NetworkAnalyserTracePlugin(TracePlugin):
         for trace_format, label in OUTPUT_FORMATS.items():
             output_format.addItem(label, trace_format)
         output_format.setCurrentIndex(output_format.findData(self._output_format))
-        timeout = SISpinBox(allow_expressions=True, suffix="s", value=self._timeout)
+        timeout = TimeIntervalSpinBox(allow_expressions=True, value=self._timeout)
         timeout.setObjectName("network_analyser_timeout")
         timeout.setMinimum(0.1)
         timeout.setMaximum(86_400.0)

@@ -95,6 +95,11 @@ def test_output_trigger_phase_and_shape_round_trip(managed_qt_widget):
     assert changes[-1].phase_angle == 225.0
     assert widget.preview._trigger.phase_angle == 225.0
 
+    widget.high_time_spin.lineEdit().setText("2 ms")
+    widget.high_time_spin.editingFinished.emit()
+    assert changes[-1].high_time == pytest.approx(0.002)
+    assert widget.trigger().to_dict()["high_time"] == pytest.approx(0.002)
+
 
 def test_trigger_models_have_json_compatible_round_trips():
     input_trigger = DaqmxInputTrigger(

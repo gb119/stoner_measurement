@@ -13,7 +13,12 @@ from stoner_measurement.instruments.dmm import DmmFunction
 from stoner_measurement.instruments.keithley import Keithley2000, Keithley2700
 from stoner_measurement.instruments.transport import GpibTransport
 from stoner_measurement.plugins.command.base import CommandPlugin
-from stoner_measurement.ui.widgets import FILTER_GPIB, SISpinBox, VisaResourceComboBox
+from stoner_measurement.ui.widgets import (
+    FILTER_GPIB,
+    SISpinBox,
+    TimeIntervalSpinBox,
+    VisaResourceComboBox,
+)
 
 DMM_DRIVERS = {"keithley_2000": Keithley2000, "keithley_2700": Keithley2700}
 DMM_CHANNELS = {
@@ -349,7 +354,8 @@ class ReadMultimeterCommand(CommandPlugin):
             add(label, name, control)
 
         def number(label: str, name: str, unit: str = "") -> None:
-            control = SISpinBox(value=getattr(self, name), suffix=unit, allow_expressions=True)
+            spin_type = TimeIntervalSpinBox if unit == "s" else SISpinBox
+            control = spin_type(value=getattr(self, name), suffix=unit, allow_expressions=True)
             control.setMinimum(_NUMERIC_SETTINGS[name][0])
             control.setMaximum(_NUMERIC_SETTINGS[name][1])
             control.valueChanged.connect(lambda value: setattr(self, name, value))

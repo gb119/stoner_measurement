@@ -4,7 +4,7 @@ import pytest
 
 from stoner_measurement.plugins import state_scan
 from stoner_measurement.plugins.base_plugin import BasePlugin
-from stoner_measurement.ui.widgets import SISpinBox
+from stoner_measurement.ui.widgets import TimeIntervalSpinBox
 
 SCAN_CLASSES = [
     getattr(state_scan, name) for name in state_scan.__all__ if name != "StateScanPlugin"
@@ -25,12 +25,14 @@ def test_shared_timeout_defaults_restore_and_controls(cls, qapp, managed_plugin_
     legacy.pop("settle_timeout_minutes")
     assert BasePlugin.from_json(legacy).settle_timeout == 60.0 * expected_minutes
     settings = dict(managed_plugin_config_tabs(plugin))["Settings"]
-    editors = settings.findChildren(SISpinBox, "scan_settle_timeout_minutes")
+    editors = settings.findChildren(TimeIntervalSpinBox, "scan_settle_timeout_minutes")
     assert len(editors) == 1
     editor = editors[0]
-    assert editor.value() == expected_minutes
-    editor.setValue(7.5)
+    assert editor.minutes == expected_minutes
+    editor.lineEdit().setText("450 seconds")
+    editor.editingFinished.emit()
     assert plugin.settle_timeout == 450.0
+    assert plugin.to_json()["settle_timeout_minutes"] == 7.5
     editor.setValue("scan.value + 1")
     restored = BasePlugin.from_json(plugin.to_json())
     assert restored.settle_timeout_minutes == "scan.value + 1"

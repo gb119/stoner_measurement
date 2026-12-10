@@ -776,6 +776,25 @@ class TestSweepGenerators:
         assert gen.segments == [(3.0, 0.5, True), (1.0, 0.25, False)]
         assert widget._table.rowCount() == 2
 
+    def test_multisegment_time_sweep_stores_intervals_in_seconds(self, managed_qt_widget):
+        gen = MultiSegmentRampSweepGenerator(
+            state_sweep=SweepTimePlugin(), segments=[(10.0, 1.0, True)]
+        )
+        widget = managed_qt_widget(gen.config_widget())
+        for editor, text in (
+            (widget._start_spin, "500 ms"),
+            (widget._table.cellWidget(0, 0), "2 min"),
+            (widget._poll_spin, "100 ms"),
+            (widget._start_timeout_spin, "1 min"),
+        ):
+            editor.lineEdit().setText(text)
+            editor.editingFinished.emit()
+
+        assert gen.start == 0.5
+        assert gen.segments == [(120.0, 1.0, True)]
+        assert gen.poll_seconds == 0.1
+        assert gen.start_timeout_seconds == 60.0
+
     def test_monitor_and_filter_estimated_duration_is_inf(self, qapp):
         import math
 

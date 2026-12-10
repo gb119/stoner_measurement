@@ -34,6 +34,7 @@ from stoner_measurement.plugins._network_analyser_support import (
 from stoner_measurement.ui.widgets import (
     FILTER_GPIB,
     SISpinBox,
+    TimeIntervalSpinBox,
     VisaResourceComboBox,
 )
 
@@ -282,7 +283,7 @@ def build_point_settings_widget(
     for trace_format, label in OUTPUT_FORMATS.items():
         output_format.addItem(label, trace_format)
     output_format.setCurrentIndex(output_format.findData(plugin._output_format))
-    timeout = SISpinBox(allow_expressions=True, suffix="s", value=plugin._timeout)
+    timeout = TimeIntervalSpinBox(allow_expressions=True, value=plugin._timeout)
     timeout.setMinimum(0.1)
     timeout.setMaximum(86_400.0)
     acquisition_form.addRow("IF bandwidth:", if_bandwidth)
