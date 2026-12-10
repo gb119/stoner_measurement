@@ -20,3 +20,4 @@ class PressurePublisher(QObject):
     engine_status_changed: pyqtSignal = pyqtSignal(PressureEngineStatus)
     connection_changed: pyqtSignal = pyqtSignal()
     poll_activity: pyqtSignal = pyqtSignal()
+    make_safe_unavailable: pyqtSignal = pyqtSignal(str)

@@ -8,7 +8,6 @@ import pytest
 from stoner_measurement.core.sequence_metadata import sequence_json_from_metadata, sequence_metadata
 from stoner_measurement.core.serializer import sequence_from_json, sequence_to_json
 from stoner_measurement.instruments.simulated import SimulatedTemperatureController
-from stoner_measurement.plugins.command.make_safe import MakeSafeCommand
 from stoner_measurement.plugins.command.set_temperature import SetTemperatureCommand
 from stoner_measurement.plugins.monitor.temperature_controller import TemperatureMonitorPlugin
 from stoner_measurement.plugins.state_scan.temperature_controller import (
@@ -115,10 +114,25 @@ def test_make_safe_attempts_peer_after_failure(rig, monkeypatch):
 
     monkeypatch.setattr(primary, "set_heater_range", fail)
     with pytest.raises(ExceptionGroup):
-        MakeSafeCommand._make_temperature_safe()
+        rig.make_safe()
+    assert not rig.is_safe
     assert secondary.get_heater_range(1) == 0
     assert secondary.get_loop_mode(1).value == "off"
     assert primary.get_loop_mode(1).value == "off"
+
+
+def test_secondary_setting_clears_shared_temperature_safe_state(rig):
+    rig.make_safe()
+    rig.read_controller_state()
+    assert rig.is_safe
+
+    rig.set_setpoint(LoopRef("secondary", 1), 275.0)
+    assert not rig.is_safe
+    rig.make_safe()
+    assert rig.is_safe
+
+    rig.controller("secondary").disconnect_instrument()
+    assert not rig.is_safe
 
 
 def test_all_sensors_with_secondary_only_does_not_require_primary(rig):

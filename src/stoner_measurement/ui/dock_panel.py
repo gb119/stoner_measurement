@@ -1147,7 +1147,7 @@ class DockPanel(QWidget):
         self._add_step_btn.clicked.connect(self._add_step)
         self._remove_step_btn.clicked.connect(self._remove_step)
         self._sequence_tree.delete_requested.connect(self._remove_step)
-        self._sequence_tree.itemSelectionChanged.connect(self._on_selection_changed)
+        self._sequence_tree.itemSelectionChanged.connect(self.refresh_selected_plugin)
         for signal in (
             self._sequence_tree.model().rowsInserted,
             self._sequence_tree.model().rowsRemoved,
@@ -1498,8 +1498,8 @@ class DockPanel(QWidget):
                 if idx >= 0:
                     self._sequence_tree.takeTopLevelItem(idx)
 
-    def _on_selection_changed(self) -> None:
-        """Emit :attr:`plugin_selected` when the sequence-step selection changes.
+    def refresh_selected_plugin(self) -> None:
+        """Emit :attr:`plugin_selected` for the current sequence-step selection.
 
         Emits the plugin instance when exactly one step is selected.  Emits
         ``None`` when the selection is empty or when more than one step is

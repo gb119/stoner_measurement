@@ -26,9 +26,12 @@ from qtpy.QtCore import QObject
 
 from stoner_measurement.core.controller_polling import (
     ControllerPoller,
+    ControllerSafeState,
     ControllerTimer,
     ControllerUpdates,
+    controller_setting,
     coordinated_read,
+    raise_for_controller_failure,
 )
 from stoner_measurement.instruments.addressing import (
     parse_ethernet_address,
@@ -78,6 +81,8 @@ _HISTORY_SIZE = 60
 
 #: Default polling interval in milliseconds.
 _DEFAULT_POLL_INTERVAL_MS = 1000
+_MAKE_SAFE_TIMEOUT_SECONDS = 300.0
+_MAKE_SAFE_POLL_INTERVAL_SECONDS = 0.5
 
 
 class SwitchHeaterNotReady(RuntimeError):
@@ -89,7 +94,7 @@ class SwitchHeaterNotReady(RuntimeError):
         self.driver = driver
 
 
-class MagnetControllerEngine(QObject):
+class MagnetControllerEngine(ControllerSafeState, QObject):
     """Singleton engine that mediates all communication with a magnet controller.
 
     The engine owns the hardware driver reference and a polling
@@ -279,6 +284,7 @@ class MagnetControllerEngine(QObject):
     # Public command API
     # ------------------------------------------------------------------
 
+    @controller_setting
     def connect_instrument(self, driver: MagnetController) -> None:
         """Connect to a magnet controller driver and start polling.
 
@@ -511,6 +517,7 @@ class MagnetControllerEngine(QObject):
         """
         return parse_ethernet_address(address)
 
+    @controller_setting
     def disconnect_instrument(self) -> None:
         """Stop polling and release the driver reference."""
         self._timer.stop()
@@ -569,6 +576,7 @@ class MagnetControllerEngine(QObject):
         return self._preferred_driver_name
 
     @preferred_driver_name.setter
+    @controller_setting
     def preferred_driver_name(self, value: str) -> None:
         self._preferred_driver_name = value
 
@@ -577,6 +585,7 @@ class MagnetControllerEngine(QObject):
         return self._preferred_transport_name
 
     @preferred_transport_name.setter
+    @controller_setting
     def preferred_transport_name(self, value: str) -> None:
         self._preferred_transport_name = value
 
@@ -585,6 +594,7 @@ class MagnetControllerEngine(QObject):
         return self._preferred_address
 
     @preferred_address.setter
+    @controller_setting
     def preferred_address(self, value: str) -> None:
         self._preferred_address = value
 
@@ -625,6 +635,7 @@ class MagnetControllerEngine(QObject):
     def save_configuration(self):
         return save_magnet_controller_config(self.configuration_dict())
 
+    @controller_setting
     def set_target_field(self, field: float) -> None:
         """Set the target magnetic field.
 
@@ -643,6 +654,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to set target field to %s T", field)
 
+    @controller_setting
     def set_target_current(self, current: float) -> None:
         """Set the target output current.
 
@@ -661,6 +673,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to set target current to %s A", current)
 
+    @controller_setting
     def set_ramp_rate_field(self, rate: float) -> None:
         """Set the field ramp rate.
 
@@ -677,6 +690,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to set field ramp rate to %s T/min", rate)
 
+    @controller_setting
     def set_ramp_rate_current(self, rate: float) -> None:
         """Set the current ramp rate.
 
@@ -693,6 +707,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to set current ramp rate to %s A/min", rate)
 
+    @controller_setting
     def set_magnet_constant(self, tesla_per_amp: float) -> None:
         """Set the magnet constant used for field/current conversion.
 
@@ -709,6 +724,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to set magnet constant to %s T/A", tesla_per_amp)
 
+    @controller_setting
     def set_limits(self, limits: MagnetLimits) -> None:
         """Set operating limits for the connected magnet supply.
 
@@ -730,6 +746,7 @@ class MagnetControllerEngine(QObject):
         """Return the configured compliance voltage in volts, when available."""
         return self._compliance_voltage
 
+    @controller_setting
     def set_compliance_voltage(self, voltage: float) -> None:
         """Cache and, when supported, apply the magnet compliance voltage."""
         value = float(voltage)
@@ -773,6 +790,7 @@ class MagnetControllerEngine(QObject):
             return False
         return True
 
+    @controller_setting
     def ramp_to_target(self) -> None:
         """Start ramping to the currently programmed target."""
         with self._engine_lock:
@@ -786,6 +804,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to start ramp to target")
 
+    @controller_setting
     def ramp_to_field(
         self,
         field: float,
@@ -829,6 +848,7 @@ class MagnetControllerEngine(QObject):
                     raise
                 logger.exception("Failed to ramp to field %s T", field)
 
+    @controller_setting
     def pause_ramp(self) -> None:
         """Pause an active ramp, holding the output at its current value."""
         with self._engine_lock:
@@ -839,6 +859,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to pause ramp")
 
+    @controller_setting
     def hold(self) -> None:
         """Hold the present output without changing field."""
         with self._engine_lock:
@@ -849,21 +870,68 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to hold present field/current")
 
+    @controller_setting
     def go_to_zero(self) -> None:
         """Ramp the supply output to zero using the controller zero action."""
         with self._engine_lock:
             if self._driver is None:
                 return
             try:
-                self._validate_ramp_allowed()
-                self._driver.go_to_zero()
-                self._target_field = 0.0
-                self._target_current = 0.0
-                self._zero_target_active = True
-                self._mark_target_pending()
+                self._start_zero_ramp(self._driver)
             except Exception:
                 logger.exception("Failed to go to zero")
 
+    def _start_zero_ramp(self, driver: MagnetController) -> None:
+        """Start a validated zero ramp and update the active target."""
+        self._validate_ramp_allowed()
+        driver.go_to_zero()
+        self._target_field = 0.0
+        self._target_current = 0.0
+        self._zero_target_active = True
+        self._mark_target_pending()
+
+    def make_safe(self) -> None:
+        """Ramp to zero and switch off the heater when fitted.
+
+        Skip a disconnected controller. Wait up to five minutes for zero
+        readback, using polling updates when available.
+
+        Raises:
+            RuntimeError: The controller fails or the zero target is superseded.
+            TimeoutError: The controller does not reach zero before the deadline.
+        """
+        with self._engine_lock:
+            driver = self._driver
+            if driver is None:
+                return
+            self._invalidate_safe_state()
+            settings_revision = self._settings_revision
+            self._start_zero_ramp(driver)
+
+        deadline = time.monotonic() + _MAKE_SAFE_TIMEOUT_SECONDS
+        read_fresh = True
+        while True:
+            with self._engine_lock:
+                if self._driver is not driver or not self._zero_target_active:
+                    raise RuntimeError("The magnet controller connection or zero target changed during Make Safe.")
+                if self._settings_revision != settings_revision:
+                    raise RuntimeError("Magnet controller settings changed during Make Safe.")
+                state = self.read_controller_state() if read_fresh else self.get_engine_state()
+                snapshot = state if state is not None else self.get_engine_state()
+                raise_for_controller_failure(snapshot, "Magnet controller during Make Safe")
+                if state is not None and state.at_target and state.reading is not None:
+                    if state.reading.heater_state is not HeaterState.NOT_FITTED:
+                        driver.heater_off()
+                    self._record_safe_completion()
+                    return
+                revision = self._state_updates.revision
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Timed out waiting for the magnet to ramp to zero.")
+            read_fresh = not self._state_updates.wait(revision, min(_MAKE_SAFE_POLL_INTERVAL_SECONDS, remaining))
+
+    @controller_setting
     def abort_ramp(self) -> None:
         """Abort an active ramp immediately."""
         with self._engine_lock:
@@ -874,6 +942,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to abort ramp")
 
+    @controller_setting
     def heater_on(self) -> None:
         """Energise the persistent switch heater."""
         with self._engine_lock:
@@ -885,6 +954,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to turn heater on")
 
+    @controller_setting
     def confirm_heater_on(self, driver: MagnetController) -> None:
         """Energise the switch heater after operator approval and track its opening delay."""
         with self._engine_lock:
@@ -931,6 +1001,7 @@ class MagnetControllerEngine(QObject):
             raise RuntimeError("Cannot proceed with switch heater activation. Check the magnet controller status.")
         return status
 
+    @controller_setting
     def heater_off(self) -> None:
         """De-energise the persistent switch heater."""
         with self._engine_lock:
@@ -941,6 +1012,7 @@ class MagnetControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to turn heater off")
 
+    @controller_setting
     def set_stability_config(self, config: MagnetStabilityConfig) -> None:
         """Replace the stability-evaluation configuration.
 
@@ -957,6 +1029,7 @@ class MagnetControllerEngine(QObject):
         """Return the active field stability configuration."""
         return self._stability_config
 
+    @controller_setting
     def set_poll_interval(self, ms: int) -> None:
         """Set the polling interval.
 
@@ -973,6 +1046,7 @@ class MagnetControllerEngine(QObject):
         """Polling rate in hertz; zero means automatic polling is disabled."""
         return self._polling_rate_hz
 
+    @controller_setting
     def set_polling_rate(self, rate_hz: float) -> None:
         """Set automatic polling from 0 to 10 Hz."""
         rate_hz = min(10.0, max(0.0, float(rate_hz)))
@@ -1017,6 +1091,8 @@ class MagnetControllerEngine(QObject):
             self._set_status(MagnetEngineStatus.POLLING)
             self._latest_state = state
             self._latest_state_time = time.monotonic()
+            if self.is_safe and not state.at_target:
+                self._invalidate_safe_state()
             self._handle_quench_state(state)
             self.publisher.reading_updated.emit(state.reading)
             self.publisher.state_updated.emit(state)
@@ -1443,6 +1519,8 @@ class MagnetControllerEngine(QObject):
                 New status to apply.
         """
         if status != self._status:
+            if status in {MagnetEngineStatus.ERROR, MagnetEngineStatus.DISCONNECTED, MagnetEngineStatus.STOPPED}:
+                self._invalidate_safe_state()
             self._status = status
             self._latest_state = replace(self._latest_state, engine_status=status)
             self.publisher.engine_status_changed.emit(status)

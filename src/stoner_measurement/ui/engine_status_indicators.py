@@ -5,13 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from enum import Enum
 
-from qtpy.QtCore import QTimer
+from qtpy.QtCore import QEvent, QTimer
 from qtpy.QtGui import QContextMenuEvent
 from qtpy.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QSizePolicy, QWidget
 
 from stoner_measurement.ui.theme import colour
 
 _BLINK_MS = 140
+_DOT_DIAMETER = 14
 
 
 class EngineActivityIndicator(QWidget):
@@ -23,10 +24,11 @@ class EngineActivityIndicator(QWidget):
         self._status_text = "disconnected"
         self._base_colour = colour("status_default")
         self._menu_builder: Callable[[], QMenu | None] | None = None
+        self._read_safe_state: Callable[[], bool] | None = None
 
         self._dot = QFrame(self)
         self._dot.setObjectName(f"{label.lower()}EngineActivityDot")
-        self._dot.setFixedSize(10, 10)
+        self._dot.setFixedSize(_DOT_DIAMETER, _DOT_DIAMETER)
 
         self._label = QLabel(label, self)
         self._label.setObjectName(f"{label.lower()}EngineActivityLabel")
@@ -55,12 +57,32 @@ class EngineActivityIndicator(QWidget):
         self._status_text = status_text
         self._base_colour = _colour_for_status(status_text)
         self._restore_dot_colour()
-        self.setToolTip(f"{self._label_text}: {status_text}")
+        self._update_tooltip(self._is_safe())
+
+    def set_safe_state_reader(self, read_safe_state: Callable[[], bool]) -> None:
+        """Read Make Safe completion when the engine publishes activity."""
+        self._read_safe_state = read_safe_state
+        self._update_tooltip(self._is_safe())
 
     def blink(self) -> None:
         """Briefly pulse the dot to show that a poll completed."""
-        self._set_dot_colour(colour("highlight"))
+        safe = self._is_safe()
+        self._update_tooltip(safe)
+        self._set_dot_colour(colour("status_safe_poll" if safe else "highlight"))
         self._blink_timer.start(_BLINK_MS)
+
+    def _is_safe(self) -> bool:
+        return self._read_safe_state is not None and self._read_safe_state()
+
+    def _update_tooltip(self, safe: bool) -> None:
+        suffix = " (Make Safe complete)" if safe else ""
+        self.setToolTip(f"{self._label_text}: {self._status_text}{suffix}")
+
+    def event(self, event: QEvent) -> bool:
+        """Refresh the status tooltip even when automatic polling is disabled."""
+        if event.type() == QEvent.Type.ToolTip:
+            self._update_tooltip(self._is_safe())
+        return super().event(event)
 
     def set_context_menu_builder(
         self, builder: Callable[[], QMenu | None] | None
@@ -88,7 +110,7 @@ class EngineActivityIndicator(QWidget):
             "QFrame { "
             f"background-color: {dot_colour}; "
             f"border: 1px solid {border}; "
-            "border-radius: 5px; "
+            f"border-radius: {_DOT_DIAMETER // 2}px; "
             "}"
         )
 

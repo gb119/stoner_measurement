@@ -4,6 +4,7 @@ import logging
 import threading
 import weakref
 from collections import deque
+from contextlib import nullcontext
 
 from qtpy.QtCore import QObject, Qt, Signal, Slot
 
@@ -43,6 +44,7 @@ class TemperatureTasks(QObject):
             owner: QObject whose lifetime limits delivery of the result.
             key: Logical operation key scoped to that owner.
             session: Controller session whose transaction lock protects work.
+                Use None for a service operation that manages both sessions.
             work: Callable receiving no arguments, run on the worker thread.
             done: GUI-thread callable receiving the successful return value.
             failed: GUI-thread callable receiving a raised exception.
@@ -60,7 +62,7 @@ class TemperatureTasks(QObject):
         if lifecycle:
             self._epochs[session] = self._epochs.get(session, 0) + 1
         epoch = self._epochs.get(session, 0)
-        driver = session.connected_driver
+        driver = session.connected_driver if session is not None else None
         identity = (id(driver), epoch, context)
         key = (id(owner), key)
         previous = self._latest.get(key)
@@ -94,10 +96,10 @@ class TemperatureTasks(QObject):
                 serial, session, epoch, driver, lifecycle, work = self._jobs.popleft()
             result, error = None, None
             try:
-                with session._engine_lock:
+                with session._engine_lock if session is not None else nullcontext():
                     if self._closed or epoch != self._epochs.get(session, 0):
                         continue
-                    if not lifecycle and session.connected_driver is not driver:
+                    if session is not None and not lifecycle and session.connected_driver is not driver:
                         continue
                     result = work()
             except BaseException as exc:
@@ -130,7 +132,7 @@ class TemperatureTasks(QObject):
             widget.thread()  # A Python wrapper can outlive its deleted Qt widget.
         except RuntimeError:
             return
-        if not lifecycle and session.connected_driver is not driver:
+        if session is not None and not lifecycle and session.connected_driver is not driver:
             return
         if error is None:
             try:

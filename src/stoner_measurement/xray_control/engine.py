@@ -522,6 +522,12 @@ class XrayControllerEngine(QObject):
     def save_configuration(self):
         return save_xray_controller_config(self.configuration_dict())
 
+    def make_safe(self) -> None:
+        """Report that X-ray shutdown is awaiting implementation."""
+        message = "X-ray Make Safe is awaiting implementation."
+        logger.warning(message)
+        self.publisher.make_safe_unavailable.emit(message)
+
     @pyqtSlot()
     def shutdown(self) -> None:
         if self._status is XrayEngineStatus.STOPPED:

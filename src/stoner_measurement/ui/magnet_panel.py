@@ -88,6 +88,7 @@ from stoner_measurement.ui.widgets import (
     set_address_widget_status,
     show_transport_widget,
 )
+from stoner_measurement.ui.widgets.make_safe_button import MakeSafeButton
 from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
@@ -281,7 +282,7 @@ class MagnetControlPanel(QWidget):
         """Build all UI sections and assemble the tab widget."""
         self._tabs = FontAwareTabWidget(self)
         self._tabs.addTab(self._build_connection_tab(), "Connection")
-        self._tabs.addTab(self._build_config_tab(), "Configuration")
+        self._tabs.addTab(self._build_control_tab(), "Control")
         self._stability_settings = MagnetStabilitySettingsWidget(self._engine.stability_config)
         self._stability_settings.apply_requested.connect(self._on_apply_stability)
         self._tabs.addTab(self._stability_settings, "Stability")
@@ -445,10 +446,10 @@ class MagnetControlPanel(QWidget):
         form.addRow("Port:", self._eth_port_spin)
         return w
 
-    # --- Configuration tab ---
+    # --- Control tab ---
 
-    def _build_config_tab(self) -> QWidget:
-        """Build the Configuration tab.
+    def _build_control_tab(self) -> QWidget:
+        """Build the Control tab.
 
         Returns:
             (QWidget):
@@ -457,6 +458,9 @@ class MagnetControlPanel(QWidget):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setSpacing(8)
+
+        self.make_safe_button = MakeSafeButton(self._engine, widget)
+        layout.addWidget(self.make_safe_button, alignment=Qt.AlignmentFlag.AlignRight)
 
         # Target field group.
         target_group = QGroupBox("Target Field")

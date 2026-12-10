@@ -449,7 +449,6 @@ def test_primary_itc503_apply_reaches_hardware(
 def test_primary_itc503_make_safe_uses_manual_off_sequence(rig):
     from stoner_measurement.instruments.oxford import OxfordITC503
     from stoner_measurement.instruments.transport import NullTransport
-    from stoner_measurement.plugins.command.make_safe import MakeSafeCommand
 
     transport = NullTransport(responses=[
         b"X0A3C3S00H1L0\r", b"A\r", b"G\r",
@@ -457,7 +456,7 @@ def test_primary_itc503_make_safe_uses_manual_off_sequence(rig):
     ])
     transport.open()
     rig._driver = OxfordITC503(transport=transport)
-    MakeSafeCommand._make_temperature_safe()
+    rig.make_safe()
     assert transport.write_log == [
         b"X\r", b"A1\r", b"G0.0\r", b"X\r", b"L0\r", b"A0\r", b"O0.0\r",
     ]

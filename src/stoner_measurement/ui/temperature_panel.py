@@ -95,6 +95,7 @@ from stoner_measurement.ui.widgets import (
     VisaResourceStatus,
     restore_connection_address,
 )
+from stoner_measurement.ui.widgets.make_safe_button import MakeSafeButton
 from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
@@ -468,7 +469,12 @@ class TemperatureControlPanel(TemperatureConnectionMixin, QWidget):
         self._control_tabs.addTab(wrapper, "Primary")
         self._control_tabs.addTab(secondary_scroll, "Secondary")
         self._control_tabs.setTabVisible(1, self._engine.controller_enabled("secondary"))
-        return self._control_tabs
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        self.make_safe_button = MakeSafeButton(self._engine, page, tasks=tasks_for(self._engine))
+        layout.addWidget(self.make_safe_button, alignment=Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(self._control_tabs)
+        return page
 
     # --- Stability tab ---
 

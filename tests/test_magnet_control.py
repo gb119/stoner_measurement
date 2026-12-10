@@ -19,7 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from stoner_measurement.instruments.magnet_controller import MagnetLimits
+from stoner_measurement.instruments.magnet_controller import HeaterState, MagnetLimits
 from stoner_measurement.magnet_control import engine as engine_module
 from stoner_measurement.magnet_control.engine import (
     MagnetControllerEngine,
@@ -1413,6 +1413,53 @@ class TestEnginePublisher:
         engine.shutdown()
 
 
+@pytest.mark.parametrize("outcome", ["zero", "timeout", "ramp_failed", "heater_not_fitted"])
+def test_make_safe_only_switches_off_a_fitted_heater_after_zero(qapp, monkeypatch, outcome):
+    from dataclasses import replace
+
+    engine = MagnetControllerEngine()
+    driver = _make_fake_driver(field=0.0, current=0.0)
+    start_status = driver.status
+    heater_state = HeaterState.NOT_FITTED if outcome == "heater_not_fitted" else HeaterState.ON
+    readings = [replace(start_status, field=1.0, current=10.0, heater_state=heater_state)]
+    monkeypatch.setattr(type(driver), "status", property(lambda _: readings[-1]))
+    zero = Mock(side_effect=ConnectionError("zero command failed") if outcome == "ramp_failed" else None)
+    heater_off = Mock()
+    monkeypatch.setattr(driver, "go_to_zero", zero)
+    monkeypatch.setattr(driver, "heater_off", heater_off)
+    engine.set_polling_rate(0)
+    engine.connect_instrument(driver)
+
+    def finish_ramp(_revision, _timeout):
+        heater_off.assert_not_called()
+        readings.append(replace(readings[-1], field=0.0, current=0.0))
+        return False
+
+    monkeypatch.setattr(engine._state_updates, "wait", finish_ramp)
+    try:
+        if outcome == "timeout":
+            monkeypatch.setattr(engine_module, "_MAKE_SAFE_TIMEOUT_SECONDS", 0.0)
+            with pytest.raises(TimeoutError, match="ramp to zero"):
+                engine.make_safe()
+        elif outcome == "ramp_failed":
+            with pytest.raises(ConnectionError, match="zero command failed"):
+                engine.make_safe()
+        else:
+            engine.make_safe()
+            assert engine.get_engine_state().at_target
+
+        zero.assert_called_once_with()
+        assert engine.is_safe is (outcome in {"zero", "heater_not_fitted"})
+        if outcome == "zero":
+            heater_off.assert_called_once_with()
+            engine.set_ramp_rate_current(0.5)
+            assert not engine.is_safe
+        else:
+            heater_off.assert_not_called()
+    finally:
+        engine.shutdown()
+
+
 # ---------------------------------------------------------------------------
 # MagnetControlPanel widget smoke tests
 # ---------------------------------------------------------------------------
@@ -1471,7 +1518,7 @@ class TestMagnetControlPanel:
         tabs = panel._tabs
         tab_titles = [tabs.tabText(i) for i in range(tabs.count())]
         assert "Connection" in tab_titles
-        assert "Configuration" in tab_titles
+        assert "Control" in tab_titles
         assert "Chart" in tab_titles
 
     def test_save_button_is_on_connection_tab(self, qapp):

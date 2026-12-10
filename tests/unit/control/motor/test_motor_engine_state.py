@@ -9,6 +9,49 @@ from stoner_measurement.instruments.simulated import SimulatedMotorController
 from stoner_measurement.motor_control.engine import MotorControllerEngine
 
 
+def test_make_safe_sends_motor_home_by_shortest_direction(qapp, monkeypatch):
+    engine = MotorControllerEngine()
+    engine.set_polling_rate(0)
+    driver = SimulatedMotorController()
+    engine.connect_instrument(driver)
+    monkeypatch.setattr(driver, "get_position", lambda: 42.0)
+    directions = []
+
+    def move_home(*, direction):
+        directions.append(direction)
+
+    monkeypatch.setattr(driver, "move_home", move_home)
+    try:
+        engine.make_safe()
+        assert directions == [MotorMoveDirection.COUNTERCLOCKWISE]
+        assert engine.get_engine_state().direction_mode == "shortest"
+    finally:
+        engine.shutdown()
+
+
+def test_make_safe_requires_home_readback_and_is_cleared_by_new_settings(qapp):
+    engine = MotorControllerEngine()
+    engine.set_polling_rate(0)
+    driver = SimulatedMotorController()
+    engine.connect_instrument(driver)
+    try:
+        engine.set_home(15.0)
+        driver._position = 42.0  # noqa: SLF001
+        engine.make_safe()
+        engine.read_controller_state()
+        assert not engine.is_safe
+
+        driver._position = 15.0  # noqa: SLF001
+        engine.read_controller_state()
+        assert engine.is_safe
+
+        engine.set_velocity(5.0)
+        engine.read_controller_state()
+        assert not engine.is_safe
+    finally:
+        engine.shutdown()
+
+
 @pytest.mark.parametrize("base_rate", [0.0, 2.5, 10.0])
 def test_motor_polling_boost_is_temporary_and_shared_by_nested_scopes(qapp, base_rate):
     engine = MotorControllerEngine()

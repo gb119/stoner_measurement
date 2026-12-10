@@ -18,3 +18,4 @@ class XrayPublisher(QObject):
     poll_activity: pyqtSignal = pyqtSignal()
     operation_failed: pyqtSignal = pyqtSignal(str)
     operation_finished: pyqtSignal = pyqtSignal()
+    make_safe_unavailable: pyqtSignal = pyqtSignal(str)

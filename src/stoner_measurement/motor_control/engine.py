@@ -16,8 +16,10 @@ from qtpy.QtCore import QObject
 
 from stoner_measurement.core.controller_polling import (
     ControllerPoller,
+    ControllerSafeState,
     ControllerTimer,
     ControllerUpdates,
+    controller_setting,
     coordinated_read,
 )
 from stoner_measurement.instruments.addressing import (
@@ -63,7 +65,7 @@ _DEFAULT_POLL_INTERVAL_MS = 250
 _MEASUREMENT_MIN_POLLING_RATE_HZ = 10.0
 
 
-class MotorControllerEngine(QObject):
+class MotorControllerEngine(ControllerSafeState, QObject):
     """Singleton engine that mediates all communication with a motor controller."""
 
     _singleton: MotorControllerEngine | None = None
@@ -186,6 +188,7 @@ class MotorControllerEngine(QObject):
         """The current operational status of the engine."""
         return self._status
 
+    @controller_setting
     def connect_instrument(self, driver: MotorController) -> None:
         """Connect to a motor controller driver and start polling."""
         with self._engine_lock:
@@ -303,6 +306,7 @@ class MotorControllerEngine(QObject):
             return LakeshoreProtocol()
         return ScpiProtocol()
 
+    @controller_setting
     def disconnect_instrument(self) -> None:
         """Stop polling and release the driver reference."""
         with self._engine_lock:
@@ -357,6 +361,7 @@ class MotorControllerEngine(QObject):
         return self._preferred_driver_name
 
     @preferred_driver_name.setter
+    @controller_setting
     def preferred_driver_name(self, value: str) -> None:
         """Set the preferred driver name to persist in configuration."""
         self._preferred_driver_name = value
@@ -367,6 +372,7 @@ class MotorControllerEngine(QObject):
         return self._preferred_transport_name
 
     @preferred_transport_name.setter
+    @controller_setting
     def preferred_transport_name(self, value: str) -> None:
         """Set the preferred transport name to persist in configuration."""
         self._preferred_transport_name = value
@@ -377,6 +383,7 @@ class MotorControllerEngine(QObject):
         return self._preferred_address
 
     @preferred_address.setter
+    @controller_setting
     def preferred_address(self, value: str) -> None:
         """Set the preferred address string to persist in configuration."""
         self._preferred_address = value
@@ -411,6 +418,7 @@ class MotorControllerEngine(QObject):
         """Persist the current engine configuration to the user config file."""
         return save_motor_controller_config(self.configuration_dict())
 
+    @controller_setting
     def set_velocity(self, velocity: float) -> None:
         """Apply a travel velocity to the connected controller, if any."""
         with self._engine_lock:
@@ -423,6 +431,7 @@ class MotorControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to set motor velocity to %s deg/s", velocity)
 
+    @controller_setting
     def set_acceleration(self, acceleration: float) -> None:
         """Apply a travel acceleration to the connected controller, if any."""
         with self._engine_lock:
@@ -435,6 +444,7 @@ class MotorControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to set motor acceleration to %s deg/s²", acceleration)
 
+    @controller_setting
     def move_to_angle(
         self,
         angle: float,
@@ -473,6 +483,7 @@ class MotorControllerEngine(QObject):
                 logger.exception("Failed to move motor to %s deg with direction %s", angle, direction.value)
                 raise
 
+    @controller_setting
     def set_home(self, angle: float = 0.0) -> None:
         """Set the current position reference as the motor home angle."""
         with self._engine_lock:
@@ -483,6 +494,7 @@ class MotorControllerEngine(QObject):
             except Exception:
                 logger.exception("Failed to set motor home to %s deg", angle)
 
+    @controller_setting
     def move_home(
         self,
         direction: MotorMoveDirection = MotorMoveDirection.CLOCKWISE,
@@ -492,31 +504,36 @@ class MotorControllerEngine(QObject):
             if self._driver is None:
                 return
             try:
-                current_angle = normalise_angle_to_soft_limit(
-                    self._driver.get_position(),
-                    self._soft_limit,
-                    reference_angle=self._target_angle,
-                )
-                plan = resolve_relative_motor_move(
-                    current_angle,
-                    0.0,
-                    direction,
-                    soft_limit=self._soft_limit,
-                    force=True,
-                )
-                self._driver.move_home(direction=plan.direction)
-                self._target_angle = 0.0
-                self._display_target_angle = 0.0
-                self._direction_mode = (
-                    MotorMoveDirection.SHORTEST
-                    if direction is MotorMoveDirection.TOWARDS_ZERO
-                    else direction
-                )
-                self._move_direction = plan.direction
-                self._mark_target_pending()
+                self._move_home(self._driver, direction)
             except Exception as exc:
                 logger.error(f"Failed to move motor home: {exc}")
 
+    def make_safe(self) -> None:
+        """Send the connected motor home by the shortest route and return."""
+        with self._engine_lock:
+            if self._driver is not None:
+                self._invalidate_safe_state()
+                self._move_home(self._driver, MotorMoveDirection.SHORTEST)
+                self._safe_home_revision = self._settings_revision
+
+    def _move_home(self, driver: MotorController, direction: MotorMoveDirection) -> None:
+        """Resolve the home move and update the target after sending it."""
+        current_angle = normalise_angle_to_soft_limit(
+            driver.get_position(), self._soft_limit, reference_angle=self._target_angle
+        )
+        plan = resolve_relative_motor_move(
+            current_angle, 0.0, direction, soft_limit=self._soft_limit, force=True
+        )
+        driver.move_home(direction=plan.direction)
+        self._target_angle = 0.0
+        self._display_target_angle = 0.0
+        self._direction_mode = (
+            MotorMoveDirection.SHORTEST if direction is MotorMoveDirection.TOWARDS_ZERO else direction
+        )
+        self._move_direction = plan.direction
+        self._mark_target_pending()
+
+    @controller_setting
     def set_stability_config(self, config: MotorStabilityConfig) -> None:
         """Replace the current at-target stability configuration."""
         self._stability_config = config
@@ -524,6 +541,7 @@ class MotorControllerEngine(QObject):
         self._unstable_since = None
         self._stable = False
 
+    @controller_setting
     def set_poll_interval(self, ms: int) -> None:
         """Set the polling interval in milliseconds."""
         with self._engine_lock:
@@ -546,6 +564,7 @@ class MotorControllerEngine(QObject):
             return max(_MEASUREMENT_MIN_POLLING_RATE_HZ, self._polling_rate_hz)
         return self._polling_rate_hz
 
+    @controller_setting
     def set_polling_rate(self, rate_hz: float) -> None:
         """Set the base automatic polling rate from 0 to 10 Hz."""
         rate_hz = min(10.0, max(0.0, float(rate_hz)))
@@ -607,10 +626,21 @@ class MotorControllerEngine(QObject):
             self._set_status(MotorEngineStatus.POLLING)
             self._latest_state = state
             self._latest_state_time = time.monotonic()
+            self._update_safe_home(state)
             self.publisher.reading_updated.emit(state.reading)
             self.publisher.state_updated.emit(state)
             self.publisher.poll_activity.emit()
         return state
+
+    _safe_home_revision: int | None = None
+
+    def _update_safe_home(self, state: MotorEngineState) -> None:
+        """Confirm Make Safe only once the requested home move has arrived."""
+        if state.at_target and self._safe_home_revision == self._settings_revision:
+            self._safe_home_revision = None
+            self._record_safe_completion()
+        elif self.is_safe and not state.at_target:
+            self._invalidate_safe_state()
 
     def get_engine_state(self) -> MotorEngineState:
         """Return the latest cached engine state snapshot."""
@@ -799,6 +829,8 @@ class MotorControllerEngine(QObject):
 
     def _set_status(self, status: MotorEngineStatus) -> None:
         if status != self._status:
+            if status in {MotorEngineStatus.ERROR, MotorEngineStatus.DISCONNECTED, MotorEngineStatus.STOPPED}:
+                self._invalidate_safe_state()
             self._status = status
             self._latest_state = replace(self._latest_state, engine_status=status)
             self.publisher.engine_status_changed.emit(status)

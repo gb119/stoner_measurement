@@ -42,6 +42,46 @@ def controller_action(action):
     return perform
 
 
+class ControllerSafeState:
+    """Track successful Make Safe completion until the next controller change."""
+
+    _settings_revision = 0
+    _safe_revision: int | None = None
+
+    @property
+    def is_safe(self) -> bool:
+        """Return whether Make Safe completed for the current settings."""
+        return self._safe_revision == self._settings_revision
+
+    def _invalidate_safe_state(self) -> None:
+        """Invalidate prior completion while holding the engine transaction lock."""
+        owner = self._safe_state_owner()
+        was_safe = owner.is_safe
+        self._settings_revision += 1
+        if was_safe:
+            owner.publisher.safe_state_changed.emit()
+
+    def _safe_state_owner(self) -> ControllerSafeState:
+        """Return the engine exposing this session's safe state."""
+        return self
+
+    def _record_safe_completion(self) -> None:
+        """Publish successful completion for the current settings revision."""
+        self._safe_revision = self._settings_revision
+        self.publisher.safe_state_changed.emit()
+
+
+def controller_setting(action):
+    """Serialize a controller write and invalidate any prior Make Safe completion."""
+
+    @wraps(action)
+    def perform(engine, *args, **kwargs):
+        engine._invalidate_safe_state()
+        return action(engine, *args, **kwargs)
+
+    return controller_action(perform)
+
+
 class ControllerPoller:
     """Run at most one scheduled hardware read off the GUI thread.
 

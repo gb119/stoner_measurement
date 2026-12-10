@@ -55,6 +55,7 @@ from stoner_measurement.ui.widgets import (
     set_address_widget_status,
     show_transport_widget,
 )
+from stoner_measurement.ui.widgets.make_safe_button import MakeSafeButton
 from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
@@ -355,6 +356,8 @@ class MotorControlPanel(QWidget):
         home_btn_row.addStretch()
         home_form.addRow("", home_btn_row)
         left_layout.addWidget(home_group)
+        self.make_safe_button = MakeSafeButton(self._engine, left_column)
+        left_layout.addWidget(self.make_safe_button, alignment=Qt.AlignmentFlag.AlignRight)
         left_layout.addStretch()
 
         self._dial = RoundDialWidget(right_column)

@@ -165,10 +165,11 @@ See :doc:`Temperature Control commands </_generated/sequence_commands/group-temp
 for target, scan, sweep and monitor settings. For controller-qualified Python
 calls and state inspection, see :ref:`temperature-console`.
 
-Make Safe attempts output shutdown on every advertised loop of both connected
+When **Temperature** is enabled in Preferences and selected in the **Make
+Safe** step, the step calls ``TemperatureControllerEngine.make_safe()``. This
+operation attempts output shutdown on every advertised loop of both connected
 controllers, including after a failure on the first. Stopping the temperature
-engine attempts to disconnect both. These operations report failures; they do
-not substitute a different target or claim successful writes after an I/O error.
+engine attempts to disconnect both. Both operations report controller failures.
 
 Configuration compatibility
 ---------------------------

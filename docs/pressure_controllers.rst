@@ -27,7 +27,7 @@ Disabling polling retains the connections and permits explicit reads.
 Channels, flow and monitoring
 -----------------------------
 
-**Monitor** shows the gauge channels and available channel controls, flow
+**Control** shows the gauge channels and available channel controls, flow
 setpoints and actual flow, plus any interlocks or remote controls advertised
 by the selected devices. A pressure read and a flow setpoint are different
 operations: choose the device and channel that own the required capability.

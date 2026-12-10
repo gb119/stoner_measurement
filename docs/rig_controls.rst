@@ -81,6 +81,23 @@ that engine and disconnects its owned devices. Use the ordinary Disconnect
 controls for routine session changes. Hiding a panel is solely a visibility
 operation.
 
+Make a controller safe
+----------------------
+
+Click **Make Safe** on the controller's **Control** tab or choose **Make Safe**
+from its **Engines** submenu. Both run the same action as the sequence command
+for that controller. The temperature action covers both connected sessions.
+The motor's safe indication starts once a poll confirms the home move is
+complete. The pressure and X-ray actions display implementation reminders.
+
+Choose **Engines → Make All Safe** to start the action for every controller
+enabled in **Preferences → Features**.
+
+After Make Safe completes, the controller's status-bar indicator pulses yellow
+on successful polls and its **Make Safe** button is greyed out. Changing an
+engine setting or its connection re-enables the button and restores the normal
+polling colour.
+
 Use controllers in a measurement
 --------------------------------
 

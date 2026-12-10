@@ -313,6 +313,7 @@ class MeasurementApp(QMainWindow):
         self._feature_ui = {
             "temperature": {
                 "action": self._act_show_temp_panel,
+                "make_safe_action": self._act_make_safe_temp,
                 "stop_action": self._act_stop_temp_engine,
                 "menu_action": self._temperature_menu.menuAction(),
                 "indicator": self._engine_activity_status.temperature_indicator,
@@ -320,6 +321,7 @@ class MeasurementApp(QMainWindow):
             },
             "magnetic_field": {
                 "action": self._act_show_magnet_panel,
+                "make_safe_action": self._act_make_safe_magnet,
                 "stop_action": self._act_stop_magnet_engine,
                 "menu_action": self._magnet_menu.menuAction(),
                 "indicator": self._engine_activity_status.magnet_indicator,
@@ -327,6 +329,7 @@ class MeasurementApp(QMainWindow):
             },
             "motor_position": {
                 "action": self._act_show_motor_panel,
+                "make_safe_action": self._act_make_safe_motor,
                 "stop_action": self._act_stop_motor_engine,
                 "menu_action": self._motor_menu.menuAction(),
                 "indicator": self._engine_activity_status.motor_indicator,
@@ -334,6 +337,7 @@ class MeasurementApp(QMainWindow):
             },
             "pressure": {
                 "action": self._act_show_pressure_panel,
+                "make_safe_action": self._act_make_safe_pressure,
                 "stop_action": self._act_stop_pressure_engine,
                 "menu_action": self._pressure_menu.menuAction(),
                 "indicator": self._engine_activity_status.pressure_indicator,
@@ -341,6 +345,7 @@ class MeasurementApp(QMainWindow):
             },
             "xray": {
                 "action": self._act_show_xray_panel,
+                "make_safe_action": self._act_make_safe_xray,
                 "stop_action": self._act_stop_xray_engine,
                 "menu_action": self._xray_menu.menuAction(),
                 "indicator": self._engine_activity_status.xray_indicator,
@@ -350,6 +355,13 @@ class MeasurementApp(QMainWindow):
 
     def _feature_enabled(self, feature: str) -> bool:
         return bool(self._app_config.get("features", {}).get(feature, True))
+
+    def _on_make_all_safe(self) -> None:
+        """Start Make Safe for each enabled controller with an available action."""
+        for feature, entry in self._feature_ui.items():
+            action = entry["make_safe_action"]
+            if self._feature_enabled(feature) and action.isEnabled():
+                action.trigger()
 
     def _plugin_is_visible(self, _ep_name: str, plugin: object) -> bool:
         required = getattr(plugin, "controller_features", frozenset())
@@ -394,14 +406,17 @@ class MeasurementApp(QMainWindow):
         temp_engine.publisher.engine_status_changed.connect(status.set_temperature_status)
         temp_engine.publisher.poll_activity.connect(status.blink_temperature)
         status.set_temperature_status(temp_engine.status)
+        status.temperature_indicator.set_safe_state_reader(lambda: temp_engine.is_safe)
 
         magnet_engine.publisher.engine_status_changed.connect(status.set_magnet_status)
         magnet_engine.publisher.poll_activity.connect(status.blink_magnet)
         status.set_magnet_status(magnet_engine.status)
+        status.magnet_indicator.set_safe_state_reader(lambda: magnet_engine.is_safe)
 
         motor_engine.publisher.engine_status_changed.connect(status.set_motor_status)
         motor_engine.publisher.poll_activity.connect(status.blink_motor)
         status.set_motor_status(motor_engine.status)
+        status.motor_indicator.set_safe_state_reader(lambda: motor_engine.is_safe)
 
         pressure_engine.publisher.engine_status_changed.connect(status.set_pressure_status)
         pressure_engine.publisher.poll_activity.connect(status.blink_pressure)
@@ -410,6 +425,10 @@ class MeasurementApp(QMainWindow):
         xray_engine.publisher.engine_status_changed.connect(status.set_xray_status)
         xray_engine.publisher.poll_activity.connect(status.blink_xray)
         status.set_xray_status(xray_engine.status)
+        for engine in (pressure_engine, xray_engine):
+            engine.publisher.make_safe_unavailable.connect(
+                self._show_make_safe_reminder, Qt.ConnectionType.QueuedConnection
+            )
 
         status.temperature_indicator.set_context_menu_builder(
             lambda: self._build_engine_indicator_menu(
@@ -533,6 +552,14 @@ class MeasurementApp(QMainWindow):
                 f"{engine_label} Disconnect",
                 f"Could not disconnect {engine_label.lower()}.\n\n{exc}",
             )
+
+    @pyqtSlot(str)
+    def _show_make_safe_reminder(self, message: str) -> None:
+        """Show the controller's reminder without delaying sequence cleanup."""
+        dialog = QMessageBox(QMessageBox.Icon.Warning, "Make Safe", message, QMessageBox.StandardButton.Ok, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setModal(False)
+        dialog.show()
 
     def _on_plugin_selected_for_config(self, plugin: object) -> None:
         """Sync sequence-step plugins into the engine namespace, then show config.
@@ -878,6 +905,8 @@ class MeasurementApp(QMainWindow):
         self._act_show_temp_panel.setStatusTip("Open the temperature controller panel")
         self._act_show_temp_panel.triggered.connect(self._on_show_temp_panel)
 
+        self._act_make_safe_temp = self._temp_panel.make_safe_button.action
+
         self._act_stop_temp_engine = QAction("Stop Temperature &Engine", self)
         self._act_stop_temp_engine.setStatusTip(
             "Stop the temperature controller engine and disconnect hardware"
@@ -888,6 +917,8 @@ class MeasurementApp(QMainWindow):
         self._act_show_magnet_panel.setStatusTip("Open the magnet controller panel")
         self._act_show_magnet_panel.triggered.connect(self._on_show_magnet_panel)
 
+        self._act_make_safe_magnet = self._magnet_panel.make_safe_button.action
+
         self._act_stop_magnet_engine = QAction("Stop Magnet &Engine", self)
         self._act_stop_magnet_engine.setStatusTip(
             "Stop the magnet controller engine and disconnect hardware"
@@ -897,6 +928,8 @@ class MeasurementApp(QMainWindow):
         self._act_show_motor_panel = QAction(make_motor_icon(), "Show &Motor Control", self)
         self._act_show_motor_panel.setStatusTip("Open the motor controller panel")
         self._act_show_motor_panel.triggered.connect(self._on_show_motor_panel)
+
+        self._act_make_safe_motor = self._motor_panel.make_safe_button.action
 
         self._act_stop_motor_engine = QAction("Stop Motor &Engine", self)
         self._act_stop_motor_engine.setStatusTip(
@@ -910,6 +943,8 @@ class MeasurementApp(QMainWindow):
         self._act_show_pressure_panel.setStatusTip("Open the pressure controller panel")
         self._act_show_pressure_panel.triggered.connect(self._on_show_pressure_panel)
 
+        self._act_make_safe_pressure = self._pressure_panel.make_safe_button.action
+
         self._act_stop_pressure_engine = QAction("Stop Pressure &Engine", self)
         self._act_stop_pressure_engine.setStatusTip(
             "Stop the pressure controller engine and disconnect hardware"
@@ -920,11 +955,17 @@ class MeasurementApp(QMainWindow):
         self._act_show_xray_panel.setStatusTip("Open the X-ray diffractometer panel")
         self._act_show_xray_panel.triggered.connect(self._on_show_xray_panel)
 
+        self._act_make_safe_xray = self._xray_panel.make_safe_button.action
+
         self._act_stop_xray_engine = QAction("Stop X-ray &Engine", self)
         self._act_stop_xray_engine.setStatusTip(
             "Stop the X-ray controller engine and disconnect hardware"
         )
         self._act_stop_xray_engine.triggered.connect(self._on_stop_xray_engine)
+
+        self._act_make_all_safe = QAction("Make All Safe", self)
+        self._act_make_all_safe.setStatusTip("Run Make Safe for every controller enabled in Preferences")
+        self._act_make_all_safe.triggered.connect(self._on_make_all_safe)
 
         self._act_user_guide = QAction("&User Guide", self)
         self._act_user_guide.setShortcut(QKeySequence("F1"))
@@ -994,29 +1035,36 @@ class MeasurementApp(QMainWindow):
 
         # Engines menu (contains per-engine submenus)
         self._engines_menu = menu_bar.addMenu("&Engines")
+        self._engines_menu.addAction(self._act_make_all_safe)
+        self._engines_menu.addSeparator()
 
         self._temperature_menu = self._engines_menu.addMenu(make_temperature_icon(), "&Temperature")
         self._temperature_menu.addAction(self._act_show_temp_panel)
+        self._temperature_menu.addAction(self._act_make_safe_temp)
         self._temperature_menu.addSeparator()
         self._temperature_menu.addAction(self._act_stop_temp_engine)
 
         self._magnet_menu = self._engines_menu.addMenu(make_magnet_icon(), "&Magnet")
         self._magnet_menu.addAction(self._act_show_magnet_panel)
+        self._magnet_menu.addAction(self._act_make_safe_magnet)
         self._magnet_menu.addSeparator()
         self._magnet_menu.addAction(self._act_stop_magnet_engine)
 
         self._motor_menu = self._engines_menu.addMenu(make_motor_icon(), "&Motor")
         self._motor_menu.addAction(self._act_show_motor_panel)
+        self._motor_menu.addAction(self._act_make_safe_motor)
         self._motor_menu.addSeparator()
         self._motor_menu.addAction(self._act_stop_motor_engine)
 
         self._pressure_menu = self._engines_menu.addMenu(make_pressure_icon(), "&Pressure")
         self._pressure_menu.addAction(self._act_show_pressure_panel)
+        self._pressure_menu.addAction(self._act_make_safe_pressure)
         self._pressure_menu.addSeparator()
         self._pressure_menu.addAction(self._act_stop_pressure_engine)
 
         self._xray_menu = self._engines_menu.addMenu(make_xray_icon(), "&X-ray")
         self._xray_menu.addAction(self._act_show_xray_panel)
+        self._xray_menu.addAction(self._act_make_safe_xray)
         self._xray_menu.addSeparator()
         self._xray_menu.addAction(self._act_stop_xray_engine)
         # Help menu
@@ -2371,6 +2419,7 @@ class MeasurementApp(QMainWindow):
         if accepted:
             self._app_config = load_app_config()
             self._apply_app_config()
+            self._main_window.dock_panel.refresh_selected_plugin()
             new_theme = theme_setting(config=self._app_config)
             specialist_font_changed = (
                 editor_font_size_setting(config=self._app_config) != previous_editor_font_size

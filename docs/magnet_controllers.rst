@@ -14,7 +14,7 @@ connect. **Save Settings to YAML** preserves the rig's connection settings.
 The status-bar **Magnet** indicator can subsequently connect using those saved
 settings without opening the panel.
 
-**Configuration** contains the magnet constant, limits, compliance and ramp
+**Control** contains the magnet constant, limits, compliance and ramp
 settings supported by the selected driver, alongside live controls.
 Check the magnet constant and field/current conversion for the actual magnet
 before applying a target. Field, current, ramp and persistent-switch options

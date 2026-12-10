@@ -31,6 +31,7 @@ from stoner_measurement.ui.font_aware_tabs import FontAwareTabWidget
 from stoner_measurement.ui.theme import colour, value_display_frame_stylesheet
 from stoner_measurement.ui.value_watch import seven_segment_font_family
 from stoner_measurement.ui.widgets import StatusLineEdit, VisaResourceStatus
+from stoner_measurement.ui.widgets.make_safe_button import MakeSafeButton
 from stoner_measurement.ui.window_activation import show_window_in_front
 from stoner_measurement.xray_control import (
     XrayControllerEngine,
@@ -360,6 +361,8 @@ class XrayControlPanel(QWidget):
         page = QWidget(self)
         outer = QHBoxLayout(page)
         left = QVBoxLayout()
+        self.make_safe_button = MakeSafeButton(self._engine, page)
+        left.addWidget(self.make_safe_button, alignment=Qt.AlignmentFlag.AlignRight)
 
         readings = QGroupBox("Live snapshot", page)
         reading_grid = QGridLayout(readings)

@@ -63,3 +63,4 @@ class MagnetPublisher(QObject):
     engine_status_changed: pyqtSignal = pyqtSignal(MagnetEngineStatus)
     connection_changed: pyqtSignal = pyqtSignal()
     poll_activity: pyqtSignal = pyqtSignal()
+    safe_state_changed: pyqtSignal = pyqtSignal()

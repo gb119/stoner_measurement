@@ -2,17 +2,170 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
+from threading import Thread, get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QDialog
+from qtpy.QtWidgets import QDialog, QFrame, QLabel, QMessageBox
 
 from stoner_measurement import app as app_module
+from stoner_measurement.instruments.simulated import (
+    SimulatedMotorController,
+    SimulatedTemperatureController,
+)
+from stoner_measurement.plugins.command import make_safe as make_safe_module
 from stoner_measurement.ui.main_window import MainWindow
+from stoner_measurement.ui.theme import colour
+from stoner_measurement.ui.widgets.make_safe_button import MakeSafeButton
 
 
 class TestMainWindow:
+    def test_make_all_safe_dispatches_only_enabled_controllers(self, managed_measurement_app, monkeypatch, qtbot):
+        app = managed_measurement_app()
+        operations = {}
+        for feature, panel in (
+            ("temperature", app._temp_panel),
+            ("magnetic_field", app._magnet_panel),
+            ("motor_position", app._motor_panel),
+            ("pressure", app._pressure_panel),
+            ("xray", app._xray_panel),
+        ):
+            operations[feature] = Mock()
+            monkeypatch.setattr(panel._engine, "make_safe", operations[feature])
+
+        action = next(action for action in app._engines_menu.actions() if action.text() == "Make All Safe")
+        for enabled in ({"temperature", "motor_position"}, set(operations)):
+            app._app_config["features"] = {feature: feature in enabled for feature in operations}
+            app._apply_app_config()
+            action.trigger()
+
+            for feature, operation in operations.items():
+                if feature in enabled:
+                    child_action = app._feature_ui[feature]["make_safe_action"]
+                    qtbot.waitUntil(child_action.isEnabled)
+                    operation.assert_called_once_with()
+                else:
+                    operation.assert_not_called()
+                operation.reset_mock()
+
+    def test_controller_buttons_and_engine_menu_actions_share_make_safe(self, managed_measurement_app, monkeypatch, qtbot):
+        app = managed_measurement_app()
+        gui_thread = get_ident()
+        for panel, menu in (
+            (app._temp_panel, app._temperature_menu),
+            (app._magnet_panel, app._magnet_menu),
+            (app._motor_panel, app._motor_menu),
+            (app._pressure_panel, app._pressure_menu),
+            (app._xray_panel, app._xray_menu),
+        ):
+            tabs = panel._tabs
+            control = next(tabs.widget(i) for i in range(tabs.count()) if tabs.tabText(i) == "Control")
+            button = control.findChild(MakeSafeButton, "makeSafeButton")
+            assert button is not None
+            assert colour("make_safe_button") in button.styleSheet()
+            action = next(action for action in menu.actions() if action.text() == "Make Safe")
+
+            worker_threads = []
+            monkeypatch.setattr(panel._engine, "make_safe", lambda: worker_threads.append(get_ident()))
+            for activate in (button.click, action.trigger):
+                activate()
+                assert not button.isEnabled()
+                assert not action.isEnabled()
+                qtbot.waitUntil(button.isEnabled)
+            assert len(worker_threads) == 2
+            assert all(worker != gui_thread for worker in worker_threads)
+
+    def test_motor_indicator_pulses_yellow_after_make_safe_and_resets(self, managed_measurement_app, qtbot):
+        app = managed_measurement_app()
+        panel = app._motor_panel
+        engine = panel._engine
+        engine.set_polling_rate(0)
+        engine.connect_instrument(SimulatedMotorController())
+        panel.make_safe_button.click()
+        qtbot.waitUntil(panel.make_safe_button.isEnabled)
+        engine.read_controller_state()
+        qtbot.waitUntil(lambda: not panel.make_safe_button.isEnabled())
+
+        indicator = app._engine_activity_status.motor_indicator
+        dot = indicator.findChild(QFrame, "motorEngineActivityDot")
+        assert colour("status_safe_poll") in dot.styleSheet()
+        assert "Make Safe complete" in indicator.toolTip()
+
+        engine.set_acceleration(5.0)
+        qtbot.waitUntil(panel.make_safe_button.isEnabled)
+        engine.read_controller_state()
+        assert colour("highlight") in dot.styleSheet()
+        assert "Make Safe complete" not in indicator.toolTip()
+
+    def test_temperature_button_tracks_safe_state_without_polling(self, managed_measurement_app, qtbot):
+        panel = managed_measurement_app()._temp_panel
+        engine = panel._engine
+        engine.set_polling_rate(0)
+        engine.connect_instrument(SimulatedTemperatureController())
+        engine.connect_instrument(SimulatedTemperatureController(), controller_id="secondary")
+        button = panel.make_safe_button
+
+        button.action.trigger()
+        qtbot.waitUntil(lambda: engine.is_safe and button.action.isEnabled())
+        assert not button.isEnabled()
+        assert button.toolTip() == "Make Safe complete"
+
+        engine.controller("secondary").set_setpoint(1, 275.0)
+        qtbot.waitUntil(button.isEnabled)
+        assert not engine.is_safe
+
+    def test_saving_preferences_refreshes_selected_make_safe_step(self, managed_measurement_app, monkeypatch):
+        app = managed_measurement_app()
+        app_config = deepcopy(app._app_config)
+        app_config["features"]["magnetic_field"] = True
+        monkeypatch.setattr(app_module, "load_app_config", lambda: app_config)
+        monkeypatch.setattr(make_safe_module, "load_app_config", lambda: app_config)
+        monkeypatch.setattr(QMessageBox, "information", Mock())
+        dialog = SimpleNamespace(exec=lambda: QDialog.DialogCode.Accepted, toolbar_saved=False,
+                                 plugin_catalogue_saved=False)
+        monkeypatch.setattr(app_module, "SettingsDialog", lambda **_kwargs: dialog)
+
+        command = make_safe_module.MakeSafeCommand()
+        dock = app._main_window.dock_panel
+        dock.load_sequence([command])
+        tree = dock._sequence_tree
+        tree.setCurrentItem(tree.topLevelItem(0))
+        tabs = app._main_window.config_panel.tabs
+        general = tabs.widget(0)
+        magnet_label = next(label for label in general.findChildren(QLabel) if label.text() == "Magnet:")
+        assert not magnet_label.isHidden()
+
+        app_config["features"]["magnetic_field"] = False
+        app._on_settings()
+
+        assert tabs.widget(0) is general
+        assert magnet_label.isHidden()
+        assert command.magnet
+
+    def test_make_safe_placeholders_show_reminders_from_worker(self, managed_measurement_app, qtbot):
+        app = managed_measurement_app()
+
+        def run_placeholders():
+            app._pressure_panel._engine.make_safe()
+            app._xray_panel._engine.make_safe()
+
+        worker = Thread(target=run_placeholders)
+        worker.start()
+        qtbot.waitUntil(lambda: not worker.is_alive())
+        worker.join()
+
+        def reminders():
+            return [box for box in app.findChildren(QMessageBox) if box.windowTitle() == "Make Safe"]
+
+        qtbot.waitUntil(lambda: len(reminders()) == 2)
+        assert {box.text().split(" Make Safe")[0] for box in reminders()} == {"Pressure/power", "X-ray"}
+        for dialog in reminders():
+            assert not dialog.isModal()
+            assert dialog.isVisible()
+            dialog.close()
+
     def test_toolbar_activates_open_and_minimised_windows(
         self, managed_measurement_app, monkeypatch, qapp, qtbot
     ):

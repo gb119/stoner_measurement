@@ -53,6 +53,7 @@ from stoner_measurement.ui.widgets import (
     set_address_widget_status,
     show_transport_widget,
 )
+from stoner_measurement.ui.widgets.make_safe_button import MakeSafeButton
 from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
@@ -145,7 +146,7 @@ class PressureControlPanel(QWidget):
     def _build_ui(self) -> None:
         self._tabs = FontAwareTabWidget(self)
         self._tabs.addTab(self._build_connection_tab(), "Connection")
-        self._tabs.addTab(self._build_monitor_tab(), "Monitor")
+        self._tabs.addTab(self._build_control_tab(), "Control")
         self._tabs.addTab(self._build_chart_tab(), "Chart")
 
         root = QVBoxLayout(self)
@@ -363,7 +364,7 @@ class PressureControlPanel(QWidget):
         form.addRow("Port:", self._mfc_eth_port_spin)
         return widget
 
-    def _build_monitor_tab(self) -> QWidget:
+    def _build_control_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
 
@@ -422,6 +423,8 @@ class PressureControlPanel(QWidget):
         self._btn_read_state.clicked.connect(self._on_read_state)
         button_row.addWidget(self._btn_read_state)
         button_row.addStretch()
+        self.make_safe_button = MakeSafeButton(self._engine, widget)
+        button_row.addWidget(self.make_safe_button)
         layout.addLayout(button_row)
         return widget
 

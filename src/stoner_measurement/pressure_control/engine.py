@@ -525,6 +525,12 @@ class PressureControllerEngine(QObject):
             mfc_driver_name=self._connected_mfc_driver_name,
         )
 
+    def make_safe(self) -> None:
+        """Report that pressure/power shutdown is awaiting implementation."""
+        message = "Pressure/power Make Safe is awaiting implementation."
+        logger.warning(message)
+        self.publisher.make_safe_unavailable.emit(message)
+
     @pyqtSlot()
     def shutdown(self) -> None:
         """Stop polling, disconnect controllers, and release the singleton."""

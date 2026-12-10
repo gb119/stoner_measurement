@@ -62,3 +62,4 @@ class TemperaturePublisher(QObject):
     engine_status_changed: pyqtSignal = pyqtSignal(EngineStatus)
     connection_changed: pyqtSignal = pyqtSignal()
     poll_activity: pyqtSignal = pyqtSignal()
+    safe_state_changed: pyqtSignal = pyqtSignal()

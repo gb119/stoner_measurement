@@ -39,9 +39,11 @@ class TemperatureServiceMixin:
     def set_controller_enabled(self, slot, enabled):
         """Enable a slot, or disconnect it before disabling it."""
         session = self.controller(slot)
-        if not enabled:
-            session.disconnect_instrument()
-        self._enabled[slot] = bool(enabled)
+        with session._engine_lock:
+            session._invalidate_safe_state()
+            if not enabled:
+                session.disconnect_instrument()
+            self._enabled[slot] = bool(enabled)
         self.publisher.connection_changed.emit()
 
     def controller_enabled(self, slot):

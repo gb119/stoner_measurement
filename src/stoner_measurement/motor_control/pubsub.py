@@ -20,3 +20,4 @@ class MotorPublisher(QObject):
     engine_status_changed: pyqtSignal = pyqtSignal(MotorEngineStatus)
     connection_changed: pyqtSignal = pyqtSignal()
     poll_activity: pyqtSignal = pyqtSignal()
+    safe_state_changed: pyqtSignal = pyqtSignal()

@@ -5,12 +5,12 @@ from types import SimpleNamespace
 import pytest
 
 from stoner_measurement.core.controller_polling import raise_for_controller_failure
+from stoner_measurement.magnet_control.engine import MagnetControllerEngine
 from stoner_measurement.plugins.command import (
     SetFieldCommand,
     SetPositionCommand,
     SetTemperatureCommand,
 )
-from stoner_measurement.plugins.command.make_safe import MakeSafeCommand
 from stoner_measurement.plugins.command.pressure_set_flow import PressureSetFlowCommand
 from stoner_measurement.plugins.state_scan import (
     MagnetControllerScanPlugin,
@@ -90,15 +90,16 @@ def test_failed_connection_clears_previous_command_outputs(monkeypatch, qapp):
 
 def test_make_safe_failure_never_switches_heater_off(monkeypatch, qapp):
     heater_calls = []
-    engine = SimpleNamespace(
-        connected_driver=object(), go_to_zero=lambda: None,
-        read_controller_state=lambda: None,
-        get_engine_state=lambda: SimpleNamespace(engine_status="error", at_target=True),
-        heater_off=lambda: heater_calls.append(True),
-    )
-    monkeypatch.setattr("stoner_measurement.plugins.command.make_safe.MagnetControllerEngine.instance", lambda: engine)
-    with pytest.raises(RuntimeError, match="is error"):
-        MakeSafeCommand()._make_magnet_safe()
+    engine = MagnetControllerEngine()
+    driver = SimpleNamespace(status=SimpleNamespace(heater_state="on"), go_to_zero=lambda: None,
+                             heater_off=lambda: heater_calls.append(True))
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "_driver", driver)
+        patch.setattr(engine, "read_controller_state", lambda: None)
+        patch.setattr(engine, "get_engine_state", lambda: SimpleNamespace(engine_status="error", at_target=True))
+        with pytest.raises(RuntimeError, match="is error"):
+            engine.make_safe()
+    engine.shutdown()
     assert not heater_calls
 
 

@@ -18,6 +18,7 @@ import math
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -28,8 +29,10 @@ from qtpy.QtCore import QObject
 
 from stoner_measurement.core.controller_polling import (
     ControllerPoller,
+    ControllerSafeState,
     ControllerTimer,
     ControllerUpdates,
+    controller_setting,
 )
 from stoner_measurement.instruments.addressing import (
     parse_ethernet_address,
@@ -80,7 +83,7 @@ _HISTORY_SIZE = 60
 _DEFAULT_POLL_INTERVAL_MS = 1000
 
 
-class _ControllerSession(QObject):
+class _ControllerSession(ControllerSafeState, QObject):
     """Singleton engine that mediates all communication with a temperature controller.
 
     The engine owns the hardware driver reference and a polling :class:`~PyQt6.QtCore.QTimer`
@@ -236,6 +239,7 @@ class _ControllerSession(QObject):
     # Public command API
     # ------------------------------------------------------------------
 
+    @controller_setting
     def connect_instrument(self, driver) -> None:
         """Connect to a temperature controller driver and start polling.
 
@@ -478,6 +482,7 @@ class _ControllerSession(QObject):
         """
         return parse_ethernet_address(address)
 
+    @controller_setting
     def disconnect_instrument(self) -> None:
         """Stop polling and release the driver reference."""
         self._timer.stop()
@@ -537,6 +542,7 @@ class _ControllerSession(QObject):
         return self._preferred_driver_name
 
     @preferred_driver_name.setter
+    @controller_setting
     def preferred_driver_name(self, value: str) -> None:
         self._preferred_driver_name = value
 
@@ -546,6 +552,7 @@ class _ControllerSession(QObject):
         return self._preferred_transport_name
 
     @preferred_transport_name.setter
+    @controller_setting
     def preferred_transport_name(self, value: str) -> None:
         self._preferred_transport_name = value
 
@@ -555,6 +562,7 @@ class _ControllerSession(QObject):
         return self._preferred_address
 
     @preferred_address.setter
+    @controller_setting
     def preferred_address(self, value: str) -> None:
         self._preferred_address = value
 
@@ -616,6 +624,7 @@ class _ControllerSession(QObject):
         """
         service = getattr(self, "_service", self)
         with service._engine_lock, self._engine_lock:
+            self._invalidate_safe_state()
             previous = self.get_itc503_temperature_scales()
             previous_config = self._itc503_calibration
             self._driver.configure_temperature_scales(scales)
@@ -629,6 +638,7 @@ class _ControllerSession(QObject):
             self._target_setpoints.clear()
             self._invalidate_state()
 
+    @controller_setting
     def set_setpoint(self, loop: int, value: float) -> None:
         """Set the temperature setpoint for *loop*.
 
@@ -650,6 +660,39 @@ class _ControllerSession(QObject):
                 logger.exception("Failed to set setpoint for loop %d", loop)
                 raise
 
+    def _safe_state_owner(self) -> ControllerSafeState:
+        """Publish secondary-session changes through the shared temperature engine."""
+        return getattr(self, "_service", None) or self
+
+    def _make_session_safe(self, slot: str) -> list[Exception]:
+        """Attempt the supported shutdown operations on one connected session."""
+        failures = []
+        with self._engine_lock:
+            if self._driver is None:
+                return failures
+            caps = self._driver.get_capabilities()
+            actions: list[tuple[Callable[..., None], tuple]] = []
+            for loop in caps.loop_numbers:
+                # On the ITC503, selecting OFF switches to manual before
+                # zeroing the heater. An earlier output write can be rejected.
+                if caps.has_manual_heater_output and caps.has_heater_range:
+                    actions.append((self.set_manual_heater_output, (loop, 0.0)))
+                if caps.has_heater_range and (caps.heater_range_loops is None or loop in caps.heater_range_loops):
+                    actions.append((self.set_heater_range, (loop, 0)))
+            if caps.has_gas_auto_mode:
+                actions.append((self.set_gas_auto, (False,)))
+            if caps.has_cryogen_control:
+                actions.append((self.set_needle_valve, (0.0,)))
+            actions.extend((self.set_loop_mode, (loop, ControlMode.OFF)) for loop in caps.loop_numbers)
+            for action, args in actions:
+                try:
+                    action(*args)
+                except Exception as error:
+                    error.add_note(f"Temperature controller: {slot}; operation: {action.__name__}")
+                    failures.append(error)
+        return failures
+
+    @controller_setting
     def set_heater_range(self, loop: int, range_: int) -> None:
         """Set the heater range index for *loop*.
 
@@ -670,6 +713,7 @@ class _ControllerSession(QObject):
                 logger.exception("Failed to set heater range for loop %d", loop)
                 raise
 
+    @controller_setting
     def set_pid(self, loop: int, p: float, i: float, d: float) -> None:
         """Set the PID parameters for *loop*.
 
@@ -694,6 +738,7 @@ class _ControllerSession(QObject):
                 logger.exception("Failed to set PID for loop %d", loop)
                 raise
 
+    @controller_setting
     def set_ramp(self, loop: int, rate: float, enabled: bool) -> None:
         """Configure setpoint ramping for *loop*.
 
@@ -717,6 +762,7 @@ class _ControllerSession(QObject):
                 logger.exception("Failed to set ramp for loop %d", loop)
                 raise
 
+    @controller_setting
     def set_loop_mode(self, loop: int, mode) -> None:
         """Set the control mode for *loop*.
 
@@ -769,6 +815,7 @@ class _ControllerSession(QObject):
                 logger.exception("Failed to read needle valve position")
             return None
 
+    @controller_setting
     def set_needle_valve(self, position: float) -> None:
         """Set the cryogen gas-flow (needle valve) position.
 
@@ -790,6 +837,7 @@ class _ControllerSession(QObject):
                 logger.exception("Failed to set needle valve position")
                 raise
 
+    @controller_setting
     def set_gas_auto(self, auto: bool) -> None:
         """Enable or disable automatic gas-flow control on the connected instrument.
 
@@ -821,6 +869,7 @@ class _ControllerSession(QObject):
         if channel not in allowed:
             raise ValueError(f"Channel {channel!r} is not available to loop {loop}.")
 
+    @controller_setting
     def set_input_channel(self, loop: int, channel: str) -> None:
         """Assign a sensor channel as the input for control *loop*.
 
@@ -840,6 +889,7 @@ class _ControllerSession(QObject):
                 logger.exception("Failed to set input channel for loop %d", loop)
                 raise
 
+    @controller_setting
     def set_all_loop_settings(  # pylint: disable=too-many-arguments
         self,
         loop: int,
@@ -940,6 +990,7 @@ class _ControllerSession(QObject):
             logger.exception("Failed to set ramp for loop %d", loop)
             raise
 
+    @controller_setting
     def set_manual_heater_output(self, loop: int, output: float) -> None:
         """Set the manual heater output for open-loop control of *loop*.
 
@@ -1024,6 +1075,7 @@ class _ControllerSession(QObject):
                     logger.exception("Failed to read zone %d for loop %d", i, loop)
             return entries
 
+    @controller_setting
     def set_zone_table(self, loop: int, entries: list[ZoneEntry]) -> None:
         """Write a complete zone table for control *loop*.
 
@@ -1092,6 +1144,7 @@ class _ControllerSession(QObject):
                 logger.exception("Failed to read input channel settings for channel %s", channel)
                 return None
 
+    @controller_setting
     def set_input_channel_settings(self, channel: str, settings: InputChannelSettings) -> None:
         """Apply input configuration settings to sensor *channel*.
 
@@ -1248,6 +1301,11 @@ class _ControllerSession(QObject):
         if service is not None:
             service.set_stability_config(config)
             return
+        self._apply_stability_config(config)
+
+    @controller_setting
+    def _apply_stability_config(self, config: StabilityConfig) -> None:
+        """Update the stability table and clear derived loop tracking."""
         self._stability_config = config
         # Reset stability tracking so the new parameters take effect cleanly.
         self._at_setpoint_since.clear()
@@ -1268,6 +1326,7 @@ class _ControllerSession(QObject):
         """Return the active stability-evaluation configuration."""
         return self._stability_config
 
+    @controller_setting
     def set_poll_interval(self, ms: int) -> None:
         """Set the polling interval.
 
@@ -1284,6 +1343,7 @@ class _ControllerSession(QObject):
         """Polling rate in hertz; zero means automatic polling is disabled."""
         return self._polling_rate_hz
 
+    @controller_setting
     def set_polling_rate(self, rate_hz: float) -> None:
         """Set automatic polling from 0 to 10 Hz."""
         rate_hz = min(10.0, max(0.0, float(rate_hz)))
@@ -1729,6 +1789,8 @@ class _ControllerSession(QObject):
                 New status to apply.
         """
         if status != self._status:
+            if status in {EngineStatus.ERROR, EngineStatus.DISCONNECTED, EngineStatus.STOPPED}:
+                self._invalidate_safe_state()
             self._status = status
             self._latest_state = replace(self._latest_state, engine_status=status)
             self.publisher.engine_status_changed.emit(status)
@@ -1747,6 +1809,46 @@ class TemperatureControllerEngine(TemperatureServiceMixin, _ControllerSession):
     for settings and operations scoped to that instrument. Plugins borrow these
     sessions; only the service owns their lifecycle.
     """
+
+    _safe_session_revisions: tuple[int, ...] | None = None
+
+    @property
+    def is_safe(self) -> bool:
+        """Return whether Make Safe completed for the current controller sessions."""
+        return self._safe_session_revisions is not None and self._safe_session_revisions == tuple(
+            session._settings_revision for session in self.controllers.values()
+        )
+
+    def make_safe(self) -> None:
+        """Shut down supported outputs on both connected temperature controllers.
+
+        Heater, gas, and loop operations are attempted even if a preceding
+        operation fails. Disconnected sessions are skipped.
+
+        Raises:
+            ExceptionGroup: One or more controller operations failed.
+        """
+        was_safe = self.is_safe
+        self._safe_session_revisions = None
+        if was_safe:
+            self.publisher.safe_state_changed.emit()
+        failures = []
+        revisions = []
+        connected = False
+        for slot, session in self.controllers.items():
+            try:
+                with session._engine_lock:
+                    connected = connected or session.connected_driver is not None
+                    failures.extend(session._make_session_safe(slot))
+                    revisions.append(session._settings_revision)
+            except Exception as error:
+                error.add_note(f"Temperature controller: {slot}")
+                failures.append(error)
+        if failures:
+            raise ExceptionGroup("Could not make every temperature controller safe", failures)
+        if connected:
+            self._safe_session_revisions = tuple(revisions)
+            self.publisher.safe_state_changed.emit()
 
     def __init__(self, parent=None):
         config = normalise_configuration(load_temperature_controller_config())
