@@ -18,7 +18,12 @@ from stoner_measurement.plugins.command import (
     SkipCollectionCommand,
 )
 from stoner_measurement.plugins.command.base import CommandPlugin
-from stoner_measurement.plugins.state_scan import CounterPlugin, MotorControllerScanPlugin
+from stoner_measurement.plugins.state_scan import (
+    CounterPlugin,
+    MotorControllerScanPlugin,
+    TemperatureControllerScanPlugin,
+)
+from stoner_measurement.plugins.state_scan import base as scan_base
 from stoner_measurement.plugins.state_sweep import MotorControllerSweepPlugin, StateSweepPlugin
 from stoner_measurement.plugins.state_sweep import base as sweep_base
 from stoner_measurement.plugins.trace import DummyPlugin
@@ -135,8 +140,8 @@ def test_motor_polling_boost_is_scoped_to_measurement(
 
 
 def _axis(engine, kind):
-    if kind == "scan":
-        axis = CounterPlugin()
+    if kind in {"scan", "temperature_scan"}:
+        axis = TemperatureControllerScanPlugin() if kind == "temperature_scan" else CounterPlugin()
         axis.scan_generator = ListScanGenerator(stages=[(0.0, False), (1.0, True), (2.0, True)])
     else:
         axis = _Sweep()
@@ -208,6 +213,41 @@ def test_state_scan_readback_is_captured_before_children(state_case, monkeypatch
     assert captures == [0.0, 1.0, 2.0]
     assert observed == [(value, value + offset, value + offset) for value in captures]
     assert axis.readback == 2.0 + offset
+
+
+@pytest.mark.parametrize("kind", ["temperature_scan"])
+@pytest.mark.parametrize("path", ["direct", "generated"])
+@pytest.mark.parametrize("skip_unstable", [False, True])
+def test_temperature_scan_stability_timeout_policy(state_case, monkeypatch, path, skip_unstable):
+    axis, _, execute = state_case
+    axis.skip_unstable_points = skip_unstable
+    axis.settle_timeout_minutes = 0.1
+    controller = SimpleNamespace(
+        connected_driver=None,
+        get_engine_state=lambda: SimpleNamespace(engine_status="polling"),
+        set_ramp=lambda *_args: None,
+    )
+    monkeypatch.setattr(axis, "_engine", lambda: controller)
+    monkeypatch.setattr(axis, "_ensure_connected", lambda: controller)
+    targets = []
+    monkeypatch.setattr(axis, "set_state", targets.append)
+    monkeypatch.setattr(axis, "is_at_target", lambda: axis.value != 1.0)
+    monkeypatch.setattr(axis, "get_state", lambda: axis.value - 0.1)
+    times = iter([0.0, 10.0, 20.0, 30.0])
+    monkeypatch.setattr(scan_base, "time", SimpleNamespace(monotonic=lambda: next(times)))
+
+    observed = []
+
+    def child():
+        observed.append((axis.value, axis.timed_out))
+
+    assert not execute(path, child)
+    assert targets == [0.0, 1.0, 2.0]
+    expected = [(0.0, False), (2.0, False)]
+    if not skip_unstable:
+        expected.insert(1, (1.0, True))
+    assert observed == expected
+    assert axis.data.x.tolist() == ([2.0] if skip_unstable else [1.0, 2.0])
 
 
 @pytest.mark.parametrize("kind", ["sweep"])

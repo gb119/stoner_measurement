@@ -309,9 +309,9 @@ class StateScanPlugin(StatePlugin):
             Available to child steps. Defaults to :attr:`value` when the scan
             has no separate readback.
         settle_timeout_minutes (float | str):
-            Maximum wait at each target before running child steps anyway,
-            in minutes or as an expression evaluated at each point. Defaults
-            to one minute; magnet and temperature scans default to 20 minutes.
+            Maximum wait for stability at each target, in minutes or as an
+            expression evaluated at each point. The default is one minute.
+            Magnet and temperature scans default to 20 minutes.
             The Settings tab provides the shared Stability timeout editor.
         timed_out (bool):
             Whether the latest target wait expired before settling.
@@ -568,18 +568,22 @@ class StateScanPlugin(StatePlugin):
         timeout_spin.setOpts(bounds=(0.1, 1.0e6), decimals=3, step=1.0, suffix="min")
         timeout_spin.setValue(self.settle_timeout_minutes)
         timeout_spin.setToolTip(
-            "Maximum time to reach the target and settle before running child steps anyway. "
+            "Maximum time to reach the target and settle. "
             "Numbers are minutes; expressions are evaluated at each scan point."
         )
         timeout_spin.sigValueChanged.connect(
             lambda spin: setattr(self, "settle_timeout_minutes", spin.value())
         )
         timeout_form.addRow("Stability timeout:", timeout_spin)
+        self._add_scan_settings_rows(timeout_form)
         settings_layout.addLayout(timeout_form)
         if plugin_settings is not None:
             settings_layout.addWidget(plugin_settings, 0, Qt.AlignmentFlag.AlignTop)
         settings_layout.addStretch()
         return settings_widget
+
+    def _add_scan_settings_rows(self, _form: QFormLayout) -> None:
+        """Allow subclasses to add controls beside the stability timeout."""
 
     def _plugin_config_tabs(self) -> QWidget | None:
         """Return the settings widget for the *Settings* tab, or ``None``.
@@ -641,7 +645,8 @@ class StateScanPlugin(StatePlugin):
                     self.clear_data()
                 for self.ix, self.value, self.meas_flag, self.stage in self.scan_points():
                     with self.point_hook_scope():
-                        self._ramp_to_scan_point()
+                        if self._ramp_to_scan_point() is False:
+                            continue
                         for sub_step in sub_steps:
                             sub_step()
         finally:
@@ -699,8 +704,9 @@ class StateScanPlugin(StatePlugin):
 
         Validates *value* against :attr:`limits`, calls :meth:`set_state`, then
         polls :meth:`is_at_target`.  :attr:`state_changed` is emitted at each
-        poll; :attr:`state_reached` on success; :attr:`state_error` on timeout
-        or an out-of-range target.
+        poll and :attr:`state_reached` on success. Out-of-range targets and
+        timeouts emit :attr:`state_error`. With timeout skipping enabled,
+        a timeout is logged as a warning.
 
         Args:
             value (float):
@@ -764,9 +770,7 @@ class StateScanPlugin(StatePlugin):
             if time.monotonic() > deadline:
                 self.timed_out = True
                 self._readback = reading
-                self.state_error.emit(
-                    f"Timeout after {timeout}s waiting for state to reach {value}"
-                )
+                self._report_stability_timeout(value, timeout)
                 return
             interval = min(poll_interval, max(0.0, deadline - time.monotonic()))
             thread = getattr(self.sequence_engine, "_thread", None)
@@ -784,13 +788,34 @@ class StateScanPlugin(StatePlugin):
         self._readback = self.get_state()
         self.state_reached.emit(self.readback)
 
-    def _ramp_to_scan_point(self) -> None:
-        """Ramp and publish the point readback before running any child steps."""
+    def _should_skip_unstable_point(self) -> bool:
+        """Return whether the current point should be skipped after a timeout."""
+        return False
+
+    def _report_stability_timeout(self, value: float, timeout: float) -> None:
+        """Report a timed-out ramp according to the point's skip policy."""
+        if self._should_skip_unstable_point():
+            self.log.warning(
+                "%s skipped setpoint %g %s after %g s without stability",
+                self.instance_name,
+                value,
+                self.units,
+                timeout,
+            )
+        else:
+            self.state_error.emit(f"Timeout after {timeout}s waiting for state to reach {value}")
+
+    def _ramp_to_scan_point(self) -> bool:
+        """Ramp, publish the readback and return whether to run the point's steps."""
         self._readback = None
         self.ramp_to(float(self.value))
+        if self._should_skip_unstable_point():
+            self.meas_flag = False
+            return False
         if self._readback is None:
             # A custom ramp may bypass the base class's final reading.
             self._readback = self.get_state()
+        return True
 
     # ------------------------------------------------------------------
     # Code generation
@@ -859,7 +884,8 @@ class StateScanPlugin(StatePlugin):
             ),
             f"{loop_prefix}with {var_name}.point_hook_scope():",
             f"{point_prefix}wait_for_plot_ready()",
-            f"{point_prefix}{var_name}._ramp_to_scan_point()",
+            f"{point_prefix}if {var_name}._ramp_to_scan_point() is False:",
+            f"{point_prefix}    continue",
             (
                 f'{point_prefix}log.debug("%s: %.4g %s", '
                 f"{self.state_name!r}, {var_name}.readback, {self.units!r})"

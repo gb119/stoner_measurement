@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from qtpy.QtWidgets import QCheckBox
 
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.state_scan import TemperatureControllerScanPlugin
@@ -62,6 +63,22 @@ def test_temperature_scan_settings_expose_stability_timeout(qapp, managed_plugin
     assert plugin.settle_timeout_minutes == "temperature_controller.value / 10"
 
 
+def test_temperature_scan_skip_unstable_points_setting(qapp, managed_plugin_config_tabs):
+    legacy = TemperatureControllerScanPlugin().to_json()
+    assert legacy.pop("skip_unstable_points") is False
+    plugin = BasePlugin.from_json(legacy)
+    settings = dict(managed_plugin_config_tabs(plugin))["Settings"]
+    checkbox = settings.findChild(QCheckBox, "scan_skip_unstable_points")
+
+    assert checkbox is not None
+    assert not checkbox.isChecked()
+    checkbox.setChecked(True)
+    restored = BasePlugin.from_json(plugin.to_json())
+    assert restored.skip_unstable_points is True
+    restored_settings = dict(managed_plugin_config_tabs(restored))["Settings"]
+    assert restored_settings.findChild(QCheckBox, "scan_skip_unstable_points").isChecked()
+
+
 def test_temperature_scan_records_timeout(monkeypatch, qapp):
     plugin = TemperatureControllerScanPlugin()
     controller = SimpleNamespace(
@@ -85,6 +102,20 @@ def test_temperature_scan_records_timeout(monkeypatch, qapp):
     assert plugin.reported_values()["temperature_controller:Timed Out"] == (
         "temperature_controller.timed_out"
     )
+
+
+def test_temperature_scan_skip_unstable_points_propagates_controller_failure(monkeypatch, qapp):
+    plugin = TemperatureControllerScanPlugin()
+    plugin.skip_unstable_points = True
+    controller = SimpleNamespace(
+        connected_driver=None,
+        get_engine_state=lambda: TemperatureEngineState(engine_status=EngineStatus.ERROR),
+    )
+    monkeypatch.setattr(plugin, "_engine", lambda: controller)
+    monkeypatch.setattr(plugin, "set_state", lambda _value: None)
+
+    with pytest.raises(RuntimeError, match="is error"):
+        plugin.ramp_to(5.0)
 
 
 def test_temperature_scan_resets_timeout_on_next_operation(monkeypatch, qapp):

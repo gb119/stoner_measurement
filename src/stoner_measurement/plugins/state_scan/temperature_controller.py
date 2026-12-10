@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from qtpy.QtWidgets import QCheckBox, QFormLayout
+
 from stoner_measurement.plugins.state._temperature_controller_plugin import (
     TemperatureControllerPluginMixin,
 )
@@ -22,10 +24,13 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
     reports that the selected control loop is stable.
 
     **Settings** selects **Control loop**, **Stability timeout** in minutes
-    (a number or per-point expression), and **Reported sensors** (blank means
-    all known sensors). **Scan** defines temperatures in kelvin and **Data**
-    selects collected outputs and column roles. On stability timeout the scan
-    continues with its timed-out flag set; it does not assert stability.
+    (a number or per-point expression), **Skip unstable points**, and
+    **Reported sensors** (blank means all known sensors). **Scan** defines
+    temperatures in kelvin and **Data** selects collected outputs and column
+    roles. The scan sets ``timed_out`` when the stability wait expires. By
+    default the child steps still run. Enable **Skip unstable points** to
+    bypass the child steps and data collection for that set-point and try the
+    next one.
 
     The loop selector labels Primary and Secondary explicitly. Secondary is
     optional and disabled by default in the controller panel. A saved unavailable
@@ -42,6 +47,8 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
             each set-point, as a number or runtime expression in minutes.
             Expressions are reevaluated at each point and may refer to the
             current target through :attr:`value`. Defaults to ``20.0``.
+        skip_unstable_points (bool):
+            Skip set-points that reach the stability timeout. Defaults to False.
         timed_out (bool):
             Whether the most recent set-point wait reached its stability
             timeout.
@@ -84,6 +91,7 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
 
             temperature_controller_scan.control_loop = 2
             temperature_controller_scan.settle_timeout_minutes = 30.0
+            temperature_controller_scan.skip_unstable_points = True
             temperature_controller_scan.timed_out
     """
 
@@ -92,6 +100,7 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._init_temperature_controller_plugin()
+        self.skip_unstable_points: bool = False
 
     @property
     def name(self) -> str:
@@ -108,8 +117,26 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
     def to_json(self) -> dict[str, object]:
         data = super().to_json()
         data.update(self._temperature_settings_to_json())
+        data["skip_unstable_points"] = self.skip_unstable_points
         return data
 
     def _restore_from_json(self, data: dict[str, object]) -> None:
         super()._restore_from_json(data)
         self._restore_temperature_settings(data)
+        self.skip_unstable_points = data.get("skip_unstable_points") is True
+
+    def _should_skip_unstable_point(self) -> bool:
+        """Apply the configured skip policy to the current point's timeout."""
+        return self.timed_out and self.skip_unstable_points
+
+    def _add_scan_settings_rows(self, _form: QFormLayout) -> None:
+        """Expose the policy for set-points that reach the stability timeout."""
+        skip_check = QCheckBox("Skip unstable points")
+        skip_check.setObjectName("scan_skip_unstable_points")
+        skip_check.setChecked(self.skip_unstable_points)
+        skip_check.setToolTip(
+            "If the stability timeout expires, skip the child steps and data collection "
+            "for this setpoint and try the next one."
+        )
+        skip_check.toggled.connect(lambda checked: setattr(self, "skip_unstable_points", checked))
+        _form.addRow(skip_check)
