@@ -331,6 +331,14 @@ class BaseTransport(ABC):
         a hardware flush operation is meaningful.
         """
 
+    def recover_query_timeout(self) -> bool:
+        """Restore framing after a query times out, if supported.
+
+        Return true only after discarding any partial request or stale reply
+        so another query can be sent safely. Callers hold the resource lock.
+        """
+        return False
+
     def read_status_byte(self) -> int | None:
         """Return the instrument status byte via an out-of-band mechanism.
 

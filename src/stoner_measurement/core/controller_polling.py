@@ -5,9 +5,15 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from functools import wraps
 
 from qtpy.QtCore import Qt, QThread, QTimer, Signal, Slot
+
+from stoner_measurement.instruments.base_instrument import BaseInstrument
+from stoner_measurement.instruments.errors import InstrumentTimeoutError
+from stoner_measurement.instruments.lock_registry import get_instrument_lock
+from stoner_measurement.instruments.transport.base import BaseTransport
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +46,31 @@ def controller_action(action):
             return action(engine, *args, **kwargs)
 
     return perform
+
+
+def retry_controller_read[ReadResult](driver, read: Callable[[], ReadResult]) -> ReadResult:
+    """Repeat read-only acquisition once after the instrument restores communications.
+
+    Call under the engine lock. The resource lock keeps other users of the
+    instrument out of the failed exchange, recovery and retry. A second timeout
+    still fails the acquisition, even when its pending response can be cleared.
+    """
+    transport = getattr(driver, "transport", None)
+    if not isinstance(transport, BaseTransport):
+        return read()
+    recover = driver.recover_query_timeout if isinstance(driver, BaseInstrument) else transport.recover_query_timeout
+    with get_instrument_lock(transport.lock_key):
+        try:
+            return read()
+        except InstrumentTimeoutError as exc:
+            if not recover():
+                raise
+            logger.warning("Retrying controller read on %s after communication timeout: %s", transport.transport_address, exc)
+        try:
+            return read()
+        except InstrumentTimeoutError:
+            transport.recover_query_timeout()
+            raise
 
 
 class ControllerSafeState:

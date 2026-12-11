@@ -752,6 +752,26 @@ class BaseInstrument(ABC):
             finally:
                 self.auto_check_errors = auto_check_errors
         
+    def recover_query_timeout(self) -> bool:
+        """Reset communications and confirm the instrument can take another query.
+
+        Return false when the transport cannot safely restore framing. Drivers
+        can supply a read-only check after the transport reset. Hardware settings
+        and outstanding actions are left alone.
+        """
+        with self._lock:
+            if not self.transport.recover_query_timeout():
+                return False
+            try:
+                self._confirm_communications_recovered()
+            except Exception:
+                self.transport.recover_query_timeout()
+                raise
+            return True
+
+    def _confirm_communications_recovered(self) -> None:
+        """Verify framing with a read-only exchange when the instrument needs one."""
+
     def clear(self):
         """Send the IEEE 488.2 ``*CLS`` command."""
         self.write("*CLS")

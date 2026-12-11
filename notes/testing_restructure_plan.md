@@ -2328,3 +2328,26 @@ enough evidence to remove distinct branch, error-path, or lifecycle contracts.
 - Focused validation: 44 command/controller failure tests passed and Ruff passed.
 - Full local validation: 4,482 tests passed, 2 skipped on Python 3.14.7/PyQt5;
   git diff --check passed. CI verification follows the corrective commit.
+
+## 2026-12-11: Controller read timeouts during sweeps
+
+- Added `tests/integration/sequence/test_controller_read_retry.py` for direct
+  GPIB query recovery during magnet and temperature sweeps. The tests cover a
+  timed-out reply, a silently dropped query, and a reported send timeout. They
+  check fresh samples, subsequent script execution, and failure after a second
+  timeout. No tests were moved.
+- The simulated VISA resources retain the timed-out response until addressed
+  Device Clear. The IPS120-10 handbook (§§7.6.5 and 7.6.10) and ITC503 handbook
+  (§§8.6.5 and 8.6.10) describe buffer clearing and serial polling after a
+  timeout. IPS120-10 §7.6.1 also specifies reading a response before sending
+  the next command. The retry allows one GPIB poll interval after Device Clear
+  before sending again.
+- The IPS120 and ITC503 drivers send one read-only `X` probe after the reset and
+  discard other replies until a complete model-specific status response is read.
+  Tests cover delayed and malformed probe replies, the probe read limit, and
+  the base driver's reset without a probe. Physical recovery during a running
+  sweep still needs verification.
+  [IPS120-10 handbook](https://www.jlab.org/div_dept/physics_division/dsg/technical_documentation/HDice/Manuals_and_Specifications/Oxford%20IPS120-10.pdf#page=33) ·
+  [IPS120-10 X command](https://www.jlab.org/div_dept/physics_division/dsg/technical_documentation/HDice/Manuals_and_Specifications/Oxford%20IPS120-10.pdf#page=39) ·
+  [ITC503 handbook](https://web.ece.ucsb.edu/oewiki/images/3/35/ITC503.pdf#page=39) ·
+  [ITC503 X command](https://groups.spa.umn.edu/zudovlab/manuals/cryogenics/ITC503.pdf#page=45)

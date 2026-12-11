@@ -32,12 +32,14 @@ from stoner_measurement.core.controller_polling import (
     controller_setting,
     coordinated_read,
     raise_for_controller_failure,
+    retry_controller_read,
 )
 from stoner_measurement.instruments.addressing import (
     parse_ethernet_address,
     parse_serial_address,
 )
 from stoner_measurement.instruments.driver_manager import InstrumentDriverManager
+from stoner_measurement.instruments.errors import InstrumentTimeoutError
 from stoner_measurement.instruments.magnet_controller import (
     HeaterState,
     MagnetController,
@@ -996,7 +998,7 @@ class MagnetControllerEngine(ControllerSafeState, QObject):
 
     def _read_heater_status(self, driver: MagnetController) -> MagnetStatus:
         self._check_heater_connection(driver)
-        status = driver.status
+        status = retry_controller_read(driver, lambda: driver.status)
         if status.state in {MagnetState.FAULT, MagnetState.QUENCH, MagnetState.UNKNOWN}:
             raise RuntimeError("Cannot proceed with switch heater activation. Check the magnet controller status.")
         return status
@@ -1073,7 +1075,7 @@ class MagnetControllerEngine(ControllerSafeState, QObject):
             if self._driver is None:
                 return None
             try:
-                state = self._build_state()
+                state = retry_controller_read(self._driver, self._build_state)
             except Exception as exc:
                 logger.exception("MagnetControllerEngine: read-state error (%s): %s", type(exc).__name__, exc)
                 self._is_at_target = False
@@ -1339,12 +1341,14 @@ class MagnetControllerEngine(ControllerSafeState, QObject):
         )
 
     def _read_driver_float_attr(self, attr_name: str, fallback: float | None) -> float | None:
-        """Read a float-like driver attribute, falling back quietly on errors."""
+        """Read an optional driver attribute, propagating communication timeouts."""
         driver = self._driver
         if driver is None:
             return fallback
         try:
             value = getattr(driver, attr_name)
+        except InstrumentTimeoutError:
+            raise
         except Exception:
             logger.debug("Failed to read magnet driver attribute %s", attr_name, exc_info=True)
             return fallback
@@ -1422,7 +1426,8 @@ class MagnetControllerEngine(ControllerSafeState, QObject):
 
     def _validate_ramp_allowed(self, *, require_heater_on: bool = False) -> None:
         """Raise if a field change should be blocked for heater-safety reasons."""
-        status = self._driver.status
+        driver = self._driver
+        status = retry_controller_read(driver, lambda: driver.status)
         heater = self._effective_heater_state(status) if require_heater_on else status.heater_state
         heater_state = getattr(heater, "value", str(heater)).lower()
         if heater_state in {"warming", "cooling"}:

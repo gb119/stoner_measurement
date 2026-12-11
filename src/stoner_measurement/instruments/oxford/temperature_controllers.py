@@ -17,7 +17,7 @@ from stoner_measurement.instruments.oxford.mercury_itc import (
     OxfordMercuryTemperatureController as OxfordMercuryTemperatureController,
 )
 from stoner_measurement.instruments.protocol.base import BaseProtocol
-from stoner_measurement.instruments.protocol.oxford import OxfordProtocol
+from stoner_measurement.instruments.protocol.oxford import OxfordProtocol, confirm_oxford_status
 from stoner_measurement.instruments.temperature_controller import (
     ControllerCapabilities,
     ControlMode,
@@ -42,6 +42,7 @@ _MODE_TO_CODE = {
 }
 _CODE_TO_MODE = {value: key for key, value in _MODE_TO_CODE.items()}
 _STATUS_TOKEN_REGEX = re.compile(r"([A-Za-z])(\d+)")
+_ITC503_STATUS_REPLY = re.compile(r"0A[0-7]C[0-3]S(?:[0-2]?[0-9]|3[0-2])H[1-3]L[01]")
 _ITC503_TEMPERATURE_RESOLUTION_K = 0.001
 
 
@@ -359,6 +360,10 @@ class OxfordITC503(_OxfordTemperatureControllerBase):
         )
         self._temperature_scales: dict[str, dict | None] = {}
         self._channel_temperature_maps: dict[str, tuple[Callable, Callable]] = {}
+
+    def _confirm_communications_recovered(self) -> None:
+        """Consume replies through a complete ITC503 Examine Status response."""
+        confirm_oxford_status(self.transport, self.protocol, _ITC503_STATUS_REPLY)
 
     def configure_temperature_scales(self, scales: Mapping[str, dict | None]) -> None:
         """Replace per-channel software scales atomically without hardware writes.
@@ -846,13 +851,11 @@ class OxfordITC503(_OxfordTemperatureControllerBase):
                 Mapping from token letters to their parsed integer values.
         """
         status_reply = self.query("X").strip()
-        if re.fullmatch(r"0A[0-7]C[0-3]S\d{1,2}H[1-3]L[01]", status_reply) is None:
+        if _ITC503_STATUS_REPLY.fullmatch(status_reply) is None:
             raise ValueError(f"OxfordITC503: invalid X status response {status_reply!r}.")
         status_tokens: dict[str, int] = {}
         for letter, value in _STATUS_TOKEN_REGEX.findall(status_reply):
             status_tokens[letter.upper()] = int(value)
-        if status_tokens["S"] > 32:
-            raise ValueError(f"OxfordITC503: invalid X status response {status_reply!r}.")
         return status_tokens
 
     def _normalise_pid_table_row(self, row: int) -> int:

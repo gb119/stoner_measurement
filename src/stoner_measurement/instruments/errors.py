@@ -1,11 +1,22 @@
 """Custom exceptions for the instrument driver framework.
 
-All exceptions raised by the instrument driver layer inherit from
-:exc:`InstrumentError`, allowing callers to catch the entire family with a
-single ``except InstrumentError`` clause.
+Instrument-reported errors use :exc:`InstrumentError`. Communication errors
+may use the standard I/O exception family.
 """
 
 from __future__ import annotations
+
+
+class InstrumentTimeoutError(TimeoutError):
+    """A transport timed out while exchanging a command with an instrument."""
+
+
+class ReadTimeoutError(InstrumentTimeoutError):
+    """A transport timed out while receiving an instrument response."""
+
+
+class WriteTimeoutError(InstrumentTimeoutError):
+    """A transport timed out during command transmission or its status check."""
 
 
 class InstrumentError(Exception):

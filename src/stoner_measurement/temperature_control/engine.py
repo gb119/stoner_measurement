@@ -33,6 +33,7 @@ from stoner_measurement.core.controller_polling import (
     ControllerTimer,
     ControllerUpdates,
     controller_setting,
+    retry_controller_read,
 )
 from stoner_measurement.instruments.addressing import (
     parse_ethernet_address,
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
     from stoner_measurement.instruments.temperature_controller import (
         InputChannelSettings,
         TemperatureController,
+        TemperatureReading,
         ZoneEntry,
     )
     from stoner_measurement.instruments.transport.base import BaseTransport
@@ -1377,7 +1379,9 @@ class _ControllerSession(ControllerSafeState, QObject):
             if self._latest_state_time is not None and self.state_cache_age_seconds > self._freshness_limit:
                 self._invalidate_state()
             try:
-                state = self._build_state(evaluate_stability=evaluate_stability)
+                state = retry_controller_read(
+                    self._driver, lambda: self._build_state(evaluate_stability=evaluate_stability)
+                )
             except Exception as exc:
                 logger.exception("TemperatureControllerEngine: read-state error (%s): %s", type(exc).__name__, exc)
                 self._set_status(EngineStatus.ERROR)
@@ -1504,17 +1508,28 @@ class _ControllerSession(ControllerSafeState, QObject):
         caps = driver.get_capabilities()
         now = datetime.now(tz=UTC)
 
-        readings = self._collect_readings(driver, caps, now)
+        raw_readings = {channel: driver.get_temperature_reading(channel) for channel in caps.input_channels}
         setpoints, heater_outputs, heater_ranges, loop_modes, input_channels = self._collect_loop_data(
             driver, caps
         )
+        needle_valve = self._read_needle_valve(driver, caps)
+        gas_auto_mode = self._read_gas_auto(driver, caps)
+
+        readings = self._record_readings(raw_readings, now)
+        for loop in caps.loop_numbers:
+            if loop not in setpoints:
+                # Never evaluate stability against a stale or invented target.
+                for tracking in (
+                    self._target_setpoints, self._at_setpoint_since, self._unstable_since,
+                    self._stable, self._stability_value_history, self._stability_diagnostics,
+                    self._stability_sources,
+                ):
+                    tracking.pop(loop, None)
         for loop, setpoint in setpoints.items():
             # On the first read after connection there is no commanded value
             # in this engine session, so the reported setpoint is our best
             # available target.
             self._target_setpoints.setdefault(loop, setpoint)
-        needle_valve = self._read_needle_valve(driver, caps)
-        gas_auto_mode = self._read_gas_auto(driver, caps)
         at_setpoint, stable, stability_rate_channels = {}, {}, {}
         if evaluate_stability:
             at_setpoint, stable = self._evaluate_stability(readings, setpoints, caps.loop_numbers, now)
@@ -1556,11 +1571,12 @@ class _ControllerSession(ControllerSafeState, QObject):
                 selected[loop] = _stability_channel_key(reading)
         return selected
 
-    def _collect_readings(self, driver, caps, now) -> dict[str, TemperatureChannelReading]:
-        """Query all sensor channels and return timestamped readings with rate-of-change."""
+    def _record_readings(
+        self, raw_readings: dict[str, TemperatureReading], now: datetime
+    ) -> dict[str, TemperatureChannelReading]:
+        """Record the sensor readings from a completed acquisition."""
         readings: dict[str, TemperatureChannelReading] = {}
-        for ch in caps.input_channels:
-            raw = driver.get_temperature_reading(ch)
+        for ch, raw in raw_readings.items():
             history = self._history.setdefault(ch, deque(maxlen=_HISTORY_SIZE))
             valid = raw.status is SensorStatus.OK and math.isfinite(raw.value)
             # Keep the window bounded by polls, including those with no usable sample.
@@ -1610,14 +1626,6 @@ class _ControllerSession(ControllerSafeState, QObject):
                     logger.exception("Failed to read %s for loop %d during poll", read.__name__, lp)
                 if loop_modes.get(lp) is ControlMode.OFF:
                     break
-            if lp not in setpoints:
-                # Never evaluate stability against a stale or invented target.
-                for tracking in (
-                    self._target_setpoints, self._at_setpoint_since, self._unstable_since,
-                    self._stable, self._stability_value_history, self._stability_diagnostics,
-                    self._stability_sources,
-                ):
-                    tracking.pop(lp, None)
         return setpoints, heater_outputs, heater_ranges, loop_modes, input_channels
 
     def _read_needle_valve(self, driver, caps) -> float | None:

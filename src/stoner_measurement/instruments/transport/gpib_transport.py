@@ -15,7 +15,11 @@ from contextlib import contextmanager
 from time import perf_counter, sleep
 from typing import TYPE_CHECKING
 
-from stoner_measurement.instruments.errors import InstrumentError
+from stoner_measurement.instruments.errors import (
+    InstrumentError,
+    ReadTimeoutError,
+    WriteTimeoutError,
+)
 from stoner_measurement.instruments.transport.base import BaseTransport
 from stoner_measurement.telemetry import timed_call
 
@@ -295,14 +299,25 @@ class GpibTransport(BaseTransport):
         Raises:
             ConnectionError:
                 If the transport is not open.
+            WriteTimeoutError:
+                If transmission or the following serial poll times out.
         """
+        import pyvisa
+
         if self._resource is None:
             raise ConnectionError("GPIB transport is not open.")
         self._log_comms_traffic("TX", data)
-        self._visa_call("write_raw", self._resource.write_raw, data)
-        if slow is not None:
-            sleep(slow / 1000)
-        rc = self._visa_call("write_serial_poll", self._resource.read_stb)
+        stage = "write_raw"
+        try:
+            self._visa_call(stage, self._resource.write_raw, data)
+            if slow is not None:
+                sleep(slow / 1000)
+            stage = "write_serial_poll"
+            rc = self._visa_call(stage, self._resource.read_stb)
+        except pyvisa.VisaIOError as exc:
+            if exc.error_code == pyvisa.constants.StatusCode.error_timeout:
+                raise WriteTimeoutError(f"Timeout during {stage} on {self.resource_string}: {exc}") from exc
+            raise
         if self._status_error_mask is not None and rc & self._status_error_mask:
             raise InstrumentError(f"Bad return status byte from {data.decode()}: STB={rc}")
         return rc
@@ -345,7 +360,7 @@ class GpibTransport(BaseTransport):
                 ):
                     deadline = perf_counter() + max(0.0, self._timeout)
                 if perf_counter() >= deadline:
-                    raise TimeoutError(
+                    raise ReadTimeoutError(
                         f"Timeout waiting for MAV from "
                         f"GPIB address {self.address}; "
                         f"last STB={last_status_byte}."
@@ -355,7 +370,7 @@ class GpibTransport(BaseTransport):
                 self._use_mav and self.read_status_byte() & 16
             ) or not response:  # Loop until we don;'t have a message available.
                 if self._use_mav and perf_counter() >= deadline:
-                    raise TimeoutError(
+                    raise ReadTimeoutError(
                         f"Timeout reading from GPIB address {self.address}; "
                         f"last STB={last_status_byte}."
                     )
@@ -366,8 +381,10 @@ class GpibTransport(BaseTransport):
             self._log_comms_traffic("RX", response)
             return response
         except pyvisa.errors.VisaIOError as exc:
-            logger.error(f"Timeout reading from GPIB address {self.address}: {exc}")
-            raise TimeoutError(f"Timeout reading from GPIB address {self.address}: {exc}") from exc
+            if exc.error_code == pyvisa.constants.StatusCode.error_timeout:
+                logger.debug("Timeout reading from GPIB address %s: %s", self.address, exc)
+                raise ReadTimeoutError(f"Timeout reading from GPIB address {self.address}: {exc}") from exc
+            raise ConnectionError(f"Failed to read from GPIB address {self.address}: {exc}") from exc
         except TimeoutError:
             raise
         except Exception as exc:
@@ -499,6 +516,14 @@ class GpibTransport(BaseTransport):
             raise ConnectionError("GPIB transport is not open.")
         self._visa_call("device_clear", self._resource.clear)
         self._log_comms_traffic("IEEE", "Connection flushed.")
+
+    def recover_query_timeout(self) -> bool:
+        """Poll and clear the addressed GPIB device, then allow it to settle."""
+        if self.read_status_byte() is None:
+            return False
+        self.clear_device()
+        sleep(self._poll_time)
+        return True
 
     def send_group_execute_trigger(self) -> None:
         """Send an IEEE-488 GET (Group Execute Trigger) for this instrument."""
@@ -862,6 +887,10 @@ class PassThroughGpibTransport(GpibTransport):
         if self._resource is None:
             return None
         return self.last_stb
+
+    def recover_query_timeout(self) -> bool:
+        """Leave serial relay recovery to the pass-through transaction."""
+        return False
 
     def flush(self) -> None:
         """Send IEEE 488.2 Device Clear to the instrument and reset the interface.

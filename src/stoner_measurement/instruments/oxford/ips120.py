@@ -15,7 +15,7 @@ from stoner_measurement.instruments.magnet_controller import (
     current_is_at_target,
 )
 from stoner_measurement.instruments.protocol.base import BaseProtocol
-from stoner_measurement.instruments.protocol.oxford import OxfordProtocol
+from stoner_measurement.instruments.protocol.oxford import OxfordProtocol, confirm_oxford_status
 from stoner_measurement.instruments.transport.base import BaseTransport
 
 _ACTIVE_RAMP_STATES = {MagnetState.RAMPING}
@@ -26,6 +26,7 @@ _TERMINAL_RAMP_STATES = {
     MagnetState.QUIESCENT,
 }
 _STATUS_TOKEN_RE = re.compile(r"([A-Za-z])(\d+)")
+_STATUS_REPLY = re.compile(r"[0-9]{2}A[0-9]C[0-9]H[0-9]M[0-9]{2}P[0-9]{2}")
 _ACTIVITY_STATE_MAP = {
     0: MagnetState.STANDBY,
     1: MagnetState.RAMPING,
@@ -72,6 +73,10 @@ class OxfordIPS120(MagnetController, MagnetSupply):
         super().__init__(transport=transport, protocol=protocol if protocol is not None else OxfordProtocol())
         self._magnet_constant = 1.0
         self._limits = MagnetLimits(max_current=0.0, max_field=None, max_ramp_rate=None)
+
+    def _confirm_communications_recovered(self) -> None:
+        """Consume replies through a complete IPS120 Examine Status response."""
+        confirm_oxford_status(self.transport, self.protocol, _STATUS_REPLY)
 
     def connect(self) -> None:
         """Open the connection, verify identity, and select a safe remote mode.

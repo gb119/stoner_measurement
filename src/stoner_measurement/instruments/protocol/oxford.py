@@ -18,14 +18,39 @@ References:
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from stoner_measurement.instruments.errors import InstrumentError
 from stoner_measurement.instruments.protocol.base import (
     DEFAULT_MAX_FRAME_SIZE,
     BaseProtocol,
 )
 
+if TYPE_CHECKING:
+    from re import Pattern
+
+    from stoner_measurement.instruments.transport.base import BaseTransport
+
 #: Terminator appended to every outgoing Oxford message.
 OXFORD_TERMINATOR = b"\r"
+_STATUS_PROBE_READ_LIMIT = 3
+
+
+def confirm_oxford_status(transport: BaseTransport, protocol: BaseProtocol, status_pattern: Pattern[str]) -> None:
+    """Send one read-only X probe and accept a complete model-specific status reply.
+
+    Discard leftover acknowledgements or data responses. Limit recovery to
+    three receive operations, each using the transport's existing timeout.
+    The caller holds the resource lock throughout the probe.
+    """
+    transport.write(protocol.format_query("X"))
+    for _ in range(_STATUS_PROBE_READ_LIMIT):
+        for frame in transport.read().splitlines(keepends=True):
+            if frame.startswith(b"X") and frame.endswith((b"\r", b"\n")):
+                status = frame[1:].rstrip(b"\r\n").decode("ascii", errors="replace")
+                if status_pattern.fullmatch(status):
+                    return
+    raise InstrumentError("No complete Oxford status reply after communications reset", command="X")
 
 
 class OxfordProtocol(BaseProtocol):
