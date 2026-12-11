@@ -2347,7 +2347,10 @@ enough evidence to remove distinct branch, error-path, or lifecycle contracts.
   Tests cover delayed and malformed probe replies, the probe read limit, and
   the base driver's reset without a probe. Physical recovery during a running
   sweep still needs verification.
-  [IPS120-10 handbook](https://www.jlab.org/div_dept/physics_division/dsg/technical_documentation/HDice/Manuals_and_Specifications/Oxford%20IPS120-10.pdf#page=33) ·
-  [IPS120-10 X command](https://www.jlab.org/div_dept/physics_division/dsg/technical_documentation/HDice/Manuals_and_Specifications/Oxford%20IPS120-10.pdf#page=39) ·
+  [IPS120-10 handbook][ips120-device-clear] ·
+  [IPS120-10 X command][ips120-x-command] ·
   [ITC503 handbook](https://web.ece.ucsb.edu/oewiki/images/3/35/ITC503.pdf#page=39) ·
   [ITC503 X command](https://groups.spa.umn.edu/zudovlab/manuals/cryogenics/ITC503.pdf#page=45)
+
+[ips120-device-clear]: https://www.jlab.org/div_dept/physics_division/dsg/technical_documentation/HDice/Manuals_and_Specifications/Oxford%20IPS120-10.pdf#page=33
+[ips120-x-command]: https://www.jlab.org/div_dept/physics_division/dsg/technical_documentation/HDice/Manuals_and_Specifications/Oxford%20IPS120-10.pdf#page=39
