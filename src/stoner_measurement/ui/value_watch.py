@@ -178,16 +178,11 @@ class ValueSelectionWidget(QtWidgets.QWidget):
         self._rebuilding_catalog = True
         self._expressions = dict(sorted(catalog.items(), key=lambda item: item[0].lower()))
         try:
-            while self._list_layout.count() > 2:
-                item = self._list_layout.takeAt(0)
-                widget = item.widget()
-                if widget is not None:
-                    try:
-                        widget.setParent(None)
-                    except RuntimeError:
-                        pass
-                    widget.deleteLater()
-
+            # The layout also owns the empty-state label and a trailing stretch.
+            for checkbox in self._checkboxes.values():
+                self._list_layout.removeWidget(checkbox)
+                checkbox.hide()
+                checkbox.deleteLater()
             self._checkboxes.clear()
             self.blockSignals(True)
             try:
@@ -199,12 +194,11 @@ class ValueSelectionWidget(QtWidgets.QWidget):
                     self._checkboxes[key] = checkbox
             finally:
                 self.blockSignals(False)
-
-            self._update_empty_state()
-            self._apply_filter(self._filter_edit.text())
         finally:
             self._rebuilding_catalog = False
 
+        self._update_empty_state()
+        self._apply_filter(self._filter_edit.text())
         self.selection_changed.emit()
 
     @pyqtSlot()
@@ -831,10 +825,7 @@ class ValueWatchWindow(QtWidgets.QWidget):
                 item = self._display_layout.takeAt(0)
                 widget = item.widget()
                 if widget is not None:
-                    try:
-                        widget.setParent(None)
-                    except RuntimeError:
-                        pass
+                    widget.hide()
                     widget.deleteLater()
             self._displays.clear()
             self._empty_state_label = None

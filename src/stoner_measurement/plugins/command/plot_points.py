@@ -799,12 +799,13 @@ class PlotPointsCommand(CommandPlugin):
 
     @staticmethod
     def _clear_y_series_grid(layout: QGridLayout) -> None:
-        """Detach every widget currently owned by the y-series grid."""
+        """Retire the y-series controls while their parent still owns them."""
         while layout.count():
             item = layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
-                widget.setParent(None)
+                widget.hide()
+                widget.deleteLater()
 
     @staticmethod
     def _add_y_series_headers(container: QWidget, layout: QGridLayout) -> None:

@@ -1925,7 +1925,7 @@ class DockPanel(QWidget):
         widget = self._monitor_widgets.pop(plugin_name, None)
         if widget is not None:
             self._monitor_layout.removeWidget(widget)
-            widget.setParent(None)  # type: ignore[arg-type]
+            widget.hide()
             widget.deleteLater()
         self._update_monitor_visibility()
 
