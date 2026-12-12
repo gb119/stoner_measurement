@@ -20,11 +20,12 @@ def isolated_settings(monkeypatch, tmp_path):
     )
 
 
+def _file_menu(app):
+    return next(action.menu() for action in app.menuBar().actions() if action.text() == "&File")
+
+
 def _recent_actions(app, title):
-    file_menu = next(
-        action.menu() for action in app.menuBar().actions() if action.text() == "&File"
-    )
-    submenu = next(action.menu() for action in file_menu.actions() if action.text() == title)
+    submenu = next(action.menu() for action in _file_menu(app).actions() if action.text() == title)
     submenu.aboutToShow.emit()
     return submenu.actions()
 
@@ -37,6 +38,14 @@ def test_recent_sequences_track_open_and_save_and_focus_the_existing_tab(
     managed_measurement_app, isolated_settings, monkeypatch, tmp_path
 ):
     app = managed_measurement_app()
+    file_actions = {action.text(): action for action in _file_menu(app).actions()}
+    recent_sequences = file_actions["Recent Sequences"]
+    recent_scripts = file_actions["Recent Scripts"]
+    import_sequence = file_actions["Import Sequence from &Data…"]
+    assert recent_sequences.isVisible()
+    assert not recent_scripts.isVisible()
+    assert import_sequence.isVisible() and import_sequence.isEnabled()
+
     original = tmp_path / "source & sample.json"
     original.write_text(json.dumps(app._active_sequence_document.data), encoding="utf-8")
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(original), ""))
@@ -50,10 +59,18 @@ def test_recent_sequences_track_open_and_save_and_focus_the_existing_tab(
     app._act_save_as.trigger()
     assert saved.is_file()
     assert _recent_paths(app, "Recent Sequences") == [saved, original]
-    assert _recent_paths(app, "Recent Scripts") == []
 
     tab_count = app._main_window.sequence_tabs.count()
     app._main_window.tabs.setCurrentIndex(app._TAB_EDITOR)
+    assert not recent_sequences.isVisible()
+    assert recent_scripts.isVisible()
+    assert not import_sequence.isVisible()
+    assert _recent_paths(app, "Recent Scripts") == []
+
+    app._main_window.tabs.setCurrentIndex(app._TAB_MEASUREMENT)
+    assert recent_sequences.isVisible()
+    assert not recent_scripts.isVisible()
+    assert import_sequence.isVisible() and import_sequence.isEnabled()
     original_action = _recent_actions(app, "Recent Sequences")[1]
     assert original_action.text() == "source && sample.json"
     assert original_action.toolTip() == str(original)
@@ -78,9 +95,9 @@ def test_recent_scripts_track_open_and_save_across_windows_but_ignore_generation
     monkeypatch.setattr(app, "_generate_sequence_code", lambda _steps: ("x = 1", {}))
     app._act_generate.trigger()
     assert app._main_window.script_tab.text == "x = 1"
-    assert _recent_paths(app, "Recent Scripts") == []
 
     app._main_window.tabs.setCurrentIndex(app._TAB_EDITOR)
+    assert _recent_paths(app, "Recent Scripts") == []
     saved = tmp_path / "saved.py"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(saved), ""))
     app._act_save_as.trigger()
@@ -93,7 +110,6 @@ def test_recent_scripts_track_open_and_save_across_windows_but_ignore_generation
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(original), ""))
     app._act_open.trigger()
     assert _recent_paths(app, "Recent Scripts") == [original, saved]
-    assert _recent_paths(app, "Recent Sequences") == []
 
     original_pane = script_tab.current_pane()
     script_tab._script_tabs.setCurrentWidget(saved_pane)
@@ -108,6 +124,8 @@ def test_recent_scripts_track_open_and_save_across_windows_but_ignore_generation
     assert _recent_paths(app, "Recent Scripts") == [saved, original]
 
     reopened = managed_measurement_app()
+    assert _recent_paths(reopened, "Recent Sequences") == []
+    reopened._main_window.tabs.setCurrentIndex(reopened._TAB_EDITOR)
     _recent_actions(reopened, "Recent Scripts")[1].trigger()
     assert reopened._main_window.tabs.currentIndex() == reopened._TAB_EDITOR
     assert reopened._main_window.script_tab.current_pane().path == original

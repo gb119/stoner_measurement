@@ -284,6 +284,8 @@ class MeasurementApp(QMainWindow):
         # Build the UI before discovering plugins (so signals are in place) ---
         self._build_actions()
         self._build_menu_bar()
+        self._main_window.tabs.currentChanged.connect(self._on_tab_changed)
+        self._on_tab_changed(self._main_window.tabs.currentIndex())
         self._build_toolbar()
         self._initialise_feature_registry()
         self._apply_app_config()
@@ -711,12 +713,6 @@ class MeasurementApp(QMainWindow):
         self._build_sequence_actions(style)
         self._build_edit_actions()
         self._build_view_actions()
-        # Connect tab changes so action labels/tips stay current.
-        # Must be done after all actions are created so _on_tab_changed can
-        # safely reference self._act_run and self._act_generate.
-        self._main_window.tabs.currentChanged.connect(self._on_tab_changed)
-        # Initialise labels for the default (Measurement) tab -----------
-        self._on_tab_changed(self._main_window.tabs.currentIndex())
 
     def _show_status_message(
         self,
@@ -989,8 +985,8 @@ class MeasurementApp(QMainWindow):
     @staticmethod
     def _add_recent_files_menu(
         file_menu: QMenu, title: str, settings_key: str, open_file: Callable[[Path], None]
-    ) -> None:
-        """Add a submenu backed by the current recent-file settings."""
+    ) -> QAction:
+        """Add a submenu backed by recent-file settings and return its action."""
         menu = file_menu.addMenu(title)
         menu.setToolTipsVisible(True)
 
@@ -1013,6 +1009,7 @@ class MeasurementApp(QMainWindow):
         menu.aboutToShow.connect(populate)
         menu.triggered.connect(open_selected)
         populate()
+        return menu.menuAction()
 
     @staticmethod
     def _remember_recent_file(settings_key: str, path: Path) -> None:
@@ -1027,10 +1024,10 @@ class MeasurementApp(QMainWindow):
         """Populate the File menu with file actions and histories."""
         file_menu.addAction(self._act_new)
         file_menu.addAction(self._act_open)
-        self._add_recent_files_menu(
+        self._act_recent_sequences = self._add_recent_files_menu(
             file_menu, "Recent Sequences", _RECENT_SEQUENCES_KEY, self._open_measurement_file
         )
-        self._add_recent_files_menu(
+        self._act_recent_scripts = self._add_recent_files_menu(
             file_menu, "Recent Scripts", _RECENT_SCRIPTS_KEY, self._open_script_file
         )
         file_menu.addAction(self._act_import_data)
@@ -1306,7 +1303,10 @@ class MeasurementApp(QMainWindow):
     _TAB_EDITOR = 1
 
     def _on_tab_changed(self, index: int) -> None:
-        """Update action labels and status tips when the active tab changes."""
+        """Update action labels, status tips and visibility for the active tab."""
+        self._act_recent_sequences.setVisible(index == self._TAB_MEASUREMENT)
+        self._act_recent_scripts.setVisible(index == self._TAB_EDITOR)
+        self._act_import_data.setVisible(index == self._TAB_MEASUREMENT)
         if index == self._TAB_MEASUREMENT:
             self._act_close_tab.setEnabled(True)
             self._act_close_tab.setText("&Close Sequence Tab")
