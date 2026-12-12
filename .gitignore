@@ -49,6 +49,7 @@ coverage.xml
 *.py.cover
 .hypothesis/
 .pytest_cache/
+/.pytest-ci-null-results.xml
 cover/
 
 # Translations
@@ -145,6 +146,8 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+/environment-py315.yaml
+/environment_py315.yml
 
 # Spyder project settings
 .spyderproject
@@ -215,6 +218,10 @@ __marimo__/
 .pytest*/*
 notes/sources/*
 
-# Sphinx autosummary output is regenerated from the authored API catalogue.
+# Local scratch sequence export.
+/test.json
+
+# Generated Sphinx pages, including the former automodapi cache.
 docs/_generated/api/
+docs/_generated/automodapi/
 docs/_generated/sequence_commands/
