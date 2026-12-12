@@ -247,6 +247,9 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
     external trigger input. They may be wired in parallel, with the primary
     returning the meter-complete handshake, or daisy-chained so the primary
     triggers the secondary and the secondary advances the 6221.
+    After Sweep Done, the wait before reading either buffer covers the sum of
+    both estimated conversion times in daisy-chain wiring or the longer
+    conversion time in parallel wiring, with a 50 ms minimum.
 
     In parallel wiring, a failed secondary 2182A acquisition is logged and
     its columns contain NaNs for that sweep. The primary results are kept,
@@ -1155,7 +1158,7 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
                     f"6221 did not report Sweep Done for {n} points within {timeout:.1f} s."
                 )
 
-            # Allow the 2182A to finish the final measurement and commit it to memory.
+            # Allow the final meter readings to reach their buffers.
             time.sleep(post_sweep_delay)
 
             # ---- Read buffered data from both voltmeters. ----
@@ -1272,11 +1275,15 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             time.sleep(_POLL_INTERVAL)
 
     def _post_sweep_delay(self) -> float:
-        """Return a conservative delay for the final 2182A reading to complete."""
-        delays = [self._primary_measurement_time()]
-        if self._secondary_enabled:
-            delays.append(self._secondary_measurement_time())
-        return max(_POST_SWEEP_DELAY_MIN, *delays)
+        """Allow time for the final readings in the configured trigger wiring."""
+        primary_time = self._primary_measurement_time()
+        if not self._secondary_enabled:
+            return max(_POST_SWEEP_DELAY_MIN, primary_time)
+
+        secondary_time = self._secondary_measurement_time()
+        if self._secondary_trigger_mode is SecondaryTriggerMode.DAISY_CHAIN:
+            return max(_POST_SWEEP_DELAY_MIN, primary_time + secondary_time)
+        return max(_POST_SWEEP_DELAY_MIN, primary_time, secondary_time)
 
     def _primary_measurement_time(self) -> float:
         """Estimate the time for one primary reading, including enabled filtering."""
@@ -2452,9 +2459,10 @@ class Keithley6221_2182APlugin(TracePlugin):  # pylint: disable=invalid-name
             "Both meters use external triggering. In <b>parallel</b> wiring the 6221 "
             "triggers both meters and the primary meter advances the 6221. In "
             "<b>daisy-chain</b> wiring the trigger path is 6221 &rarr; primary meter "
-            "&rarr; secondary meter &rarr; 6221. Daisy-chain timing includes both "
-            "conversions; parallel configuration warns when the secondary conversion "
-            "may overrun the next trigger.</p>"
+            "&rarr; secondary meter &rarr; 6221. After Sweep Done, daisy-chain wiring "
+            "allows time for both conversions in sequence. Parallel wiring allows time "
+            "for the slower meter and warns when the secondary conversion may overrun "
+            "the next trigger.</p>"
             "<p>If a parallel 2182A acquisition fails, the primary data are kept and the "
             "secondary columns contain NaNs for that sweep. The secondary is cleared "
             "so it can be armed again for the next sweep.</p>"

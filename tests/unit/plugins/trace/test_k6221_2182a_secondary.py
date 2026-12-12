@@ -340,15 +340,15 @@ def test_daisy_chain_sweep_failure_preserves_original_error_when_abort_fails(qap
 
 
 @pytest.mark.parametrize(
-    ("mode", "secondary_range", "expected_timeout"),
+    ("mode", "secondary_range", "expected_timeout", "expected_delay"),
     [
-        (SecondaryTriggerMode.PARALLEL, 0.0, 50.0),
-        (SecondaryTriggerMode.DAISY_CHAIN, 0.1, 90.0),
-        (SecondaryTriggerMode.DAISY_CHAIN, 0.0, 215.0),
+        (SecondaryTriggerMode.PARALLEL, 0.0, 50.0, 0.08),
+        (SecondaryTriggerMode.DAISY_CHAIN, 0.1, 130.0, 0.12),
+        (SecondaryTriggerMode.DAISY_CHAIN, 0.0, 255.0, 0.12),
     ],
 )
-def test_trigger_wiring_changes_sweep_timing_estimate(
-    qapp, mode, secondary_range, expected_timeout
+def test_trigger_wiring_controls_waits_before_readout(
+    qapp, mode, secondary_range, expected_timeout, expected_delay
 ):
     plugin = _enabled_plugin()
     plugin._secondary_trigger_mode = mode
@@ -358,16 +358,25 @@ def test_trigger_wiring_changes_sweep_timing_estimate(
     plugin._source_delay = 0.0
     plugin._voltage_range = 0.1
     plugin._secondary_voltage_range = secondary_range
+    plugin._secondary_nplc = 2.0
     plugin._k2182a.read_buffer.return_value = tuple(range(500))
     plugin._secondary_nanovoltmeter.read_buffer.return_value = tuple(range(500))
     plugin._sweep_values = np.arange(500)
 
-    with patch("stoner_measurement.plugins.trace.k6221_2182a.time.sleep"):
-        plugin._acquire_pairs({})
+    timing = MagicMock()
+    timing.attach_mock(plugin._k6221.wait_for_sweep_complete_srq, "wait_for_sweep_done")
+    timing.attach_mock(plugin._k2182a.read_buffer, "read_primary")
+    timing.attach_mock(plugin._secondary_nanovoltmeter.read_buffer, "read_secondary")
+    with patch("stoner_measurement.plugins.trace.k6221_2182a.time.sleep") as sleep:
+        timing.attach_mock(sleep, "wait_after_sweep")
+        plugin.measure({})
 
-    plugin._k6221.wait_for_sweep_complete_srq.assert_called_once_with(
-        pytest.approx(expected_timeout)
-    )
+    assert timing.mock_calls == [
+        call.wait_for_sweep_done(pytest.approx(expected_timeout)),
+        call.wait_after_sweep(pytest.approx(expected_delay)),
+        call.read_primary(count=500),
+        call.read_secondary(count=500),
+    ]
 
 
 def test_connect_and_disconnect_include_secondary_meter(qapp):
