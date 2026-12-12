@@ -470,8 +470,13 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
     read cooldown multiple.
     Resistance conversion is enabled by default and adds derived resistance
     channels from the measured lock-in voltages.
-    When channel statistics are enabled, these channels also advertise mean
-    outputs named ``instance.label.output.resistance``, with units of ohms.
+    **Report channel average and standard error outputs** publishes the
+    arithmetic mean of each recorded channel, ignoring NaNs. A repeated scan
+    value contributes one reading per row. Add ``.sem`` to a mean output name,
+    for example ``instance.label.X.resistance.sem``, to select its standard
+    error in the same units. It uses the sample standard deviation divided by
+    the square root of the number of readings and returns NaN with fewer than
+    two. This estimate assumes independent readings at a fixed setting.
     Before recording each point, auto-ranging compares the magnitude (R) with
     the current full-scale range. A reported overload counts as above the
     high ratio, even when the measured magnitude is low. After a one-step
@@ -616,6 +621,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
     _scan_generator_class = ListScanGenerator
     _scan_generator_classes = [FunctionScanGenerator, SteppedScanGenerator, ListScanGenerator]
+    _channel_statistics_label = "Report channel average and standard error outputs"
 
     def __init__(self, parent=None) -> None:
         """Initialise default connection, source, and lock-in settings."""
@@ -713,7 +719,18 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 outputs.values[name] = ScalarOutput(
                     f"{var}.get_channel_statistic({statistic_key!r}, 'mean')", spec.unit
                 )
+                outputs.values[f"{name}.sem"] = ScalarOutput(
+                    f"{var}.get_channel_statistic({statistic_key!r}, 'sem')", spec.unit
+                )
         return outputs
+
+    def _column_statistics(self, trace_data: TraceData, column: str) -> dict[str, float]:
+        """Add the standard error of the arithmetic mean for the recorded readings."""
+        stats = super()._column_statistics(trace_data, column)
+        count = trace_data.df[column].count()
+        # The base deviation uses ddof=0. Dividing by sqrt(n - 1) gives sample SEM.
+        stats["sem"] = stats["std"] / math.sqrt(count - 1) if count > 1 else math.nan
+        return stats
 
     def _configured_signals_schema(self) -> TraceData:
         """Build the empty Signals table using the acquisition metadata builder."""

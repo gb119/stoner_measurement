@@ -38,6 +38,7 @@ from stoner_measurement.plugins.trace import (
     WaveformScanMode,
 )
 from stoner_measurement.plugins.trace.k6221_multi_sr830 import LockInEntry, LockInReading
+from stoner_measurement.scan import ListScanGenerator
 from stoner_measurement.ui.widgets import AutoSISpinBox, SIComboBox
 
 
@@ -105,7 +106,7 @@ class TestReportedValues:
 
         values = plugin.reported_values()
 
-        assert values == {
+        means = {
             "measure.Rxx.X": "measure.get_channel_statistic('Signals Rxx X', 'mean')",
             "measure.Rxx.Y": "measure.get_channel_statistic('Signals Rxx Y', 'mean')",
             "measure.Rxy.X": "measure.get_channel_statistic('Signals Rxy X', 'mean')",
@@ -116,6 +117,12 @@ class TestReportedValues:
                 )
                 for label in ("Rxx", "Rxy")
                 for output in ("X", "Y")
+            },
+        }
+        assert values == {
+            **means,
+            **{
+                f"{name}.sem": expr.replace(", 'mean')", ", 'sem')") for name, expr in means.items()
             },
             "measure.K6221.offset": "measure._waveform_offset",
             "measure.K6221.amplitude": "measure._waveform_amplitude",
@@ -248,6 +255,11 @@ class TestUi:
 
         # Top-level structure
         assert len(tabs) == 3
+        scan_widget = dict(tabs)["Scan"]
+        assert any(
+            checkbox.text() == "Report channel average and standard error outputs"
+            for checkbox in scan_widget.findChildren(QCheckBox)
+        )
         settings_widget = tabs[1][1]
         assert isinstance(settings_widget, QWidget)
 
@@ -1208,38 +1220,60 @@ class TestChannelsAndResistance:
             "Theta label",
         ]
 
-    def test_measure_returns_multi_channel_data_with_units(self, qapp):
+    @pytest.mark.parametrize(
+        ("readings", "expected_mean", "expected_sem"),
+        [
+            ([0.001, 0.003, np.nan, 0.005], 0.003, 0.002 / np.sqrt(3)),
+            ([0.001, np.nan], 0.001, np.nan),
+            ([np.nan, np.nan], np.nan, np.nan),
+        ],
+        ids=["skip-missing", "one-valid-reading", "all-missing"],
+    )
+    def test_measure_averages_repeated_setpoints_and_reports_sem(
+        self, qapp, readings, expected_mean, expected_sem
+    ):
         plugin = _make_plugin()
         plugin._resistance_enabled = True
         plugin._lockin_entries = [
             LockInEntry(label="X label", resource="GPIB0::8::INSTR", outputs=(LockInOutput.X,))
         ]
-        specs = plugin._channel_specs()
+        plugin.scan_generator = ListScanGenerator(
+            stages=[(0.0, True)] * len(readings), parent=plugin
+        )
+        plugin._sweep_values = plugin.scan_generator.generate()
+        plugin._waveform_amplitude = 0.001 * np.sqrt(2)
+        plugin._read_rate_multiple = 0.0
+        plugin._k6221 = MagicMock()
+        lockin = MagicMock()
+        lockin.measure_outputs.side_effect = [
+            {LockInOutput.X: reading, LockInOutput.R: abs(reading)} for reading in readings
+        ]
+        plugin._lockins = [lockin]
 
-        with patch.object(
-            plugin,
-            "_acquire_trace",
-            return_value=(
-                np.array([1.0, 2.0]),
-                {
-                    "X label": [0.1, 0.2],
-                    "X label resistance": [10.0, 20.0],
-                },
-                specs,
-            ),
-        ):
-            data = plugin.measure({})
+        data = plugin.measure({})
 
         assert list(data) == ["Signals"]
         trace = data["Signals"]
         assert trace.columns == ["x", "X label", "X label resistance"]
+        np.testing.assert_array_equal(trace.df["x"], np.zeros(len(readings)))
+        np.testing.assert_allclose(trace.df["X label"], readings)
         assert trace.units["X label"] == "V"
         assert trace.units["X label resistance"] == "\u03a9"
-        output = f"{plugin.instance_name}.X label.X.resistance"
-        expression = plugin.reported_values()[output]
+        assert lockin.measure_outputs.call_count == len(readings)
+
+        values = plugin.reported_values()
+        units = plugin.reported_value_units()
         interpreter = Interpreter(symtable={plugin.instance_name: plugin}, use_numpy=False)
-        assert interpreter.eval(expression, raise_errors=True) == pytest.approx(15.0)
-        assert plugin.reported_value_units()[output] == "\u03a9"
+        raw_output = f"{plugin.instance_name}.X label.X"
+        for output, unit, multiplier in (
+            (raw_output, "V", 1),
+            (f"{raw_output}.resistance", "Ω", 1000),
+        ):
+            mean = interpreter.eval(values[output], raise_errors=True)
+            sem = interpreter.eval(values[f"{output}.sem"], raise_errors=True)
+            assert mean == pytest.approx(expected_mean * multiplier, nan_ok=True)
+            assert sem == pytest.approx(expected_sem * multiplier, nan_ok=True)
+            assert units[output] == units[f"{output}.sem"] == unit
 
     def test_resistance_output_catalogue_tracks_channel_options(self, qapp):
         plugin = _make_plugin()
@@ -1249,14 +1283,18 @@ class TestChannelsAndResistance:
             LockInEntry(label="LIA", outputs=tuple(LockInOutput)),
         ]
         resistance_outputs = {
-            f"measure.LIA.{output}.resistance" for output in ("X", "Y", "R")
+            f"measure.LIA.{output}.resistance{suffix}"
+            for output in ("X", "Y", "R")
+            for suffix in ("", ".sem")
         }
         assert resistance_outputs <= plugin.reported_values().keys()
         assert {
-            name: unit for name, unit in plugin.reported_value_units().items()
-            if name.endswith(".resistance")
+            name: unit
+            for name, unit in plugin.reported_value_units().items()
+            if name.endswith((".resistance", ".resistance.sem"))
         } == dict.fromkeys(resistance_outputs, "\u03a9")
         assert "measure.LIA.THETA.resistance" not in plugin.reported_values()
+        assert plugin.reported_value_units()["measure.LIA.THETA.sem"] == LockInOutput.THETA.unit
         plugin._resistance_enabled = False
         assert not resistance_outputs.intersection(plugin.reported_values())
         assert not resistance_outputs.intersection(plugin.reported_value_units())

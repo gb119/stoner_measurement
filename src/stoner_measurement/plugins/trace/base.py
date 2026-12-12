@@ -249,7 +249,7 @@ class _ScanPage(QWidget):
         output_widget = QWidget(self)
         output_widget.setObjectName("trace_statistics_options")
         output_form = QFormLayout(output_widget)
-        stats_check = QCheckBox("Report channel average and standard deviation outputs")
+        stats_check = QCheckBox(plugin._channel_statistics_label)
         stats_check.setChecked(plugin._report_channel_statistics)
         stats_check.toggled.connect(plugin._set_report_channel_statistics)
         output_form.addRow(stats_check)
@@ -341,6 +341,9 @@ class TracePlugin(QObject, BasePlugin, metaclass=_ABCQObjectMeta):
         RampScanGenerator,
         ArbitraryFunctionScanGenerator,
     ]
+    _channel_statistics_label: ClassVar[str] = (
+        "Report channel average and standard deviation outputs"
+    )
 
     scan_generator_changed = pyqtSignal()
     instance_name_changed = pyqtSignal(str, str)

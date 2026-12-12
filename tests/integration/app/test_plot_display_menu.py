@@ -31,6 +31,9 @@ class MenuWindow(QMainWindow):
     def _update_window_title(self):
         """The full application owns document title updates."""
 
+    def _build_file_menu(self, _file_menu):
+        """File actions are covered by the application integration tests."""
+
     def __getattr__(self, name):
         if name.startswith("_act_"):
             action = QAction(name, self)

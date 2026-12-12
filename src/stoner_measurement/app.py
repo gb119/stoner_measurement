@@ -6,7 +6,9 @@ import hashlib
 import importlib.resources
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
+from os.path import abspath
 from pathlib import Path
 from traceback import format_exception_only
 from typing import Any
@@ -77,6 +79,10 @@ from stoner_measurement.ui.value_watch import ValueWatchWindow
 from stoner_measurement.user_guide import open_user_guide
 
 logger = logging.getLogger(__name__)
+
+_RECENT_SEQUENCES_KEY = "recentFiles/sequences"
+_RECENT_SCRIPTS_KEY = "recentFiles/scripts"
+_RECENT_FILE_LIMIT = 10
 
 # Backward-compatible status-bar colour constants retained for tests and
 # external imports. These mirror the current theme token defaults at import
@@ -980,20 +986,64 @@ class MeasurementApp(QMainWindow):
     # Menu bar
     # ------------------------------------------------------------------
 
-    def _build_menu_bar(self) -> None:
-        """Populate the menu bar with File, Sequence, View, Engines and Help menus."""
-        menu_bar = self.menuBar()
+    @staticmethod
+    def _add_recent_files_menu(
+        file_menu: QMenu, title: str, settings_key: str, open_file: Callable[[Path], None]
+    ) -> None:
+        """Add a submenu backed by the current recent-file settings."""
+        menu = file_menu.addMenu(title)
+        menu.setToolTipsVisible(True)
 
-        # File menu
-        file_menu = menu_bar.addMenu("&File")
+        def populate() -> None:
+            menu.clear()
+            paths = QSettings().value(settings_key, [], type=list)
+            if not paths:
+                menu.addAction("No recent files").setEnabled(False)
+            for filename in paths:
+                path = Path(filename)
+                action = menu.addAction(path.name.replace("&", "&&"))
+                action.setData(filename)
+                action.setToolTip(filename)
+                action.setStatusTip(filename)
+
+        def open_selected(action: QAction) -> None:
+            if filename := action.data():
+                open_file(Path(filename))
+
+        menu.aboutToShow.connect(populate)
+        menu.triggered.connect(open_selected)
+        populate()
+
+    @staticmethod
+    def _remember_recent_file(settings_key: str, path: Path) -> None:
+        """Move a successfully opened or saved file to the front of its history."""
+        path = Path(abspath(path))
+        settings = QSettings()
+        history = settings.value(settings_key, [], type=list)
+        paths = [str(path), *(filename for filename in history if Path(filename) != path)]
+        settings.setValue(settings_key, paths[:_RECENT_FILE_LIMIT])
+
+    def _build_file_menu(self, file_menu: QMenu) -> None:
+        """Populate the File menu with file actions and histories."""
         file_menu.addAction(self._act_new)
         file_menu.addAction(self._act_open)
+        self._add_recent_files_menu(
+            file_menu, "Recent Sequences", _RECENT_SEQUENCES_KEY, self._open_measurement_file
+        )
+        self._add_recent_files_menu(
+            file_menu, "Recent Scripts", _RECENT_SCRIPTS_KEY, self._open_script_file
+        )
         file_menu.addAction(self._act_import_data)
         file_menu.addAction(self._act_save)
         file_menu.addAction(self._act_save_as)
         file_menu.addAction(self._act_close_tab)
         file_menu.addSeparator()
         file_menu.addAction(self._act_exit)
+
+    def _build_menu_bar(self) -> None:
+        """Populate the menu bar with File, Sequence, View, Engines and Help menus."""
+        menu_bar = self.menuBar()
+        self._build_file_menu(menu_bar.addMenu("&File"))
 
         # Edit menu
         edit_menu = menu_bar.addMenu("&Edit")
@@ -1783,20 +1833,22 @@ class MeasurementApp(QMainWindow):
             start_dir,
             "JSON Files (*.json);;All Files (*)",
         )
-        if not path:
+        if path:
+            self._open_measurement_file(Path(path))
+
+    def _open_measurement_file(self, file_path: Path) -> None:
+        """Open a sequence from disk or switch to its existing tab."""
+        if self._engine.is_running:
             return
-        file_path = Path(path)
         try:
             data = json.loads(file_path.read_text(encoding="utf-8"))
             _steps, migrated = self._sequence_steps_from_json(data)
-        except (OSError, json.JSONDecodeError, KeyError, ImportError, AttributeError) as exc:
+        except (OSError, ValueError, KeyError, ImportError, AttributeError) as exc:
             QMessageBox.critical(
                 self,
                 "Open Sequence",
                 f"Could not load sequence from {file_path.name!r}:\n{exc}",
             )
-            return
-        if self._engine.is_running:
             return
         resolved_path = file_path.resolve()
         for document in self._sequence_documents.values():
@@ -1804,10 +1856,14 @@ class MeasurementApp(QMainWindow):
                 self._main_window.sequence_tabs.setCurrentIndex(
                     self._sequence_tab_index(document.document_id)
                 )
-                return
-        self._store_active_sequence()
-        document = self._new_sequence_document(data, path=file_path, migrated=migrated)
-        self._add_sequence_document(document)
+                break
+        else:
+            self._store_active_sequence()
+            document = self._new_sequence_document(data, path=file_path, migrated=migrated)
+            self._add_sequence_document(document)
+        if self._active_sequence_id == document.document_id:
+            self._main_window.tabs.setCurrentIndex(self._TAB_MEASUREMENT)
+            self._remember_recent_file(_RECENT_SEQUENCES_KEY, file_path)
 
     def _on_import_sequence_from_data(self) -> None:
         """Reconstruct a measurement sequence from saved data-file metadata."""
@@ -1919,6 +1975,7 @@ class MeasurementApp(QMainWindow):
         document.clean_digest = self._sequence_data_digest(document.data)
         self._refresh_sequence_tab_titles()
         self._update_window_title()
+        self._remember_recent_file(_RECENT_SEQUENCES_KEY, path)
         return True
 
     def _save_measurement_to(self, path: Path) -> bool:
@@ -2038,13 +2095,22 @@ class MeasurementApp(QMainWindow):
             start_dir,
             "Python Files (*.py);;All Files (*)",
         )
-        if not path:
+        if path:
+            self._open_script_file(Path(path))
+
+    def _open_script_file(self, file_path: Path) -> None:
+        """Open a script from disk in the editor."""
+        try:
+            text = file_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            QMessageBox.critical(
+                self, "Open Script", f"Could not load script from {file_path.name!r}:\n{exc}"
+            )
             return
-        file_path = Path(path)
-        text = file_path.read_text(encoding="utf-8")
         self._main_window.script_tab.add_tab(text, path=file_path)
         self._update_window_title()
         self._main_window.tabs.setCurrentIndex(self._TAB_EDITOR)
+        self._remember_recent_file(_RECENT_SCRIPTS_KEY, file_path)
 
     def _on_save_script(self) -> None:
         """Save the active tab's editor contents, prompting for a path if needed."""
@@ -2070,22 +2136,30 @@ class MeasurementApp(QMainWindow):
             start,
             "Python Files (*.py);;All Files (*)",
         )
-        if not path:
-            return
-        if pane is not None:
-            pane.path = Path(path)
-        self._write_current_file()
+        if path:
+            self._write_current_file(Path(path))
 
-    def _write_current_file(self) -> None:
-        """Write the active tab's editor text to its associated path."""
+    def _write_current_file(self, path: Path | None = None) -> None:
+        """Write the active script to *path* or its associated file."""
         pane = self._main_window.script_tab.current_pane()
-        if pane is None or pane.path is None:
+        if pane is None:
             return
-        pane.path.write_text(pane.editor.text(), encoding="utf-8")
+        path = path if path is not None else pane.path
+        if path is None:
+            return
+        try:
+            path.write_text(pane.editor.text(), encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            QMessageBox.critical(
+                self, "Save Script", f"Could not save script to {path.name!r}:\n{exc}"
+            )
+            return
+        pane.path = path
         pane.mark_clean()
         self._main_window.script_tab._update_tab_title(pane)  # noqa: SLF001
         self._update_window_title()
-        self._show_status_message(f"Saved {pane.path.name}")
+        self._show_status_message(f"Saved {path.name}")
+        self._remember_recent_file(_RECENT_SCRIPTS_KEY, path)
 
     def _on_run(self) -> None:
         """Dispatch the Run action to the appropriate handler for the active tab.

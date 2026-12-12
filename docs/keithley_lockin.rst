@@ -57,6 +57,24 @@ during the trace.
 
 **Create resistance-derived channels** is enabled by default for new traces.
 
+Averaging repeated readings
+---------------------------
+
+To average at a fixed waveform setting, repeat the same value in the list
+scan and keep the other waveform settings fixed. Each row queries the lock-in
+and records one value per channel. On the **Scan** tab, **Report channel
+average and standard error outputs** publishes one arithmetic mean per channel
+across the trace.
+For example, ``measure.Sample.X`` is the mean and ``measure.Sample.X.sem``
+is its standard error. Resistance-derived channels use the same naming
+pattern, such as ``measure.Sample.X.resistance.sem`` in ohms.
+
+Both calculations skip NaNs. The standard error needs at least two readings
+and assumes independent samples. Short read cooldowns relative to the lock-in
+filter settling time can correlate successive readings and underestimate the
+uncertainty. Phase (THETA) uses the recorded degrees directly, so these
+statistics can be misleading when the phase crosses the angular wrap.
+
 Per-instrument settings
 -----------------------
 
