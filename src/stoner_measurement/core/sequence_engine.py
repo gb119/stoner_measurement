@@ -59,9 +59,17 @@ import numpy as np
 from qtpy.QtCore import QObject, QThread
 
 from stoner_measurement.core.chart_trace import ChartTrace
+from stoner_measurement.core.controller_providers import ControllerRegistry, ControllerUnavailable
+from stoner_measurement.core.run_operations import (
+    RunOperations,
+    activate_run,
+    finish_current_operations,
+)
 from stoner_measurement.core.trace_data import TraceData
 from stoner_measurement.core.validation import sequence_step_context
 from stoner_measurement.qt_compat import pyqtSignal
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from stoner_measurement.plugins.base_plugin import BasePlugin
@@ -317,6 +325,7 @@ class _EngineThread(QThread):
     execution_progress = pyqtSignal(str)
     script_finished = pyqtSignal()
     script_failed = pyqtSignal(object)
+    pause_available_changed = pyqtSignal(bool)
 
     def __init__(
         self,
@@ -330,6 +339,9 @@ class _EngineThread(QThread):
         self._pause_event = threading.Event()
         self._pause_event.set()  # starts un-paused (event set = running)
         self._running_script = False
+        self._run_lock = threading.Lock()
+        self._active_run: RunOperations | None = None
+        self._closing = False
         self._completed: int = 0  # incremented after each command or script finishes
 
     def replace_namespace(self, ns: dict) -> None:
@@ -354,7 +366,7 @@ class _EngineThread(QThread):
             source (str):
                 A Python expression or statement to evaluate.
         """
-        self._queue.put(("command", source))
+        self._submit(("command", source))
 
     def submit_script(
         self,
@@ -381,7 +393,13 @@ class _EngineThread(QThread):
                 meaningful (and used) when *customised* is ``False``.  Pass
                 ``None`` to skip plugin attribution.
         """
-        self._queue.put(("script", code_str, customised, line_map))
+        self._submit(("script", code_str, customised, line_map))
+
+    def _submit(self, item: tuple) -> None:
+        with self._run_lock:
+            if self._closing:
+                raise RuntimeError("The sequence engine is shutting down.")
+            self._queue.put(item)
 
     # ------------------------------------------------------------------
     # Control
@@ -389,14 +407,40 @@ class _EngineThread(QThread):
 
     def request_stop(self) -> None:
         """Signal the currently executing script to stop."""
-        self._stop_event.set()
-        self._pause_event.set()  # unblock if paused
+        with self._run_lock:
+            self._stop_event.set()
+            self._pause_event.set()
+            run = self._active_run
+        if run is not None:
+            run.request_cancel()
+
+    def request_shutdown(self) -> None:
+        """Seal the queue before cancelling active work."""
+        with self._run_lock:
+            if self._closing:
+                return
+            self._closing = True
+            self._queue.put(("quit", None))
+        self.request_stop()
+
+    @property
+    def can_pause(self) -> bool:
+        run = self._active_run
+        return run is None or run.can_pause
+
+    def _pause_availability_changed(self, allowed: bool) -> None:
+        if not allowed and not self._pause_event.is_set():
+            self.resume()
+        self.pause_available_changed.emit(allowed)
 
     def pause(self) -> None:
         """Pause script execution at the next Python line boundary."""
-        if self._running_script:
+        if self._running_script and self.can_pause:
             self._pause_event.clear()
-            self.status_changed.emit("Paused")
+            if self.can_pause:
+                self.status_changed.emit("Paused")
+            else:
+                self._pause_event.set()
 
     def resume(self) -> None:
         """Resume a paused script."""
@@ -423,15 +467,36 @@ class _EngineThread(QThread):
             if kind == "quit":
                 self._queue.task_done()
                 break
-            if kind == "command":
-                self._exec_command(item[1], out_stream, err_stream)
-            elif kind == "script":
-                # item is ("script", code_str, customised, line_map)
-                self._exec_script(
-                    item[1], out_stream, err_stream, customised=item[2], line_map=item[3]
-                )
-            self._completed += 1
-            self._queue.task_done()
+            try:
+                self._run_item(item, out_stream, err_stream)
+            finally:
+                self._completed += 1
+                self._queue.task_done()
+
+    def _run_item(self, item: tuple, out_stream: _SignalStream, err_stream: _SignalStream) -> None:
+        with self._run_lock:
+            if self._closing:
+                return
+            run = self._active_run = RunOperations(self._pause_availability_changed)
+            self._stop_event.clear()
+            self._pause_event.set()
+        try:
+            with activate_run(run):
+                if item[0] == "command":
+                    self._exec_command(item[1], out_stream, err_stream)
+                else:
+                    self._exec_script(
+                        item[1], out_stream, err_stream, customised=item[2], line_map=item[3]
+                    )
+        finally:
+            try:
+                run.finish()
+            except Exception:
+                logger.exception("Controller cleanup failed in run %s", run.run_id)
+                self.status_changed.emit("Error")
+            with self._run_lock:
+                self._active_run = None
+            self.pause_available_changed.emit(True)
 
     # ------------------------------------------------------------------
     # Execution helpers
@@ -527,8 +592,6 @@ class _EngineThread(QThread):
                 ``False``.
         """
         self._running_script = True
-        self._stop_event.clear()
-        self._pause_event.set()
         self.status_changed.emit("Running")
 
         failure = None
@@ -541,6 +604,9 @@ class _EngineThread(QThread):
                     exec(compiled, self._namespace)  # noqa: S102  # nosec B102  # pylint: disable=exec-used
             finally:
                 sys.settrace(old_tracer)
+                finish_current_operations()
+            if self._stop_event.is_set():
+                raise KeyboardInterrupt("Sequence stopped by user")
             self.parent().notify_namespace_updated()  # type: ignore[union-attr]
             self.status_changed.emit("Idle")
             self.script_finished.emit()
@@ -632,6 +698,8 @@ class _EngineThread(QThread):
                 except SyntaxError:
                     exec(source, self._namespace)  # noqa: S102  # nosec B102  # pylint: disable=exec-used
                     self.parent().notify_namespace_updated()  # type: ignore[union-attr]
+        except KeyboardInterrupt:
+            self.status_changed.emit("Stopped")
         except Exception:  # pylint: disable=broad-exception-caught
             self.error_output.emit(traceback.format_exc().rstrip())
 
@@ -730,9 +798,13 @@ class SequenceEngine(QObject):
     measurement_details_changed = pyqtSignal(str, str, str)
     script_finished = pyqtSignal()
     script_failed = pyqtSignal(object)
+    pause_available_changed = pyqtSignal(bool)
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    def __init__(
+        self, parent: QObject | None = None, *, controller_registry: ControllerRegistry | None = None
+    ) -> None:
         super().__init__(parent)
+        self.controller_registry = controller_registry
         self._log_handler = _QtLogHandler(parent=self)
         root_logger = logging.getLogger(ROOT_LOGGER_NAME)
         self._prev_root_log_level = root_logger.level
@@ -771,6 +843,7 @@ class SequenceEngine(QObject):
         self._thread.status_changed.connect(self.status_changed)
         self._thread.execution_progress.connect(self.execution_progress)
         self._thread.script_finished.connect(self.script_finished)
+        self._thread.pause_available_changed.connect(self.pause_available_changed)
         self._thread.script_failed.connect(self.script_failed)
         self._thread.start()
 
@@ -1619,6 +1692,12 @@ class SequenceEngine(QObject):
     # Execution
     # ------------------------------------------------------------------
 
+    def require_controller[T](self, instance_id: str, service_type: type[T]) -> T:
+        """Borrow a configured controller from the application's registry."""
+        if self.controller_registry is None:
+            raise ControllerUnavailable("This sequence engine has no controller registry.")
+        return self.controller_registry.require(instance_id, service_type)
+
     def run_script(
         self,
         code_str: str,
@@ -1773,13 +1852,14 @@ class SequenceEngine(QObject):
             >>> engine = SequenceEngine()
             >>> engine.shutdown()
         """
-        self._thread.request_stop()
+        self._thread.request_shutdown()
         if self.plot_client is not None:
             self.plot_client.cancel_pending("Sequence engine shut down.")
-        self._thread._queue.put(("quit", None))
-        self._thread.wait(2000)
+        self._thread.wait(5500)
         if self._thread.isRunning():
+            logger.error("Sequence worker did not exit after controller cancellation and queue shutdown.")
             self._thread.terminate()
+            self._thread.wait(500)
         root_logger = logging.getLogger(ROOT_LOGGER_NAME)
         root_logger.removeHandler(self._log_handler)
         root_logger.setLevel(self._prev_root_log_level)
@@ -1841,6 +1921,11 @@ class SequenceEngine(QObject):
                 suspended).
         """
         return not self._thread._pause_event.is_set()
+
+    @property
+    def can_pause(self) -> bool:
+        """Return whether the active hardware operations permit Pause."""
+        return self._thread.can_pause
 
     # ------------------------------------------------------------------
     # Code generation
@@ -1986,16 +2071,17 @@ class SequenceEngine(QObject):
             "_validate_sequence([" + ", ".join(p.instance_name for p in ordered_plugins) + "], globals())",
             "",
         ])
-        lines.extend(self._generate_connect_phase(ordered_plugins))
-        lines.extend(self._generate_configure_phase(ordered_plugins))
-
         action_lines, action_line_owner = self._build_action_lines(steps, plugins)
 
         lines.extend([
             "from stoner_measurement.core.sequence_hooks import sequence_hook_scope as _sequence_hook_scope",
+            "from stoner_measurement.core.run_operations import finish_current_operations as _finish_current_operations",
+            "from contextlib import ExitStack as _DisconnectStack",
             "try:",
-            '    with _sequence_hook_scope(None, "root"):',
         ])
+        for phase in (self._generate_connect_phase, self._generate_configure_phase):
+            lines.extend(f"    {line}" if line else "" for line in phase(ordered_plugins))
+        lines.append('    with _sequence_hook_scope(None, "root"):')
         if not action_lines:
             action_lines.append("        pass")
 
@@ -2008,19 +2094,23 @@ class SequenceEngine(QObject):
             lines.append("    # __SM_END__")
         else:
             lines.extend(action_lines)
-        lines.append("finally:")
+        lines.extend(["finally:", "    try:", "        _finish_current_operations()"])
         for plugin in ordered_plugins:
             with sequence_step_context(plugin, "generating cleanup code"):
-                lines.extend(plugin.generate_finally_code(1))
+                lines.extend(plugin.generate_finally_code(2))
         disconnect_lines = []
         for plugin in reversed(ordered_plugins):
             with sequence_step_context(plugin, "generating disconnect code"):
                 if plugin.has_lifecycle:
-                    disconnect_lines.append(f"    {plugin.instance_name}.disconnect()")
+                    disconnect_lines.append(
+                        f"            _disconnects.callback(lambda: {plugin.instance_name}.disconnect())"
+                    )
+        lines.append("    finally:")
         if disconnect_lines:
-            lines.extend(disconnect_lines)
+            lines.append("        with _DisconnectStack() as _disconnects:")
+            lines.extend(reversed(disconnect_lines))
         else:
-            lines.append("    pass")
+            lines.append("        pass")
         lines.append("")
 
         code = "\n".join(lines)

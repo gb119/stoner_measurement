@@ -63,6 +63,7 @@ class MainWindow(QWidget):
         display_registry=None,
         display_factory_id: str | None = None,
         display_settings=None,
+        controller_context=None,
     ) -> None:
         super().__init__(parent)
 
@@ -75,6 +76,7 @@ class MainWindow(QWidget):
             registry=display_registry,
             factory_id=display_factory_id,
             settings=display_settings,
+            controller_context=controller_context,
         )
         self._config_panel = ConfigPanel(plugin_manager=plugin_manager, parent=self)
 

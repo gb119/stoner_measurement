@@ -611,11 +611,7 @@ class TestMeasurementApp:
     def test_engine_indicator_menu_enables_connect_when_disconnected(self, qapp):
         app = MeasurementApp()
         try:
-            menu = app._build_engine_indicator_menu(
-                "Temperature controller",
-                app._temp_panel._engine,  # noqa: SLF001
-                "disconnected",
-            )
+            menu = app._provider_controls["temperature"]._connection_menu()
             actions = menu.actions()
             assert [action.text() for action in actions] == ["Connect", "Disconnect"]
             assert actions[0].isEnabled() is True
@@ -624,13 +620,12 @@ class TestMeasurementApp:
             app._engine.shutdown()
 
     def test_engine_indicator_menu_enables_disconnect_when_connected(self, qapp):
+        from stoner_measurement.magnet_control.types import MagnetEngineStatus
+
         app = MeasurementApp()
         try:
-            menu = app._build_engine_indicator_menu(
-                "Magnet controller",
-                app._magnet_panel._engine,  # noqa: SLF001
-                "connected",
-            )
+            app._magnet_panel._engine.publisher.engine_status_changed.emit(MagnetEngineStatus.CONNECTED)
+            menu = app._provider_controls["magnetic_field"]._connection_menu()
             actions = menu.actions()
             assert actions[0].isEnabled() is False
             assert actions[1].isEnabled() is True
@@ -648,11 +643,7 @@ class TestMeasurementApp:
                 "connect_preferred_driver",
                 lambda: calls.append("connect"),
             )
-            menu = app._build_engine_indicator_menu(
-                "Temperature controller",
-                app._temp_panel._engine,  # noqa: SLF001
-                "disconnected",
-            )
+            menu = app._provider_controls["temperature"]._connection_menu()
 
             menu.actions()[0].trigger()
             wait_temperature_tasks(app._temp_panel._engine)
@@ -663,6 +654,8 @@ class TestMeasurementApp:
     def test_engine_indicator_disconnect_action_calls_disconnect_instrument(
         self, qapp, monkeypatch
     ):
+        from stoner_measurement.motor_control.types import MotorEngineStatus
+
         app = MeasurementApp()
         calls: list[str] = []
         try:
@@ -671,11 +664,8 @@ class TestMeasurementApp:
                 "disconnect_instrument",
                 lambda: calls.append("disconnect"),
             )
-            menu = app._build_engine_indicator_menu(
-                "Motor controller",
-                app._motor_panel._engine,  # noqa: SLF001
-                "polling",
-            )
+            app._motor_panel._engine.publisher.engine_status_changed.emit(MotorEngineStatus.POLLING)
+            menu = app._provider_controls["motor_position"]._connection_menu()
 
             menu.actions()[1].trigger()
 
@@ -701,11 +691,7 @@ class TestMeasurementApp:
                 lambda _parent, title, text: warnings.append((title, text)),
             )
 
-            menu = app._build_engine_indicator_menu(
-                "Magnet controller",
-                app._magnet_panel._engine,  # noqa: SLF001
-                "disconnected",
-            )
+            menu = app._provider_controls["magnetic_field"]._connection_menu()
             menu.actions()[0].trigger()
 
             assert warnings == [

@@ -57,6 +57,11 @@ class ChartTraceControls(QWidget):
             self.name.setEnabled(False)
         self._message.hide()
 
+    def bind_sequence_engine(self, engine: SequenceEngine) -> None:
+        """Attach the launcher's trace catalogue before the panel is shown."""
+        self._engine = engine
+        self.setEnabled(True)
+
     def collect(self, channel: str, value: float, unit: str) -> None:
         """Stage one chart series value for the current update."""
         if self._trace is not None:

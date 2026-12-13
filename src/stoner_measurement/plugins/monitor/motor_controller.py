@@ -14,6 +14,7 @@ from qtpy.QtWidgets import (
 
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.motor_control.engine import MotorControllerEngine
+from stoner_measurement.motor_control.provider import motor_engine
 from stoner_measurement.plugins.monitor.base import MonitorPlugin, _reading_property
 
 
@@ -128,7 +129,7 @@ class MotorAngleMonitorPlugin(MonitorPlugin):
         return frozenset({"motor_position"})
 
     def _engine(self) -> MotorControllerEngine:
-        return MotorControllerEngine.instance()
+        return motor_engine(self.sequence_engine, MotorControllerEngine)
 
     def _refresh_catalogs(self) -> None:
         if self.sequence_engine is not None:

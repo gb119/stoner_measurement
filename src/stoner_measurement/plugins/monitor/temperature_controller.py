@@ -21,6 +21,8 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from stoner_measurement.builtin_controllers import TEMPERATURE_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.plugins.monitor.base import MonitorPlugin
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
@@ -237,7 +239,7 @@ class TemperatureMonitorPlugin(MonitorPlugin):
 
     def _engine(self) -> TemperatureControllerEngine:
         """Return the singleton temperature controller engine."""
-        return TemperatureControllerEngine.instance()
+        return legacy_controller(self.sequence_engine, TEMPERATURE_INSTANCE_ID, TemperatureControllerEngine)
 
     def _refresh_catalogs(self) -> None:
         if self.sequence_engine is not None:
@@ -818,7 +820,7 @@ class _TemperatureMonitorSettingsWidget(QWidget):
         self._loops_edit.setPlaceholderText("Comma-separated loop numbers, e.g. 1, 2")
         self._loops_edit.editingFinished.connect(self._on_loops_changed)
         sel_form.addRow("Control loops:", self._loops_edit)
-        add_catalogue_picker(sel_form, self._loops_edit, loops=True)
+        add_catalogue_picker(sel_form, self._loops_edit, loops=True, engine=self._plugin._engine())
 
         channels_text = (
             ""
@@ -831,7 +833,7 @@ class _TemperatureMonitorSettingsWidget(QWidget):
         )
         self._channels_edit.editingFinished.connect(self._on_channels_changed)
         sel_form.addRow("Sensor channels:", self._channels_edit)
-        add_catalogue_picker(sel_form, self._channels_edit)
+        add_catalogue_picker(sel_form, self._channels_edit, engine=self._plugin._engine())
 
         root.addWidget(sel_group)
 

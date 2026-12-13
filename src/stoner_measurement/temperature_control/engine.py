@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QObject
 
+from stoner_measurement.core.controller_lifecycle import controller_instance, release_controller
 from stoner_measurement.core.controller_polling import (
     ControllerPoller,
     ControllerSafeState,
@@ -198,7 +199,7 @@ class _ControllerSession(ControllerSafeState, QObject):
     # ------------------------------------------------------------------
 
     @classmethod
-    def instance(cls) -> TemperatureControllerEngine:
+    def instance(cls, *, managed_by_host: bool = False) -> TemperatureControllerEngine:
         """Return the singleton engine, creating it on first call.
 
         Returns:
@@ -214,14 +215,7 @@ class _ControllerSession(ControllerSafeState, QObject):
             >>> e1 is e2
             True
         """
-        if cls._singleton is None:
-            cls._singleton = cls()
-            app = _qapp()
-            if app is not None:
-                if cls._singleton.thread() != app.thread():
-                    cls._singleton.moveToThread(app.thread())
-                app.aboutToQuit.connect(cls._singleton.shutdown)
-        return cls._singleton
+        return controller_instance(cls, _qapp, managed_by_host=managed_by_host)
 
     # ------------------------------------------------------------------
     # Status property
@@ -1449,6 +1443,13 @@ class _ControllerSession(ControllerSafeState, QObject):
             >>> e.status
             <EngineStatus.STOPPED: 'stopped'>
         """
+        self.stop()
+        release_controller(self)
+
+    def stop(self) -> None:
+        """Stop the controller while retaining the service identity."""
+        if self._status is EngineStatus.STOPPED:
+            return
         self._controller_poller.close()
         self._timer.stop()
         with self._engine_lock:
@@ -1461,8 +1462,6 @@ class _ControllerSession(ControllerSafeState, QObject):
             self._target_setpoints.clear()
             self._set_status(EngineStatus.STOPPED)
             self._invalidate_state()
-        if TemperatureControllerEngine._singleton is self:
-            TemperatureControllerEngine._singleton = None
         self._controller_poller.join()
         logger.info("TemperatureControllerEngine: shut down.")
 

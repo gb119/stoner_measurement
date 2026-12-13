@@ -2,6 +2,8 @@
 
 from qtpy.QtWidgets import QComboBox
 
+from stoner_measurement.builtin_controllers import TEMPERATURE_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.temperature_control.references import (
     ChannelRef,
@@ -70,7 +72,9 @@ class TemperatureLoopSelector(QComboBox):
         super().__init__(parent)
         self.setObjectName("control_loop")
         self._plugin = plugin
-        self._engine = TemperatureControllerEngine.instance()
+        self._engine = legacy_controller(
+            getattr(plugin, "sequence_engine", None), TEMPERATURE_INSTANCE_ID, TemperatureControllerEngine
+        )
         self.refresh()
         self.currentIndexChanged.connect(self._selected)
         publisher = getattr(self._engine, "publisher", None)
@@ -105,11 +109,11 @@ class TemperatureLoopSelector(QComboBox):
 class TemperatureCataloguePicker(QComboBox):
     """Append an advertised reference to an editable multi-selection list."""
 
-    def __init__(self, editor, *, loops=False):
+    def __init__(self, editor, *, loops=False, engine=None):
         super().__init__(editor.parentWidget())
         self._editor = editor
         self._loops = loops
-        self._engine = TemperatureControllerEngine.instance()
+        self._engine = engine if engine is not None else TemperatureControllerEngine.instance()
         self.refresh()
         self.currentIndexChanged.connect(self._selected)
         publisher = getattr(self._engine, "publisher", None)
@@ -136,8 +140,8 @@ class TemperatureCataloguePicker(QComboBox):
         self.setCurrentIndex(0)
 
 
-def add_catalogue_picker(layout, editor, *, loops=False):
+def add_catalogue_picker(layout, editor, *, loops=False, engine=None):
     """Append advertised references to a multi-selection text field."""
-    picker = TemperatureCataloguePicker(editor, loops=loops)
+    picker = TemperatureCataloguePicker(editor, loops=loops, engine=engine)
     layout.addRow("Available:", picker)
     return picker

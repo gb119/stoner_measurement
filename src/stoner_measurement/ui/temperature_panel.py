@@ -205,7 +205,11 @@ class TemperatureControlPanel(TemperatureConnectionMixin, QWidget):
     """
 
     def __init__(
-        self, parent: QWidget | None = None, *, sequence_engine: SequenceEngine | None = None
+        self,
+        parent: QWidget | None = None,
+        *,
+        sequence_engine: SequenceEngine | None = None,
+        engine: TemperatureControllerEngine | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Temperature Control")
@@ -213,7 +217,7 @@ class TemperatureControlPanel(TemperatureConnectionMixin, QWidget):
         self.setWindowIcon(make_temperature_icon())
         self.setWindowFlags(Qt.WindowType.Window)
 
-        self._engine = TemperatureControllerEngine.instance()
+        self._engine = engine if engine is not None else TemperatureControllerEngine.instance()
         self._sequence_engine = sequence_engine
         self._service = self._engine
         self._slot = "primary"

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+from stoner_measurement.builtin_controllers import MAGNET_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
 from stoner_measurement.plugins.command.set_engine_state import SetEngineStateCommand
 
@@ -72,7 +74,7 @@ class SetFieldCommand(SetEngineStateCommand):
         return ("Field", "Target Field", "Current", "Voltage", "At Target", "Stable")
 
     def _ensure_engine(self):
-        engine = MagnetControllerEngine.instance()
+        engine = legacy_controller(self.sequence_engine, MAGNET_INSTANCE_ID, MagnetControllerEngine)
         if engine.connected_driver is None:
             engine.connect_preferred_driver()
         if engine.connected_driver is None:

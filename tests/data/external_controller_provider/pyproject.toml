@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stoner-fake-controller-provider"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["stoner_measurement>=0.10.0b9"]
+
+[project.entry-points."stoner_measurement.controller_providers"]
+"fake_controller.device" = "fake_controller:PROVIDER"
+"fake_controller.missing" = "fake_controller_absent_sdk:PROVIDER"
+
+[project.entry-points."stoner_measurement.plugins"]
+fake_controller_read = "fake_controller:ReadFakeController"
+fake_controller_capture = "fake_controller:CaptureFakeFrame"
+
+[project.entry-points."stoner_measurement.plot_displays"]
+"fake-controller-display" = "fake_controller:FakeDisplayFactory"
+
+[tool.setuptools]
+py-modules = ["fake_controller"]

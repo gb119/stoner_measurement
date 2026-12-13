@@ -8,6 +8,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from os.path import abspath
 from pathlib import Path
 from traceback import format_exception_only
@@ -33,6 +34,7 @@ from qtpy.QtWidgets import (
 
 from stoner_measurement.app_config import (
     console_font_size_setting,
+    controller_instances,
     default_data_directory,
     editor_font_size_setting,
     font_size_setting,
@@ -40,8 +42,19 @@ from stoner_measurement.app_config import (
     theme_setting,
     toolbar_icon_size_setting,
 )
+from stoner_measurement.builtin_controllers import (
+    BUILTIN_CONTROLLERS,
+    BUILTIN_INSTANCES,
+    MAGNET_INSTANCE_ID,
+    PRESSURE_INSTANCE_ID,
+    TEMPERATURE_INSTANCE_ID,
+    XRAY_INSTANCE_ID,
+)
+from stoner_measurement.core.controller_providers import ControllerRegistry
 from stoner_measurement.core.plugin_manager import PluginManager
 from stoner_measurement.core.sequence_engine import ScriptFailure, SequenceEngine
+from stoner_measurement.daq_magnet_control.provider import DAQ_MAGNET_PROVIDER
+from stoner_measurement.motor_control.provider import MOTOR_INSTANCE_ID
 from stoner_measurement.qt_compat import pyqtSlot
 from stoner_measurement.resources import (
     find_predefined_sequence,
@@ -49,6 +62,8 @@ from stoner_measurement.resources import (
     find_toolbar_icon,
     load_toolbar_config,
 )
+from stoner_measurement.ui.chart_trace_controls import ChartTraceControls
+from stoner_measurement.ui.controller_controls import ControllerControls
 from stoner_measurement.ui.data_manager import DataManagerWindow
 from stoner_measurement.ui.engine_status_indicators import EngineActivityStatusWidget
 from stoner_measurement.ui.icons import (
@@ -83,6 +98,14 @@ logger = logging.getLogger(__name__)
 _RECENT_SEQUENCES_KEY = "recentFiles/sequences"
 _RECENT_SCRIPTS_KEY = "recentFiles/scripts"
 _RECENT_FILE_LIMIT = 10
+
+_BUILTIN_UI = {
+    TEMPERATURE_INSTANCE_ID: ("temperature", "temp", "&Temperature", make_temperature_icon),
+    MAGNET_INSTANCE_ID: ("magnet", "magnet", "&Magnet", make_magnet_icon),
+    MOTOR_INSTANCE_ID: ("motor", "motor", "&Motor", make_motor_icon),
+    PRESSURE_INSTANCE_ID: ("pressure", "pressure", "&Pressure", make_pressure_icon),
+    XRAY_INSTANCE_ID: ("xray", "xray", "&X-ray", make_xray_icon),
+}
 
 # Backward-compatible status-bar colour constants retained for tests and
 # external imports. These mirror the current theme token defaults at import
@@ -177,8 +200,11 @@ class MeasurementApp(QMainWindow):
 
         # Core objects ---------------------------------------------------------
         self._plugin_manager = PluginManager()
-        self._engine = SequenceEngine(parent=self)
+        self._controllers = ControllerRegistry(bundled=(*BUILTIN_CONTROLLERS.values(), DAQ_MAGNET_PROVIDER))
+        self._engine = SequenceEngine(parent=self, controller_registry=self._controllers)
         self._app_config = load_app_config()
+        self._controllers.discover()
+        self._controllers.start((*BUILTIN_INSTANCES, *controller_instances(self._app_config)))
 
         # Tracks which plugins have been wired to the engine / plot so they can
         # be cleanly removed when the plugin list changes.
@@ -193,7 +219,9 @@ class MeasurementApp(QMainWindow):
 
         # Central widget -------------------------------------------------------
         self._main_window = MainWindow(
-            plugin_manager=self._plugin_manager, display_settings=QSettings()
+            plugin_manager=self._plugin_manager,
+            display_settings=QSettings(),
+            controller_context=self._controllers.context,
         )
         self.setCentralWidget(self._main_window)
 
@@ -222,37 +250,12 @@ class MeasurementApp(QMainWindow):
         self._data_manager = DataManagerWindow(engine=self._engine, parent=None)
         self._data_manager.trace_plotted.connect(self._on_data_manager_trace_plotted)
 
-        # Temperature control panel (hidden initially) -------------------------
-        from stoner_measurement.ui.temperature_panel import TemperatureControlPanel
-
-        self._temp_panel = TemperatureControlPanel(parent=None, sequence_engine=self._engine)
-
-        # Magnet control panel (hidden initially) ------------------------------
-        from stoner_measurement.ui.magnet_panel import MagnetControlPanel
-
-        self._magnet_panel = MagnetControlPanel(parent=None, sequence_engine=self._engine)
-
-        # Motor control panel (hidden initially) -------------------------------
-        from stoner_measurement.ui.motor_panel import MotorControlPanel
-
-        self._motor_panel = MotorControlPanel(parent=None)
-
-        # Pressure control panel (hidden initially) ----------------------------
-        from stoner_measurement.ui.pressure_panel import PressureControlPanel
-
-        self._pressure_panel = PressureControlPanel(parent=None, sequence_engine=self._engine)
-
-        # X-ray diffractometer panel (hidden initially) -----------------------
-        from stoner_measurement.ui.xray_panel import XrayControlPanel
-
-        self._xray_panel = XrayControlPanel(parent=None)
-
         # Status bar -----------------------------------------------------------
         self._status_bar = QStatusBar()
         self.setStatusBar(self._status_bar)
         self._engine_activity_status = EngineActivityStatusWidget(self._status_bar)
         self._status_bar.addPermanentWidget(self._engine_activity_status)
-        self._wire_engine_activity_status()
+        self._build_provider_controls()
         self._show_status_message("Ready")
         self._engine.status_changed.connect(self._on_engine_status_changed)
         self._engine.script_failed.connect(self._show_script_failure)
@@ -287,7 +290,6 @@ class MeasurementApp(QMainWindow):
         self._main_window.tabs.currentChanged.connect(self._on_tab_changed)
         self._on_tab_changed(self._main_window.tabs.currentIndex())
         self._build_toolbar()
-        self._initialise_feature_registry()
         self._apply_app_config()
 
         # Update window title when the active script tab changes --------------
@@ -316,50 +318,70 @@ class MeasurementApp(QMainWindow):
         self._refresh_sequence_tab_titles()
         self._update_window_title()
 
-    def _initialise_feature_registry(self) -> None:
-        """Collect per-feature UI objects so visibility is driven from one registry."""
-        self._feature_ui = {
-            "temperature": {
-                "action": self._act_show_temp_panel,
-                "make_safe_action": self._act_make_safe_temp,
-                "stop_action": self._act_stop_temp_engine,
-                "menu_action": self._temperature_menu.menuAction(),
-                "indicator": self._engine_activity_status.temperature_indicator,
-                "panel": self._temp_panel,
-            },
-            "magnetic_field": {
-                "action": self._act_show_magnet_panel,
-                "make_safe_action": self._act_make_safe_magnet,
-                "stop_action": self._act_stop_magnet_engine,
-                "menu_action": self._magnet_menu.menuAction(),
-                "indicator": self._engine_activity_status.magnet_indicator,
-                "panel": self._magnet_panel,
-            },
-            "motor_position": {
-                "action": self._act_show_motor_panel,
-                "make_safe_action": self._act_make_safe_motor,
-                "stop_action": self._act_stop_motor_engine,
-                "menu_action": self._motor_menu.menuAction(),
-                "indicator": self._engine_activity_status.motor_indicator,
-                "panel": self._motor_panel,
-            },
-            "pressure": {
-                "action": self._act_show_pressure_panel,
-                "make_safe_action": self._act_make_safe_pressure,
-                "stop_action": self._act_stop_pressure_engine,
-                "menu_action": self._pressure_menu.menuAction(),
-                "indicator": self._engine_activity_status.pressure_indicator,
-                "panel": self._pressure_panel,
-            },
-            "xray": {
-                "action": self._act_show_xray_panel,
-                "make_safe_action": self._act_make_safe_xray,
-                "stop_action": self._act_stop_xray_engine,
-                "menu_action": self._xray_menu.menuAction(),
-                "indicator": self._engine_activity_status.xray_indicator,
-                "panel": self._xray_panel,
-            },
-        }
+    @property
+    def controller_registry(self) -> ControllerRegistry:
+        """Return the registry used by the launcher and its Preferences."""
+        return self._controllers
+
+    def _build_provider_controls(self) -> None:
+        """Compose built-in and external controller UI from the same registry."""
+        self._provider_controls = {}
+        self._feature_ui = {}
+        for instance in self._controllers.instances:
+            instance_id = instance.instance_id
+            builtin = _BUILTIN_UI.get(instance_id)
+            if builtin is None:
+                indicator = self._engine_activity_status.add_indicator(self._controllers.label(instance))
+                controls = ControllerControls(self, self._controllers, instance, indicator)
+            else:
+                name, suffix, menu_title, icon = builtin
+                indicator = getattr(self._engine_activity_status, f"{name}_indicator")
+                controls = ControllerControls(
+                    self,
+                    self._controllers,
+                    instance,
+                    indicator,
+                    icon=icon(),
+                    show_text=f"Show {menu_title} Control",
+                    stop_text=f"Stop {instance.label} &Engine",
+                    connection_label=(
+                        "X-ray diffractometer" if instance_id == XRAY_INSTANCE_ID
+                        else f"{instance.label} controller"
+                    ),
+                )
+                panel = self._initialise_builtin_panel(controls, instance_id)
+                self._feature_ui[instance_id] = {
+                    "action": controls.open_action,
+                    "stop_action": controls.stop_action,
+                    "make_safe_action": controls.make_safe_action,
+                    "indicator": indicator,
+                    "panel": panel,
+                }
+                # Existing UI callers use these named panel and action references.
+                setattr(self, f"_{suffix}_panel", panel)
+                setattr(self, f"_act_show_{suffix}_panel", controls.open_action)
+                setattr(self, f"_act_stop_{suffix}_engine", controls.stop_action)
+                setattr(self, f"_act_make_safe_{suffix}", controls.make_safe_action)
+            controls.notice.connect(self._show_make_safe_reminder, Qt.ConnectionType.QueuedConnection)
+            self._provider_controls[instance_id] = controls
+
+    def _initialise_builtin_panel(self, controls: ControllerControls, instance_id: str):
+        """Keep built-in background chart recording and the shared Make Safe button."""
+        if not controls.has_panel:
+            return None
+        try:
+            panel = controls.get_panel()
+        except Exception:
+            logger.exception("Could not create the %s control panel.", controls.name)
+            controls.open_action.setEnabled(False)
+            return None
+        chart_controls = panel.findChild(ChartTraceControls)
+        if chart_controls is not None:
+            chart_controls.bind_sequence_engine(self._engine)
+        button = panel.make_safe_button
+        button.operation = partial(self._controllers.make_safe, instance_id)
+        controls.share_make_safe_action(button.action)
+        return panel
 
     def _feature_enabled(self, feature: str) -> bool:
         return bool(self._app_config.get("features", {}).get(feature, True))
@@ -370,10 +392,19 @@ class MeasurementApp(QMainWindow):
             action = entry["make_safe_action"]
             if self._feature_enabled(feature) and action.isEnabled():
                 action.trigger()
+        for instance_id, controls in self._provider_controls.items():
+            if instance_id not in self._feature_ui and controls.make_safe_action.isEnabled():
+                controls.make_safe_action.trigger()
 
     def _plugin_is_visible(self, _ep_name: str, plugin: object) -> bool:
         required = getattr(plugin, "controller_features", frozenset())
-        return all(self._feature_enabled(feature) for feature in required)
+        if not all(self._feature_enabled(feature) for feature in required):
+            return False
+        providers = getattr(plugin, "required_controller_providers", frozenset())
+        return not providers or providers <= {
+            instance.provider_id for instance in self._controllers.instances
+            if self._controllers.provider(instance.provider_id) is not None
+        }
 
     def _apply_app_config(self) -> None:
         """Apply the current application config to plugin visibility and UI affordances."""
@@ -393,173 +424,14 @@ class MeasurementApp(QMainWindow):
             entry["stop_action"].setVisible(enabled)
             entry["menu_action"].setVisible(enabled)
             entry["indicator"].setVisible(enabled)
-            if not enabled:
+            if not enabled and entry["panel"] is not None:
                 entry["panel"].close()
-        self._engines_menu.menuAction().setVisible(any_engine_visible)
+        has_external = any(instance_id not in self._feature_ui for instance_id in self._provider_controls)
+        self._engines_menu.menuAction().setVisible(any_engine_visible or has_external)
 
     # ------------------------------------------------------------------
     # Plugin synchronisation
     # ------------------------------------------------------------------
-
-    def _wire_engine_activity_status(self) -> None:
-        """Connect background controller engine signals to status-bar indicators."""
-        temp_engine = self._temp_panel._engine  # noqa: SLF001
-        magnet_engine = self._magnet_panel._engine  # noqa: SLF001
-        motor_engine = self._motor_panel._engine  # noqa: SLF001
-        pressure_engine = self._pressure_panel._engine  # noqa: SLF001
-        xray_engine = self._xray_panel._engine  # noqa: SLF001
-
-        status = self._engine_activity_status
-
-        temp_engine.publisher.engine_status_changed.connect(status.set_temperature_status)
-        temp_engine.publisher.poll_activity.connect(status.blink_temperature)
-        status.set_temperature_status(temp_engine.status)
-        status.temperature_indicator.set_safe_state_reader(lambda: temp_engine.is_safe)
-
-        magnet_engine.publisher.engine_status_changed.connect(status.set_magnet_status)
-        magnet_engine.publisher.poll_activity.connect(status.blink_magnet)
-        status.set_magnet_status(magnet_engine.status)
-        status.magnet_indicator.set_safe_state_reader(lambda: magnet_engine.is_safe)
-
-        motor_engine.publisher.engine_status_changed.connect(status.set_motor_status)
-        motor_engine.publisher.poll_activity.connect(status.blink_motor)
-        status.set_motor_status(motor_engine.status)
-        status.motor_indicator.set_safe_state_reader(lambda: motor_engine.is_safe)
-
-        pressure_engine.publisher.engine_status_changed.connect(status.set_pressure_status)
-        pressure_engine.publisher.poll_activity.connect(status.blink_pressure)
-        status.set_pressure_status(pressure_engine.status)
-
-        xray_engine.publisher.engine_status_changed.connect(status.set_xray_status)
-        xray_engine.publisher.poll_activity.connect(status.blink_xray)
-        status.set_xray_status(xray_engine.status)
-        for engine in (pressure_engine, xray_engine):
-            engine.publisher.make_safe_unavailable.connect(
-                self._show_make_safe_reminder, Qt.ConnectionType.QueuedConnection
-            )
-
-        status.temperature_indicator.set_context_menu_builder(
-            lambda: self._build_engine_indicator_menu(
-                "Temperature controller",
-                temp_engine,
-                status.temperature_indicator.status_text,
-            )
-        )
-        status.magnet_indicator.set_context_menu_builder(
-            lambda: self._build_engine_indicator_menu(
-                "Magnet controller",
-                magnet_engine,
-                status.magnet_indicator.status_text,
-            )
-        )
-        status.motor_indicator.set_context_menu_builder(
-            lambda: self._build_engine_indicator_menu(
-                "Motor controller",
-                motor_engine,
-                status.motor_indicator.status_text,
-            )
-        )
-        status.pressure_indicator.set_context_menu_builder(
-            lambda: self._build_engine_indicator_menu(
-                "Pressure controller",
-                pressure_engine,
-                status.pressure_indicator.status_text,
-            )
-        )
-        status.xray_indicator.set_context_menu_builder(
-            lambda: self._build_engine_indicator_menu(
-                "X-ray diffractometer",
-                xray_engine,
-                status.xray_indicator.status_text,
-            )
-        )
-
-    def _build_engine_indicator_menu(
-        self,
-        engine_label: str,
-        engine: object,
-        status_text: str,
-    ) -> QMenu:
-        """Return the context menu used by a status-bar engine indicator."""
-        from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
-
-        menu = QMenu(self)
-
-        can_connect = status_text in {"disconnected", "error"}
-        can_disconnect = status_text not in {"disconnected", "stopped"}
-        if isinstance(engine, TemperatureControllerEngine):
-            can_connect = status_text != "stopped" and any(
-                engine.controller_enabled(slot) and session.connected_driver is None
-                for slot, session in engine.controllers.items()
-            )
-            can_disconnect = any(
-                session.connected_driver is not None for session in engine.controllers.values()
-            )
-
-        connect_action = menu.addAction("Connect")
-        connect_action.setEnabled(can_connect)
-        connect_action.triggered.connect(
-            lambda: self._connect_engine_from_indicator(engine_label, engine)
-        )
-
-        disconnect_action = menu.addAction("Disconnect")
-        disconnect_action.setEnabled(can_disconnect)
-        disconnect_action.triggered.connect(
-            lambda: self._disconnect_engine_from_indicator(engine_label, engine)
-        )
-        return menu
-
-    def _connect_engine_from_indicator(self, engine_label: str, engine: object) -> None:
-        """Connect an engine from its persisted preferred settings."""
-        from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
-
-        if isinstance(engine, TemperatureControllerEngine):
-            from stoner_measurement.ui.temperature_tasks import tasks_for
-
-            for slot, session in engine.controllers.items():
-                if not engine.controller_enabled(slot) or session.connected_driver is not None:
-                    continue
-                tasks_for(engine).submit(
-                    self, ("temperature-connection", slot), session,
-                    session.connect_preferred_driver, lambda _result: None,
-                    lambda error, slot=slot: QMessageBox.warning(
-                        self, "Temperature Connect", f"{slot.capitalize()} controller: {error}"
-                    ), lifecycle=True,
-                )
-            return
-        try:
-            engine.connect_preferred_driver()
-        except Exception as exc:
-            QMessageBox.warning(
-                self,
-                f"{engine_label} Connect",
-                f"Could not connect {engine_label.lower()}.\n\n{exc}",
-            )
-
-    def _disconnect_engine_from_indicator(self, engine_label: str, engine: object) -> None:
-        """Disconnect an engine so it stops polling hardware."""
-        from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
-
-        if isinstance(engine, TemperatureControllerEngine):
-            from stoner_measurement.ui.temperature_tasks import tasks_for
-
-            for slot, session in engine.controllers.items():
-                tasks_for(engine).submit(
-                    self, ("temperature-connection", slot), session,
-                    session.disconnect_instrument, lambda _result: None,
-                    lambda error, slot=slot: QMessageBox.warning(
-                        self, "Temperature Disconnect", f"{slot.capitalize()} controller: {error}"
-                    ), lifecycle=True,
-                )
-            return
-        try:
-            engine.disconnect_instrument()
-        except Exception as exc:
-            QMessageBox.warning(
-                self,
-                f"{engine_label} Disconnect",
-                f"Could not disconnect {engine_label.lower()}.\n\n{exc}",
-            )
 
     @pyqtSlot(str)
     def _show_make_safe_reminder(self, message: str) -> None:
@@ -833,6 +705,7 @@ class MeasurementApp(QMainWindow):
         self._act_pause.setShortcut(Qt.Key.Key_F7)
         self._act_pause.setStatusTip("Pause or resume the running sequence")
         self._act_pause.triggered.connect(self._on_pause)
+        self._engine.pause_available_changed.connect(self._act_pause.setEnabled)
 
         self._act_stop = QAction(
             make_stop_icon(),
@@ -900,70 +773,6 @@ class MeasurementApp(QMainWindow):
         self._act_show_data_manager.setShortcut(QKeySequence("Ctrl+Shift+D"))
         self._act_show_data_manager.setStatusTip("Inspect, plot and save trace data")
         self._act_show_data_manager.triggered.connect(self._on_show_data_manager)
-
-        self._act_show_temp_panel = QAction(
-            make_temperature_icon(), "Show &Temperature Control", self
-        )
-        self._act_show_temp_panel.setStatusTip("Open the temperature controller panel")
-        self._act_show_temp_panel.triggered.connect(self._on_show_temp_panel)
-
-        self._act_make_safe_temp = self._temp_panel.make_safe_button.action
-
-        self._act_stop_temp_engine = QAction("Stop Temperature &Engine", self)
-        self._act_stop_temp_engine.setStatusTip(
-            "Stop the temperature controller engine and disconnect hardware"
-        )
-        self._act_stop_temp_engine.triggered.connect(self._on_stop_temp_engine)
-
-        self._act_show_magnet_panel = QAction(make_magnet_icon(), "Show &Magnet Control", self)
-        self._act_show_magnet_panel.setStatusTip("Open the magnet controller panel")
-        self._act_show_magnet_panel.triggered.connect(self._on_show_magnet_panel)
-
-        self._act_make_safe_magnet = self._magnet_panel.make_safe_button.action
-
-        self._act_stop_magnet_engine = QAction("Stop Magnet &Engine", self)
-        self._act_stop_magnet_engine.setStatusTip(
-            "Stop the magnet controller engine and disconnect hardware"
-        )
-        self._act_stop_magnet_engine.triggered.connect(self._on_stop_magnet_engine)
-
-        self._act_show_motor_panel = QAction(make_motor_icon(), "Show &Motor Control", self)
-        self._act_show_motor_panel.setStatusTip("Open the motor controller panel")
-        self._act_show_motor_panel.triggered.connect(self._on_show_motor_panel)
-
-        self._act_make_safe_motor = self._motor_panel.make_safe_button.action
-
-        self._act_stop_motor_engine = QAction("Stop Motor &Engine", self)
-        self._act_stop_motor_engine.setStatusTip(
-            "Stop the motor controller engine and disconnect hardware"
-        )
-        self._act_stop_motor_engine.triggered.connect(self._on_stop_motor_engine)
-
-        self._act_show_pressure_panel = QAction(
-            make_pressure_icon(), "Show &Pressure Control", self
-        )
-        self._act_show_pressure_panel.setStatusTip("Open the pressure controller panel")
-        self._act_show_pressure_panel.triggered.connect(self._on_show_pressure_panel)
-
-        self._act_make_safe_pressure = self._pressure_panel.make_safe_button.action
-
-        self._act_stop_pressure_engine = QAction("Stop Pressure &Engine", self)
-        self._act_stop_pressure_engine.setStatusTip(
-            "Stop the pressure controller engine and disconnect hardware"
-        )
-        self._act_stop_pressure_engine.triggered.connect(self._on_stop_pressure_engine)
-
-        self._act_show_xray_panel = QAction(make_xray_icon(), "Show &X-ray Control", self)
-        self._act_show_xray_panel.setStatusTip("Open the X-ray diffractometer panel")
-        self._act_show_xray_panel.triggered.connect(self._on_show_xray_panel)
-
-        self._act_make_safe_xray = self._xray_panel.make_safe_button.action
-
-        self._act_stop_xray_engine = QAction("Stop X-ray &Engine", self)
-        self._act_stop_xray_engine.setStatusTip(
-            "Stop the X-ray controller engine and disconnect hardware"
-        )
-        self._act_stop_xray_engine.triggered.connect(self._on_stop_xray_engine)
 
         self._act_make_all_safe = QAction("Make All Safe", self)
         self._act_make_all_safe.setStatusTip("Run Make Safe for every controller enabled in Preferences")
@@ -1085,35 +894,15 @@ class MeasurementApp(QMainWindow):
         self._engines_menu.addAction(self._act_make_all_safe)
         self._engines_menu.addSeparator()
 
-        self._temperature_menu = self._engines_menu.addMenu(make_temperature_icon(), "&Temperature")
-        self._temperature_menu.addAction(self._act_show_temp_panel)
-        self._temperature_menu.addAction(self._act_make_safe_temp)
-        self._temperature_menu.addSeparator()
-        self._temperature_menu.addAction(self._act_stop_temp_engine)
-
-        self._magnet_menu = self._engines_menu.addMenu(make_magnet_icon(), "&Magnet")
-        self._magnet_menu.addAction(self._act_show_magnet_panel)
-        self._magnet_menu.addAction(self._act_make_safe_magnet)
-        self._magnet_menu.addSeparator()
-        self._magnet_menu.addAction(self._act_stop_magnet_engine)
-
-        self._motor_menu = self._engines_menu.addMenu(make_motor_icon(), "&Motor")
-        self._motor_menu.addAction(self._act_show_motor_panel)
-        self._motor_menu.addAction(self._act_make_safe_motor)
-        self._motor_menu.addSeparator()
-        self._motor_menu.addAction(self._act_stop_motor_engine)
-
-        self._pressure_menu = self._engines_menu.addMenu(make_pressure_icon(), "&Pressure")
-        self._pressure_menu.addAction(self._act_show_pressure_panel)
-        self._pressure_menu.addAction(self._act_make_safe_pressure)
-        self._pressure_menu.addSeparator()
-        self._pressure_menu.addAction(self._act_stop_pressure_engine)
-
-        self._xray_menu = self._engines_menu.addMenu(make_xray_icon(), "&X-ray")
-        self._xray_menu.addAction(self._act_show_xray_panel)
-        self._xray_menu.addAction(self._act_make_safe_xray)
-        self._xray_menu.addSeparator()
-        self._xray_menu.addAction(self._act_stop_xray_engine)
+        for instance_id, controls in self._provider_controls.items():
+            builtin = _BUILTIN_UI.get(instance_id)
+            if builtin is None:
+                controls.add_menu(self._engines_menu)
+                continue
+            name, _suffix, title, _icon = builtin
+            menu = controls.add_menu(self._engines_menu, title=title)
+            self._feature_ui[instance_id]["menu_action"] = menu.menuAction()
+            setattr(self, f"_{name}_menu", menu)
         # Help menu
         help_menu = menu_bar.addMenu("&Help")
         help_menu.addAction(self._act_user_guide)
@@ -1197,11 +986,9 @@ class MeasurementApp(QMainWindow):
         toolbar.addAction(self._act_show_log)
         toolbar.addAction(self._act_show_data_manager)
         toolbar.addSeparator()
-        toolbar.addAction(self._act_show_temp_panel)
-        toolbar.addAction(self._act_show_magnet_panel)
-        toolbar.addAction(self._act_show_motor_panel)
-        toolbar.addAction(self._act_show_pressure_panel)
-        toolbar.addAction(self._act_show_xray_panel)
+        for controls in self._provider_controls.values():
+            if controls.show_on_toolbar:
+                toolbar.addAction(controls.open_action)
         self._toolbar = toolbar
         self._configured_toolbar_items = []
         self._add_configured_toolbar_buttons()
@@ -1216,11 +1003,10 @@ class MeasurementApp(QMainWindow):
             (self._act_show_value_watch, make_watch_icon),
             (self._act_show_log, make_log_icon),
             (self._act_show_data_manager, make_data_manager_icon),
-            (self._act_show_temp_panel, make_temperature_icon),
-            (self._act_show_magnet_panel, make_magnet_icon),
-            (self._act_show_motor_panel, make_motor_icon),
-            (self._act_show_pressure_panel, make_pressure_icon),
-            (self._act_show_xray_panel, make_xray_icon),
+            *(
+                (self._provider_controls[key].open_action, icon)
+                for key, (_name, _suffix, _title, icon) in _BUILTIN_UI.items()
+            ),
         )
         for action, factory in factories:
             action.setIcon(factory(size))
@@ -2359,58 +2145,6 @@ class MeasurementApp(QMainWindow):
             QMessageBox.warning(self, "Sequence Script Generation Error", message)
             return None
 
-    def _on_show_temp_panel(self) -> None:
-        """Show the temperature control panel, raising it if already open."""
-        self._temp_panel.show_and_raise()
-
-    def _on_stop_temp_engine(self) -> None:
-        """Stop the temperature controller engine and disconnect the instrument."""
-        from stoner_measurement.temperature_control.engine import (
-            TemperatureControllerEngine,
-        )
-
-        TemperatureControllerEngine.instance().shutdown()
-
-    def _on_show_magnet_panel(self) -> None:
-        """Show the magnet control panel, raising it if already open."""
-        self._magnet_panel.show_and_raise()
-
-    def _on_stop_magnet_engine(self) -> None:
-        """Stop the magnet controller engine and disconnect the instrument."""
-        from stoner_measurement.magnet_control.engine import MagnetControllerEngine
-
-        MagnetControllerEngine.instance().shutdown()
-
-    def _on_show_motor_panel(self) -> None:
-        """Show the motor control panel, raising it if already open."""
-        self._motor_panel.show_and_raise()
-
-    def _on_stop_motor_engine(self) -> None:
-        """Stop the motor controller engine and disconnect the instrument."""
-        from stoner_measurement.motor_control.engine import MotorControllerEngine
-
-        MotorControllerEngine.instance().shutdown()
-
-    def _on_show_pressure_panel(self) -> None:
-        """Show the pressure control panel, raising it if already open."""
-        self._pressure_panel.show_and_raise()
-
-    def _on_stop_pressure_engine(self) -> None:
-        """Stop the pressure controller engine and disconnect the instrument."""
-        from stoner_measurement.pressure_control.engine import PressureControllerEngine
-
-        PressureControllerEngine.instance().shutdown()
-
-    def _on_show_xray_panel(self) -> None:
-        """Show the X-ray control panel, raising it if already open."""
-        self._xray_panel.show_and_raise()
-
-    def _on_stop_xray_engine(self) -> None:
-        """Stop the X-ray controller engine and disconnect the instrument."""
-        from stoner_measurement.xray_control.engine import XrayControllerEngine
-
-        XrayControllerEngine.instance().shutdown()
-
     def _on_user_guide(self) -> None:
         """Open the bundled offline manual in the Windows Help viewer."""
         try:
@@ -2564,6 +2298,7 @@ class MeasurementApp(QMainWindow):
             logger.debug("Application shutdown already in progress; skipping duplicate request.")
             return
         self._shutdown_in_progress = True
+        self._engine.stop()
         self._plot_service.shutdown()
         logger.info("Application shutdown starting.")
 
@@ -2576,11 +2311,6 @@ class MeasurementApp(QMainWindow):
             self._data_manager,
             self._value_watch,
             self._log_viewer,
-            self._temp_panel,
-            self._magnet_panel,
-            self._motor_panel,
-            self._pressure_panel,
-            self._xray_panel,
         ):
             widget_name = f"{type(widget).__name__}"
             try:
@@ -2591,20 +2321,19 @@ class MeasurementApp(QMainWindow):
             except Exception:
                 logger.exception("Failed while closing auxiliary window: %s", widget_name)
 
-        for engine in (
-            self._engine,
-            self._temp_panel._engine,  # noqa: SLF001
-            self._magnet_panel._engine,  # noqa: SLF001
-            self._motor_panel._engine,  # noqa: SLF001
-            self._pressure_panel._engine,  # noqa: SLF001
-            self._xray_panel._engine,  # noqa: SLF001
-        ):
-            engine_name = f"{type(engine).__name__}"
+        try:
+            self._engine.shutdown()
+        except Exception:
+            logger.exception("Failed while shutting down the sequence engine.")
+
+        for instance_id, controls in self._provider_controls.items():
             try:
-                logger.debug("Shutting down engine: %s", engine_name)
-                engine.shutdown()
+                if instance_id in self._feature_ui and controls.panel is not None:
+                    controls.panel._allow_exit_close = True  # noqa: SLF001
+                controls.close()
             except Exception:
-                logger.exception("Failed while shutting down engine: %s", engine_name)
+                logger.exception("Failed while closing controller controls: %s", controls.name)
+        self._controllers.shutdown()
 
         logger.info("Application shutdown complete.")
 

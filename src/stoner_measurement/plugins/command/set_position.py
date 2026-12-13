@@ -9,6 +9,7 @@ from qtpy.QtWidgets import QComboBox, QFormLayout, QWidget
 
 from stoner_measurement.instruments.motor_controller import MotorMoveDirection
 from stoner_measurement.motor_control.engine import MotorControllerEngine
+from stoner_measurement.motor_control.provider import motor_engine
 from stoner_measurement.plugins.command.set_engine_state import SetEngineStateCommand
 from stoner_measurement.plugins.state._motor_controller_plugin import _normalise_direction
 
@@ -86,7 +87,7 @@ class SetPositionCommand(SetEngineStateCommand):
         return ("Position", "Target Position", "Angular Rate", "At Target", "Stable")
 
     def _ensure_engine(self):
-        engine = MotorControllerEngine.instance()
+        engine = motor_engine(self.sequence_engine, MotorControllerEngine)
         if engine.connected_driver is None:
             engine.connect_preferred_driver()
         if engine.connected_driver is None:

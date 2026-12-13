@@ -46,6 +46,8 @@ class PlotDisplayHost(QWidget):
         registry (PlotDisplayRegistry | None): Discovered factories; discover
             installed factories when omitted.
         factory_id (str): Startup selection, falling back to Cartesian on error.
+        controller_context: Optional lookup for displays implementing
+            ``bind_controller_context(context)``.
 
     Replacement requires an idle service and engine; failed candidates leave
     the current display in place. Preferences exclude measurement arrays.
@@ -57,7 +59,14 @@ class PlotDisplayHost(QWidget):
     _selection_requested = pyqtSignal(object)
 
     def __init__(
-        self, parent=None, *, registry=None, factory_id=None, settings=None, idle_check=None
+        self,
+        parent=None,
+        *,
+        registry=None,
+        factory_id=None,
+        settings=None,
+        idle_check=None,
+        controller_context=None,
     ) -> None:
         app = QApplication.instance()
         if app is None or QThread.currentThread() != app.thread():
@@ -71,6 +80,7 @@ class PlotDisplayHost(QWidget):
         self._closed = False
         self.switch_requires_reset = False
         self._settings = settings
+        self._controller_context = controller_context
         self._settings_cache: dict[str, dict] = {}
         self._hidden_styles: dict[str, dict] = {}
         self.idle_check = idle_check or (lambda: True)
@@ -112,6 +122,9 @@ class PlotDisplayHost(QWidget):
         try:
             display = factory.create(container)
             self._validate_display(display, container, factory)
+            bind = getattr(display, "bind_controller_context", None)
+            if self._controller_context is not None and callable(bind):
+                bind(self._controller_context)
             layout.addWidget(display.widget)
         except Exception:
             closed_widget = None

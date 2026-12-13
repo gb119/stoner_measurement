@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QObject
 
+from stoner_measurement.core.controller_lifecycle import controller_instance, release_controller
 from stoner_measurement.core.controller_polling import (
     ControllerPoller,
     ControllerTimer,
@@ -98,15 +99,8 @@ class XrayControllerEngine(QObject):
         self._apply_configuration(load_xray_controller_config())
 
     @classmethod
-    def instance(cls) -> XrayControllerEngine:
-        if cls._singleton is None:
-            cls._singleton = cls()
-            app = _qapp()
-            if app is not None:
-                if cls._singleton.thread() != app.thread():
-                    cls._singleton.moveToThread(app.thread())
-                app.aboutToQuit.connect(cls._singleton.shutdown)
-        return cls._singleton
+    def instance(cls, *, managed_by_host: bool = False) -> XrayControllerEngine:
+        return controller_instance(cls, _qapp, managed_by_host=managed_by_host)
 
     @property
     def status(self) -> XrayEngineStatus:
@@ -530,6 +524,12 @@ class XrayControllerEngine(QObject):
 
     @pyqtSlot()
     def shutdown(self) -> None:
+        """Stop the controller and release its singleton reference."""
+        self.stop()
+        release_controller(self)
+
+    def stop(self) -> None:
+        """Stop motion and polling while retaining the service identity."""
         if self._status is XrayEngineStatus.STOPPED:
             return
         self._controller_poller.close()

@@ -266,9 +266,9 @@ class XrayGeometryWidget(QWidget):
 class XrayControlPanel(QWidget):
     """Connect, move and count with the X-ray diffractometer engine."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, engine: XrayControllerEngine | None = None) -> None:
         super().__init__(parent)
-        self._engine = XrayControllerEngine.instance()
+        self._engine = engine if engine is not None else XrayControllerEngine.instance()
         self._wharfdale_address = "index:0"
         self._settings_unlocked = False
         self._allow_exit_close = False

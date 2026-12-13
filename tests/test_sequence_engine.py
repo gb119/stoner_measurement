@@ -365,7 +365,7 @@ class TestCodeGeneration:
         code = engine.generate_sequence_code(["dummy"], plugins)
         assert "dummy" in code
 
-    def test_command_only_sequence_emits_finally_pass(self, engine):
+    def test_command_only_sequence_drains_provider_operations(self, engine):
         plugin = DetailsCommand()
         plugin.user = "Alice"
         plugin.sample = "S1"
@@ -373,7 +373,7 @@ class TestCodeGeneration:
         code = engine.generate_sequence_code(["details"], {"details": plugin})
 
         assert "details.configure()" in code
-        assert "finally:\n    pass" in code
+        assert "finally:\n    try:\n        _finish_current_operations()" in code
 
     def test_unknown_ep_name_produces_no_steps_comment(self, engine):
         code = engine.generate_sequence_code(["nonexistent"], {})

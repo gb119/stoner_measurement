@@ -357,17 +357,18 @@ class TemperatureServiceMixin:
         config.update(schema_version=3, controllers=controllers)
         return config
 
-    def shutdown(self):
+    def stop(self):
         """Attempt both cleanups, preserving failures for the caller."""
+        if self._status is EngineStatus.STOPPED:
+            return
         tasks = getattr(self, "_temperature_tasks", None)
         if tasks is not None:
             tasks.close()
             tasks.join()
         self._controller_poller.close()
         self._controller_poller.join()
-        was_singleton = type(self)._singleton is self
         errors = []
-        for close in (self._secondary.shutdown, super().shutdown):
+        for close in (self._secondary.shutdown, super().stop):
             try:
                 close()
             except Exception as error:
@@ -375,8 +376,6 @@ class TemperatureServiceMixin:
         self._timer.stop()
         if errors:
             self._status = EngineStatus.ERROR
-            if was_singleton:
-                type(self)._singleton = self
             raise ExceptionGroup("Temperature controller shutdown failed", errors)
 
     def set_input_channel(self, loop, channel):

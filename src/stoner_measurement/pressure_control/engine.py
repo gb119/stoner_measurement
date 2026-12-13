@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QObject
 
+from stoner_measurement.core.controller_lifecycle import controller_instance, release_controller
 from stoner_measurement.core.controller_polling import (
     ControllerPoller,
     ControllerTimer,
@@ -99,16 +100,9 @@ class PressureControllerEngine(QObject):
         self._apply_configuration(load_pressure_controller_config())
 
     @classmethod
-    def instance(cls) -> PressureControllerEngine:
+    def instance(cls, *, managed_by_host: bool = False) -> PressureControllerEngine:
         """Return the singleton engine, creating it on first call."""
-        if cls._singleton is None:
-            cls._singleton = cls()
-            app = _qapp()
-            if app is not None:
-                if cls._singleton.thread() != app.thread():
-                    cls._singleton.moveToThread(app.thread())
-                app.aboutToQuit.connect(cls._singleton.shutdown)
-        return cls._singleton
+        return controller_instance(cls, _qapp, managed_by_host=managed_by_host)
 
     @property
     def status(self) -> PressureEngineStatus:
@@ -534,6 +528,13 @@ class PressureControllerEngine(QObject):
     @pyqtSlot()
     def shutdown(self) -> None:
         """Stop polling, disconnect controllers, and release the singleton."""
+        self.stop()
+        release_controller(self)
+
+    def stop(self) -> None:
+        """Stop the controller while retaining the service identity."""
+        if self._status is PressureEngineStatus.STOPPED:
+            return
         self._controller_poller.close()
         self._timer.stop()
         with self._engine_lock:
@@ -557,8 +558,6 @@ class PressureControllerEngine(QObject):
             self._mfc_error = False
             self._set_status(PressureEngineStatus.STOPPED)
             self._latest_state = PressureEngineState(engine_status=self._status)
-        if PressureControllerEngine._singleton is self:
-            PressureControllerEngine._singleton = None
         self._controller_poller.join()
         logger.info("PressureControllerEngine: shut down.")
 

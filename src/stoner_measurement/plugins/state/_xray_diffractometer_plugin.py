@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from qtpy.QtWidgets import QComboBox, QFormLayout, QVBoxLayout, QWidget
 
+from stoner_measurement.builtin_controllers import XRAY_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.xray_control import (
     XrayControllerEngine,
@@ -54,7 +56,7 @@ class XrayDiffractometerPluginMixin:
         self.axes = XrayMotionMode.COUPLED
 
     def _engine(self) -> XrayControllerEngine:
-        return XrayControllerEngine.instance()
+        return legacy_controller(self.sequence_engine, XRAY_INSTANCE_ID, XrayControllerEngine)
 
     def _ensure_connected(self) -> XrayControllerEngine:
         engine = self._engine()

@@ -365,6 +365,7 @@ class DaqmxTracePlugin(TracePlugin):
         self._input_task: Any | None = None
         self._output_task: Any | None = None
         self._trigger_output_task: Any | None = None
+        self._daq_lease = None
         self._scan_values: np.ndarray | None = None
         self._input_channel_names: tuple[str, ...] = ()
         self._configured = False
@@ -420,6 +421,12 @@ class DaqmxTracePlugin(TracePlugin):
                 trigger_output_task = runtime.create_digital_output_task(self._output_trigger.line)
                 runtime.verify_task(
                     trigger_output_task, DaqmxTaskKind.OUTPUT, DaqmxChannelFamily.DIGITAL
+                )
+            reserve = getattr(runtime, "reserve_tasks", None)
+            if reserve is not None:
+                self._daq_lease = reserve(
+                    self.instance_name, (input_task, output_task, trigger_output_task),
+                    (self._input_trigger.terminal,),
                 )
         except Exception:
             if runtime is not None:
@@ -566,13 +573,19 @@ class DaqmxTracePlugin(TracePlugin):
         input_task, self._input_task = self._input_task, None
         output_task, self._output_task = self._output_task, None
         trigger_output_task, self._trigger_output_task = self._trigger_output_task, None
+        lease, self._daq_lease = self._daq_lease, None
         self._configured = False
         self._scan_values = None
         self._input_channel_names = ()
         failures: list[Exception] = []
+        still_open = False
         if runtime is not None:
             self._set_status(TraceStatus.DISCONNECTING)
-            for task in (trigger_output_task, output_task, input_task):
+            for attribute, task in (
+                ("_trigger_output_task", trigger_output_task),
+                ("_output_task", output_task),
+                ("_input_task", input_task),
+            ):
                 if task is not None:
                     try:
                         runtime.stop(task)
@@ -582,7 +595,14 @@ class DaqmxTracePlugin(TracePlugin):
                         runtime.close(task)
                     except Exception as exc:  # preserve cleanup of the other owned task
                         failures.append(exc)
-        self._set_status(TraceStatus.IDLE)
+                        setattr(self, attribute, task)
+                        still_open = True
+        if still_open:
+            self._runtime = runtime
+            self._daq_lease = lease
+        elif lease is not None:
+            lease.release()
+        self._set_status(TraceStatus.ERROR if still_open else TraceStatus.IDLE)
         if failures:
             raise RuntimeError(
                 "One or more DAQmx tasks could not be released cleanly."

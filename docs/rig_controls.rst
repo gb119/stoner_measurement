@@ -12,6 +12,7 @@ reference for the controller you are operating.
 
    temperature_controllers
    magnet_controllers
+   daq_magnet
    motor_controllers
    pressure_controllers
    xray_diffractometer

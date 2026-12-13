@@ -199,7 +199,11 @@ class MagnetControlPanel(QWidget):
     """
 
     def __init__(
-        self, parent: QWidget | None = None, *, sequence_engine: SequenceEngine | None = None
+        self,
+        parent: QWidget | None = None,
+        *,
+        sequence_engine: SequenceEngine | None = None,
+        engine: MagnetControllerEngine | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Magnet Control")
@@ -207,7 +211,7 @@ class MagnetControlPanel(QWidget):
         self.setWindowIcon(make_magnet_icon())
         self.setWindowFlags(Qt.WindowType.Window)
 
-        self._engine = MagnetControllerEngine.instance()
+        self._engine = engine if engine is not None else MagnetControllerEngine.instance()
         self._sequence_engine = sequence_engine
         self._driver_manager = InstrumentDriverManager()
         self._driver_manager.discover()

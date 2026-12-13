@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QObject
 
+from stoner_measurement.core.controller_lifecycle import controller_instance, release_controller
 from stoner_measurement.core.controller_polling import (
     ControllerPoller,
     ControllerSafeState,
@@ -172,16 +173,9 @@ class MotorControllerEngine(ControllerSafeState, QObject):
                 self._soft_limit = max(abs(float(clockwise_limit)), abs(float(counterclockwise_limit)))
 
     @classmethod
-    def instance(cls) -> MotorControllerEngine:
+    def instance(cls, *, managed_by_host: bool = False) -> MotorControllerEngine:
         """Return the singleton engine, creating it on first call."""
-        if cls._singleton is None:
-            cls._singleton = cls()
-            app = _qapp()
-            if app is not None:
-                if cls._singleton.thread() != app.thread():
-                    cls._singleton.moveToThread(app.thread())
-                app.aboutToQuit.connect(cls._singleton.shutdown)
-        return cls._singleton
+        return controller_instance(cls, _qapp, managed_by_host=managed_by_host)
 
     @property
     def status(self) -> MotorEngineStatus:
@@ -667,6 +661,13 @@ class MotorControllerEngine(ControllerSafeState, QObject):
     @pyqtSlot()
     def shutdown(self) -> None:
         """Stop polling, disconnect the controller, and release the singleton."""
+        self.stop()
+        release_controller(self)
+
+    def stop(self) -> None:
+        """Stop the motor engine while keeping its application-scoped identity."""
+        if self._status == MotorEngineStatus.STOPPED:
+            return
         self._controller_poller.close()
         with self._engine_lock:
             self._timer.stop()
@@ -686,8 +687,6 @@ class MotorControllerEngine(ControllerSafeState, QObject):
                 acceleration=self._acceleration,
                 engine_status=self._status,
             )
-        if MotorControllerEngine._singleton is self:
-            MotorControllerEngine._singleton = None
         self._controller_poller.join()
         logger.info("MotorControllerEngine: shut down.")
 

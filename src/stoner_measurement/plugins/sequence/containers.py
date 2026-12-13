@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor  # pylint: disable=no-name-in-module
+from concurrent.futures import ThreadPoolExecutor, as_completed  # pylint: disable=no-name-in-module
 from contextvars import copy_context
 
 from qtpy.QtCore import QObject
 from qtpy.QtWidgets import QWidget
 
+from stoner_measurement.core.run_operations import operation_run
 from stoner_measurement.plugins.base_plugin import _ABCQObjectMeta
 from stoner_measurement.plugins.sequence.base import SequencePlugin
 from stoner_measurement.qt_compat import pyqtSignal
@@ -226,13 +227,19 @@ class RunParallelPlugin(_FunctionSequencePlugin):
         if not sub_steps:
             return
 
-        with ThreadPoolExecutor(
+        with operation_run() as run, ThreadPoolExecutor(
             max_workers=len(sub_steps),
             thread_name_prefix=self.instance_name,
         ) as executor:
             futures = [executor.submit(copy_context().run, sub_step) for sub_step in sub_steps]
-            for future in futures:
-                future.result()
+            try:
+                for future in as_completed(futures):
+                    future.result()
+            except BaseException:
+                run.request_cancel()
+                for future in futures:
+                    future.cancel()
+                raise
 
     def execute_sequence(self, sub_steps: list[Callable[[], None]]) -> None:
         """Implement the standard sequence-container execution contract."""

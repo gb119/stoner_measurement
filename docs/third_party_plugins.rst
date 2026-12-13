@@ -49,6 +49,106 @@ Editable installs expose source edits, but an already running process retains
 its imported classes. Discovery failures are logged and isolated from other
 entry points.
 
+Controller providers
+--------------------
+
+Use ``stoner_measurement.controller_providers`` when a sequence step, a control
+panel or a plot display needs to share a service for the life of the application.
+Publish a :class:`~stoner_measurement.core.controller_providers.ControllerProvider`
+descriptor, or a zero-argument factory returning one, in your package metadata.
+Use a namespaced provider ID that matches its entry-point name. The descriptor
+uses ``api_version=1`` by default.
+
+.. code-block:: toml
+
+   [project.entry-points."stoner_measurement.controller_providers"]
+   "my_lab.microscope" = "my_measurement_extras.microscope:PROVIDER"
+
+Configure instances in the user's ``application.yaml``. Changes to the selected
+profile or its instances take effect on the next launch. The instance ID is the
+stable name that steps store and use for lookup. Settings are passed to the
+service factory for that instance.
+
+Configured instances of registered providers also appear in **Preferences →
+Features**. A step can declare ``required_controller_providers`` as a set of
+provider IDs to show it in the launcher catalogue only when those providers
+have enabled profile instances.
+
+The launcher also uses providers for its built-in temperature, magnet, motor,
+pressure, and X-ray controls. Their instance IDs are ``temperature``,
+``magnetic_field``, ``motor_position``, ``pressure``, and ``xray``. Temperature
+keeps both controller sessions under the same instance. The established controller
+settings and Preferences feature switches still apply to these built-in instances.
+
+.. code-block:: yaml
+
+   controller_profiles:
+     version: 1
+     active: microscope_rig
+     profiles:
+       microscope_rig:
+         instances:
+           microscope:
+             provider_id: my_lab.microscope
+             label: Kerr microscope
+             enabled: true
+             settings:
+               camera: replay
+
+Create services without opening hardware. The launcher calls ``shutdown()`` on
+each service it owns after closing controller panels and the measurement display.
+The factory owns resources it allocates until it returns successfully. A panel
+factory receives ``(service, context)`` and creates its window on the GUI thread.
+Opening and closing the panel leaves the service running. Release subscriptions
+when the panel closes and recreate them when it opens again.
+
+Steps resolve an instance with
+``self.sequence_engine.require_controller(instance_id, MyService)``. A display
+can implement ``bind_controller_context(context)`` and call
+``context.require(instance_id, MyService)`` before subscribing. Its existing
+``close()`` method releases those subscriptions. The display factory still takes
+only a parent widget. Lookup raises ``ControllerUnavailable`` for absent,
+failed or incompatible instances.
+
+Set ``toolbar=True`` to expose the panel's Engines menu action on the toolbar.
+The optional ``status(service)`` callback returns a cached ``ControllerStatus``.
+The optional ``subscribe(service, report_status, report_activity)`` callback
+returns an unsubscribe function. Connection actions use the cached status to
+decide when Connect or Disconnect is available. Make Safe runs off the GUI
+thread and is also callable from sequences. Keep it bounded and complete it
+without waiting on Qt GUI event delivery. For operations that start hardware
+work, have the service coordinate that work with its shutdown.
+
+Run-owned controller operations
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A provider which starts work for a step can use
+``stoner_measurement.core.run_operations.operation_run()``. The context
+reuses the active run in generated scripts, edited scripts and parallel
+children. It supplies a local scope for direct calls. Register an operation
+before arming hardware. Its cancellation request must return promptly and
+wake bounded I/O or acquisition waits. The worker owns abort and verifies
+its terminal state. Retire the handle once the result is terminal or the
+service has taken ownership of fault recovery.
+
+.. code-block:: python
+
+   with operation_run() as run:
+       capture = camera.prepare_capture()
+       run.register(capture, pausable=False)
+       camera.enqueue_capture(capture)
+       frame = capture.result()
+
+This assumes that ``prepare_capture()`` constructs a handle only, and that the
+worker retires it from ``run`` after publishing the result. Implement
+``request_cancel()`` and ``wait_terminal(timeout)`` on the handle. The
+camera's passive live view stays under its own service ownership. A provider
+can use ``run.run_id`` to correlate per-run capture, field and trigger records.
+``pausable=False`` disables sequence Pause for the lifetime of the operation.
+
+The independent test wheel under ``tests/data/external_controller_provider``
+illustrates provider, step and display registration from a separate package.
+
 Choose the execution contract
 -------------------------------
 

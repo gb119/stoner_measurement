@@ -136,6 +136,12 @@ class EngineActivityStatusWidget(QWidget):
         layout.addWidget(self.pressure_indicator)
         layout.addWidget(self.xray_indicator)
 
+    def add_indicator(self, label: str) -> EngineActivityIndicator:
+        """Append an indicator for a configured controller provider."""
+        indicator = EngineActivityIndicator(label, self)
+        self.layout().addWidget(indicator)
+        return indicator
+
     def set_temperature_status(self, status: object) -> None:
         """Update the temperature engine indicator."""
         self.temperature_indicator.set_status(status)

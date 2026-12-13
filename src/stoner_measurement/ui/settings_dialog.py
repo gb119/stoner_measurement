@@ -40,6 +40,7 @@ from stoner_measurement.app_config import (
     KEY_THEME,
     KEY_TOOLBAR_ICON_SIZE,
     console_font_size_setting,
+    controller_instances,
     default_data_directory,
     editor_font_size_setting,
     font_size_setting,
@@ -47,6 +48,7 @@ from stoner_measurement.app_config import (
     rig_setting,
     save_app_config,
     set_app_config_value,
+    set_controller_enabled,
     theme_setting,
     toolbar_icon_size_setting,
 )
@@ -99,6 +101,8 @@ class SettingsDialog(QDialog):
         self._plugin_catalogue_cfg = load_plugin_catalogue_config()
         self._available_plugins = dict(available_plugins or {})
         self._feature_checkboxes: dict[str, QCheckBox] = {}
+        self._provider_checkboxes: dict[str, tuple[str, QCheckBox]] = {}
+        self._controller_registry = getattr(parent, "controller_registry", None)
         app_config = load_app_config()
 
         tabs = FontAwareTabWidget(self)
@@ -236,6 +240,20 @@ class SettingsDialog(QDialog):
             form.addRow(f"{entry['label']}:", checkbox)
 
         layout.addLayout(form)
+        registry = self._controller_registry
+        profiles = app_config.get("controller_profiles")
+        self._profile_id = profiles.get("active") if isinstance(profiles, dict) else None
+        if registry is not None:
+            for instance in controller_instances(app_config, include_disabled=True):
+                if registry.provider(instance.provider_id) is None or instance.instance_id in self._feature_checkboxes:
+                    continue
+                label = registry.label(instance)
+                checkbox = QCheckBox(f"Enable {label}", tab)
+                checkbox.setChecked(instance.enabled)
+                self._provider_checkboxes[instance.instance_id] = (instance.provider_id, checkbox)
+                form.addRow(label, checkbox)
+        if self._provider_checkboxes:
+            layout.addWidget(QLabel("Controller profile changes take effect when Stoner restarts.", tab))
         layout.addStretch(1)
         return tab
 
@@ -878,4 +896,7 @@ class SettingsDialog(QDialog):
                 entry["config_key"],
                 self._feature_checkboxes[entry["key"]].isChecked(),
             )
+        if self._profile_id is not None:
+            for instance_id, (provider_id, checkbox) in self._provider_checkboxes.items():
+                set_controller_enabled(config, self._profile_id, instance_id, provider_id, checkbox.isChecked())
         save_app_config(config)

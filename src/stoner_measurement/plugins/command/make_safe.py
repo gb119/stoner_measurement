@@ -7,6 +7,7 @@ from typing import Any
 from qtpy.QtWidgets import QCheckBox, QFormLayout, QWidget
 
 from stoner_measurement.app_config import feature_enabled, load_app_config
+from stoner_measurement.builtin_controllers import BUILTIN_CONTROLLERS
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
 from stoner_measurement.motor_control.engine import MotorControllerEngine
 from stoner_measurement.plugins.command.base import CommandPlugin
@@ -31,6 +32,9 @@ class _MakeSafeOptions(QWidget):
     def __init__(self, plugin: MakeSafeCommand, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QFormLayout(self)
+        self._layout = layout
+        self._plugin = plugin
+        self._provider_rows: dict[str, QCheckBox] = {}
         self._controller_rows = {}
         for label, feature, attribute, _engine in _CONTROLLER_OPTIONS:
             check = self._add_option(layout, plugin, label, attribute)
@@ -60,6 +64,29 @@ class _MakeSafeOptions(QWidget):
             enabled = feature_enabled(feature, config=config)
             label.setVisible(enabled)
             check.setVisible(enabled)
+        registry = getattr(self._plugin.sequence_engine, "controller_registry", None)
+        choices = {instance_id: instance_id for instance_id in self._plugin.controller_ids}
+        if registry is not None:
+            for instance in registry.instances:
+                if instance.instance_id not in BUILTIN_CONTROLLERS and registry.supports_make_safe(instance.instance_id):
+                    choices[instance.instance_id] = registry.label(instance)
+        for instance_id, check in self._provider_rows.items():
+            visible = instance_id in choices
+            self._layout.labelForField(check).setVisible(visible)
+            check.setVisible(visible)
+        for instance_id, name in choices.items():
+            if instance_id not in self._provider_rows:
+                check = QCheckBox(self)
+                check.setChecked(instance_id in self._plugin.controller_ids)
+                check.toggled.connect(lambda checked, key=instance_id: self._set_provider(key, checked))
+                self._layout.addRow(name, check)
+                self._provider_rows[instance_id] = check
+
+    def _set_provider(self, instance_id: str, checked: bool) -> None:
+        if checked:
+            self._plugin.controller_ids.add(instance_id)
+        else:
+            self._plugin.controller_ids.discard(instance_id)
 
 
 class MakeSafeCommand(CommandPlugin):
@@ -68,6 +95,8 @@ class MakeSafeCommand(CommandPlugin):
     Use this command to perform the application's defined shutdown actions
     at a chosen sequence position. **General** offers **Temperature**,
     **Magnet**, and **Motor** for features enabled in **Preferences**.
+    Configured providers that support Make Safe appear by instance label.
+    Their selections are stored in ``controller_ids``.
     These three options are selected by default. The **Pressure/power** and
     **X-ray** placeholders are initially unchecked and display a reminder
     when run. The command checks Preferences again when it runs, including
@@ -130,6 +159,7 @@ class MakeSafeCommand(CommandPlugin):
         self.pressure = False
         self.xray = False
         self.always_make_safe = False
+        self.controller_ids: set[str] = set()
 
     @property
     def name(self) -> str:
@@ -137,9 +167,25 @@ class MakeSafeCommand(CommandPlugin):
 
     def execute(self) -> None:
         config = load_app_config()
+        registry = getattr(self.sequence_engine, "controller_registry", None)
         for _label, feature, attribute, engine in _CONTROLLER_OPTIONS:
             if getattr(self, attribute) and feature_enabled(feature, config=config):
-                engine.instance().make_safe()
+                if registry is not None:
+                    registry.make_safe(feature)
+                else:
+                    engine.instance().make_safe()
+        if self.controller_ids and registry is None:
+            raise RuntimeError("No controller registry for the selected Make Safe instances.")
+        if registry is not None:
+            failures = []
+            for instance_id in sorted(self.controller_ids - BUILTIN_CONTROLLERS.keys()):
+                try:
+                    registry.make_safe(instance_id)
+                except Exception as exc:
+                    exc.add_note(f"Make Safe for controller {instance_id!r}")
+                    failures.append(exc)
+            if failures:
+                raise ExceptionGroup("One or more controllers could not make safe", failures)
 
     def generate_finally_code(self, indent: int) -> list[str]:
         if not self.always_make_safe:
@@ -162,9 +208,13 @@ class MakeSafeCommand(CommandPlugin):
     def to_json(self) -> dict[str, Any]:
         data = super().to_json()
         data.update({attribute: getattr(self, attribute) for attribute in _SAVED_OPTIONS})
+        if self.controller_ids:
+            data["controller_ids"] = sorted(self.controller_ids)
         return data
 
     def _restore_from_json(self, data: dict[str, Any]) -> None:
         for attribute in _SAVED_OPTIONS:
             if attribute in data:
                 setattr(self, attribute, bool(data[attribute]))
+        ids = data.get("controller_ids", [])
+        self.controller_ids = {item for item in ids if isinstance(item, str)} if isinstance(ids, list) else set()

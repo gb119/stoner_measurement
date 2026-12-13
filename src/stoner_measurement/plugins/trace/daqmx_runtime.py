@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from contextlib import suppress
+from time import monotonic
 from typing import Any
 
 import numpy as np
 
+from stoner_measurement.core.run_operations import RunCancelled, current_run
+from stoner_measurement.instruments.daq_reservations import DAQ_RESERVATIONS, DaqResource
 from stoner_measurement.ui.widgets import (
     DaqmxChannelFamily,
     DaqmxInputTrigger,
@@ -169,6 +172,35 @@ class NidaqmxRuntime:
             task.close()
             raise
         return task
+
+    @staticmethod
+    def reserve_tasks(owner: str, tasks: tuple, terminals: tuple[str, ...] = ()):
+        """Reserve physical resources after resolving DAQmx aliases."""
+        resources = set()
+        for task in tasks:
+            if task is None:
+                continue
+            devices = tuple(device.name.casefold() for device in task.devices)
+            try:
+                names = tuple(task.channels[name].physical_channel.name for name in task.channel_names)
+                if not names:
+                    raise ValueError("The task has no physical channel names.")
+                physical = tuple(DaqResource.physical(name) for name in names)
+            except (AttributeError, KeyError, ValueError, RuntimeError):
+                resources.update(DaqResource(device, "*") for device in devices or ("*",))
+                continue
+            resources.update(physical)
+            family = task.channels.chan_type.name
+            subsystem = {"ANALOG_INPUT": "ai", "ANALOG_OUTPUT": "ao", "DIGITAL_OUTPUT": "do",
+                         "DIGITAL_INPUT": "di"}.get(family, family.casefold())
+            resources.update(DaqResource(item.device, "timing", subsystem) for item in physical)
+        for terminal in terminals:
+            if terminal:
+                resources.add(
+                    DaqResource.route(terminal) if "/" in terminal.strip("/")
+                    else DaqResource("*", "*")
+                )
+        return DAQ_RESERVATIONS.acquire(owner, resources)
 
     def create_digital_output_task(self, line: str) -> Any:
         """Create a one-line digital output task for an exported trigger pulse."""
@@ -351,6 +383,23 @@ class NidaqmxRuntime:
     @staticmethod
     def read(task: Any, samples: int, timeout: float) -> np.ndarray:
         """Read exactly *samples* per channel and normalize to channel-first shape."""
+        run = current_run()
+        if run is not None:
+            deadline = monotonic() + timeout
+            chunks = []
+            remaining = samples
+            while remaining:
+                if run.cancelled.is_set():
+                    raise RunCancelled("DAQmx acquisition cancelled.")
+                count = min(remaining, int(task.in_stream.avail_samp_per_chan), 8192)
+                if count:
+                    chunks.append(np.asarray(task.read(count, timeout=0.1)).reshape(task.number_of_channels, count))
+                    remaining -= count
+                elif monotonic() >= deadline:
+                    raise TimeoutError(f"DAQmx acquisition timed out with {remaining} samples pending.")
+                else:
+                    run.cancelled.wait(0.01)
+            return np.concatenate(chunks, axis=1)
         raw = task.read(number_of_samples_per_channel=samples, timeout=timeout)
         values = np.asarray(raw)
         if values.ndim == 1:
@@ -360,7 +409,16 @@ class NidaqmxRuntime:
     @staticmethod
     def wait_until_done(task: Any, timeout: float) -> None:
         """Wait for finite generation to complete."""
-        task.wait_until_done(timeout)
+        run = current_run()
+        if run is None:
+            task.wait_until_done(timeout)
+            return
+        deadline = monotonic() + timeout
+        while not task.is_task_done():
+            if run.cancelled.wait(0.01):
+                raise RunCancelled("DAQmx generation cancelled.")
+            if monotonic() >= deadline:
+                raise TimeoutError("DAQmx generation timed out.")
 
     @staticmethod
     def stop(task: Any) -> None:

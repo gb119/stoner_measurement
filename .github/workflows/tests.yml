@@ -101,6 +101,39 @@ jobs:
           pytest "${pytest_args[@]}"
           mv .coverage coverage-${{ matrix.qt-backend }}-${{ matrix.python-version }}
 
+      - name: Verify independently installed controller providers
+        if: matrix.qt-backend == 'pyqt5' && matrix.python-version == '3.14'
+        shell: bash -el {0}
+        env:
+          QT_API: ${{ matrix.qt-backend }}
+          QT_QPA_PLATFORM: offscreen
+          QT_QPA_FONTDIR: C:\Windows\Fonts
+        run: |
+          python -m pip wheel --no-deps --wheel-dir .provider-smoke/wheels . ./tests/data/external_controller_provider
+          python -m pip install --no-deps --target .provider-smoke/install .provider-smoke/wheels/*.whl
+          python -I - <<'PY'
+          import importlib.metadata
+          import sys
+          from pathlib import Path
+
+          target = Path(".provider-smoke/install").resolve()
+          sys.path.insert(0, str(target))
+          import fake_controller
+          import stoner_measurement
+          import pytest
+
+          for module in (stoner_measurement, fake_controller):
+              if not Path(module.__file__).resolve().is_relative_to(target):
+                  raise RuntimeError(f"Expected a wheel install for {module.__name__}.")
+          entries = importlib.metadata.entry_points(group="stoner_measurement.controller_providers")
+          if not {"fake_controller.device", "stoner_measurement.daq_magnet"} <= {entry.name for entry in entries}:
+              raise RuntimeError("Installed controller entry points are incomplete.")
+          raise SystemExit(pytest.main([
+              "tests/integration/app/test_external_controller_provider.py",
+              "tests/integration/plugin_workflows/test_daq_magnet_workflow.py",
+          ]))
+          PY
+
       - name: Upload coverage data
         uses: actions/upload-artifact@v4
         if: success()

@@ -104,14 +104,18 @@ class PressureControlPanel(QWidget):
     """Non-blocking window for pressure controller and MFC monitoring."""
 
     def __init__(
-        self, parent: QWidget | None = None, *, sequence_engine: SequenceEngine | None = None
+        self,
+        parent: QWidget | None = None,
+        *,
+        sequence_engine: SequenceEngine | None = None,
+        engine: PressureControllerEngine | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Pressure Control")
         self.setMinimumSize(820, 620)
         self.setWindowFlags(Qt.WindowType.Window)
 
-        self._engine = PressureControllerEngine.instance()
+        self._engine = engine if engine is not None else PressureControllerEngine.instance()
         self._sequence_engine = sequence_engine
         self._driver_manager = InstrumentDriverManager()
         self._driver_manager.discover()

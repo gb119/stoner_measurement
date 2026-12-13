@@ -6,6 +6,8 @@ from typing import Any
 
 from qtpy.QtWidgets import QFormLayout, QLineEdit, QWidget
 
+from stoner_measurement.builtin_controllers import PRESSURE_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.pressure_control.engine import PressureControllerEngine
 from stoner_measurement.ui.widgets import WrappingLabel
@@ -68,7 +70,8 @@ class PressureGaugeChannelCommand(CommandPlugin):
     def execute(self) -> None:
         channel = int(self.eval(self.channel_expr))
         enabled = bool(self.eval(self.enabled_expr))
-        PressureControllerEngine.instance().set_gauge_channel_enabled(channel, enabled)
+        engine = legacy_controller(self.sequence_engine, PRESSURE_INSTANCE_ID, PressureControllerEngine)
+        engine.set_gauge_channel_enabled(channel, enabled)
 
     def config_widget(self, parent: QWidget | None = None) -> QWidget:
         widget = QWidget(parent)

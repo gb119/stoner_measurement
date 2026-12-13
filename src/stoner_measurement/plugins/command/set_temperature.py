@@ -7,6 +7,8 @@ from typing import Any
 
 from qtpy.QtWidgets import QFormLayout, QWidget
 
+from stoner_measurement.builtin_controllers import TEMPERATURE_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.plugins.command.set_engine_state import SetEngineStateCommand
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.temperature_control.references import controller_id
@@ -113,7 +115,7 @@ class SetTemperatureCommand(SetEngineStateCommand):
         return 60.0 * max(0.1, self.eval_float(self.settle_timeout_minutes))
 
     def _ensure_engine(self):
-        engine = TemperatureControllerEngine.instance()
+        engine = legacy_controller(self.sequence_engine, TEMPERATURE_INSTANCE_ID, TemperatureControllerEngine)
         if hasattr(engine, "ensure_controller"):
             engine = engine.ensure_controller(self.controller_id)
         elif engine.connected_driver is None:

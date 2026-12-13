@@ -105,13 +105,15 @@ def _format_direction_mode(direction: str | None) -> str:
 class MotorControlPanel(QWidget):
     """Non-blocking window for motor controller configuration and monitoring."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, *, engine: MotorControllerEngine | None = None
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Motor Control")
         self.setMinimumSize(640, 520)
         self.setWindowFlags(Qt.WindowType.Window)
 
-        self._engine = MotorControllerEngine.instance()
+        self._engine = engine if engine is not None else MotorControllerEngine.instance()
         self._driver_manager = InstrumentDriverManager()
         self._driver_manager.discover()
         self._allow_exit_close = False

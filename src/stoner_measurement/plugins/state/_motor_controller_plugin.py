@@ -20,6 +20,7 @@ from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.core.sequence_hooks import HookScope
 from stoner_measurement.instruments.motor_controller import MotorMoveDirection
 from stoner_measurement.motor_control.engine import MotorControllerEngine
+from stoner_measurement.motor_control.provider import motor_engine
 from stoner_measurement.ui.widgets import SISpinBox
 
 if TYPE_CHECKING:
@@ -82,7 +83,7 @@ class MotorControllerPluginMixin:
             self.sequence_engine._rebuild_data_catalogs()  # noqa: SLF001
 
     def _engine(self) -> MotorControllerEngine:
-        return MotorControllerEngine.instance()
+        return motor_engine(self.sequence_engine, MotorControllerEngine)
 
     def _ensure_connected(self) -> MotorControllerEngine:
         engine = self._engine()

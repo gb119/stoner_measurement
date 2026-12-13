@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from stoner_measurement.config_utils import deep_merge, load_yaml_mapping
+from stoner_measurement.core.controller_providers import ControllerInstance
 from stoner_measurement.resources import bundled_resource_path, save_user_yaml, user_config_file
 from stoner_measurement.ui.theme import DEFAULT_THEME
 
 APP_CONFIG_FILENAME = "application.yaml"
+logger = logging.getLogger(__name__)
 
 KEY_DEFAULT_DATA_DIR = "app/default_data_directory"
 KEY_RIG = "app/rig"
@@ -54,6 +58,67 @@ DEFAULT_APP_CONFIG: dict[str, Any] = {
 def app_config_path() -> Path:
     """Return the per-user application configuration path."""
     return user_config_file(APP_CONFIG_FILENAME)
+
+
+def controller_instances(
+    config: Mapping[str, Any], *, include_disabled: bool = False
+) -> tuple[ControllerInstance, ...]:
+    """Read the configured instances of the selected controller profile."""
+    section = config.get("controller_profiles", {})
+    if not section:
+        return ()
+    if not isinstance(section, Mapping) or section.get("version") != 1:
+        logger.warning("Unsupported controller profile configuration; expected version 1.")
+        return ()
+    profile_id = section.get("active")
+    profiles = section.get("profiles", {})
+    profile = (
+        profiles.get(profile_id)
+        if isinstance(profiles, Mapping) and isinstance(profile_id, str)
+        else None
+    )
+    if not isinstance(profile, Mapping):
+        logger.warning("Controller profile %r is unavailable.", profile_id)
+        return ()
+    instances = []
+    records = profile.get("instances", {})
+    if not isinstance(records, Mapping):
+        logger.warning("Controller profile %r requires an instance mapping.", profile_id)
+        return ()
+    for instance_id, record in records.items():
+        if not isinstance(instance_id, str) or not isinstance(record, Mapping):
+            logger.warning("Invalid controller record %r in profile %r.", instance_id, profile_id)
+            continue
+        enabled = record.get("enabled", True)
+        if not isinstance(enabled, bool):
+            logger.warning("Expected a boolean enabled setting for controller %r.", instance_id)
+            continue
+        if not enabled and not include_disabled:
+            continue
+        provider_id = record.get("provider_id")
+        label = record.get("label", "")
+        settings = record.get("settings", {})
+        if (
+            not isinstance(provider_id, str)
+            or not isinstance(label, str)
+            or not isinstance(settings, Mapping)
+        ):
+            logger.warning("Invalid controller configuration for instance %r.", instance_id)
+            continue
+        instances.append(ControllerInstance(instance_id, provider_id, label, settings, enabled))
+    return tuple(instances)
+
+
+def set_controller_enabled(
+    config: dict, profile_id: str, instance_id: str, provider_id: str, enabled: bool
+) -> None:
+    """Save enablement against the same profile and provider shown in Preferences."""
+    section = config.get("controller_profiles")
+    if not isinstance(section, dict) or section.get("active") != profile_id:
+        return
+    record = section.get("profiles", {}).get(profile_id, {}).get("instances", {}).get(instance_id)
+    if isinstance(record, dict) and record.get("provider_id") == provider_id:
+        record["enabled"] = enabled
 
 
 def load_app_config() -> dict[str, Any]:

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from qtpy.QtCore import QObject
 
+from stoner_measurement.core.controller_lifecycle import controller_instance, release_controller
 from stoner_measurement.core.controller_polling import (
     ControllerPoller,
     ControllerSafeState,
@@ -242,7 +243,7 @@ class MagnetControllerEngine(ControllerSafeState, QObject):
     # ------------------------------------------------------------------
 
     @classmethod
-    def instance(cls) -> MagnetControllerEngine:
+    def instance(cls, *, managed_by_host: bool = False) -> MagnetControllerEngine:
         """Return the singleton engine, creating it on first call.
 
         Returns:
@@ -259,14 +260,7 @@ class MagnetControllerEngine(ControllerSafeState, QObject):
             True
             >>> e1.shutdown()
         """
-        if cls._singleton is None:
-            cls._singleton = cls()
-            app = _qapp()
-            if app is not None:
-                if cls._singleton.thread() != app.thread():
-                    cls._singleton.moveToThread(app.thread())
-                app.aboutToQuit.connect(cls._singleton.shutdown)
-        return cls._singleton
+        return controller_instance(cls, _qapp, managed_by_host=managed_by_host)
 
     # ------------------------------------------------------------------
     # Status property
@@ -1187,6 +1181,13 @@ class MagnetControllerEngine(ControllerSafeState, QObject):
             >>> e.status
             <MagnetEngineStatus.STOPPED: 'stopped'>
         """
+        self.stop()
+        release_controller(self)
+
+    def stop(self) -> None:
+        """Stop the controller while retaining the service identity."""
+        if self._status is MagnetEngineStatus.STOPPED:
+            return
         self._controller_poller.close()
         self._timer.stop()
         with self._engine_lock:
@@ -1205,8 +1206,6 @@ class MagnetControllerEngine(ControllerSafeState, QObject):
                 ramp_rate_current=self._ramp_rate_current,
                 engine_status=self._status,
             )
-        if MagnetControllerEngine._singleton is self:
-            MagnetControllerEngine._singleton = None
         self._controller_poller.join()
         logger.info("MagnetControllerEngine: shut down.")
 

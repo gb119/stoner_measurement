@@ -13,6 +13,8 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from stoner_measurement.builtin_controllers import TEMPERATURE_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.temperature_control.references import (
@@ -62,7 +64,7 @@ class TemperatureControllerPluginMixin:
         self.control_loop: int = 1
         self.ramp_rate: float = 1.0
         self.sensor_channels: list[str] | None = None
-        publisher = getattr(TemperatureControllerEngine.instance(), "publisher", None)
+        publisher = getattr(self._temperature_service(), "publisher", None)
         if publisher is not None:
             publisher.connection_changed.connect(self._refresh_catalogs)
 
@@ -74,12 +76,15 @@ class TemperatureControllerPluginMixin:
         if self.sequence_engine is not None:
             self.sequence_engine._rebuild_data_catalogs()  # noqa: SLF001
 
+    def _temperature_service(self) -> TemperatureControllerEngine:
+        return legacy_controller(self.sequence_engine, TEMPERATURE_INSTANCE_ID, TemperatureControllerEngine)
+
     def _engine(self) -> TemperatureControllerEngine:
-        engine = TemperatureControllerEngine.instance()
+        engine = self._temperature_service()
         return engine if self.controller_id == "primary" else engine.controller(self.controller_id)
 
     def _ensure_connected(self) -> TemperatureControllerEngine:
-        service = TemperatureControllerEngine.instance()
+        service = self._temperature_service()
         if hasattr(service, "ensure_controller"):
             service.ensure_controller(self.controller_id)
         engine = self._engine()
@@ -101,7 +106,7 @@ class TemperatureControllerPluginMixin:
         return state
 
     def _available_sensor_channels(self):
-        service = TemperatureControllerEngine.instance()
+        service = self._temperature_service()
         if hasattr(service, "channel_catalogue"):
             return [compact_reference(item.reference) for item in service.channel_catalogue()]
         return sorted(self._engine_state().readings)
@@ -182,9 +187,8 @@ class TemperatureControllerPluginMixin:
         return math.nan if setpoint is None else float(setpoint)
 
     def sensor_value(self, channel: str) -> float:
-        state = self._engine_state()
         ref = channel_ref(channel)
-        state = TemperatureControllerEngine.instance().get_engine_state()
+        state = self._temperature_service().get_engine_state()
         local = state if ref.controller_id == "primary" else state.for_controller(ref.controller_id)
         reading = local.readings.get(ref.channel)
         return math.nan if reading is None else float(reading.value)
@@ -259,7 +263,7 @@ class _TemperatureControllerSettingsWidget(QWidget):
         )
         self._sensor_edit.editingFinished.connect(self._on_sensors_changed)
         form.addRow("Reported sensors:", self._sensor_edit)
-        add_catalogue_picker(form, self._sensor_edit)
+        add_catalogue_picker(form, self._sensor_edit, engine=self._plugin._temperature_service())
 
         root.addLayout(form)
         root.addStretch(1)

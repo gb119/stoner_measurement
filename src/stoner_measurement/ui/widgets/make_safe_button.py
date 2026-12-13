@@ -40,12 +40,20 @@ class _MakeSafeWork(QRunnable):
         self.result.finished.emit(error)
 
 
+def start_make_safe(operation, finished) -> None:
+    """Run a Make Safe operation off the GUI thread and report its result."""
+    work = _MakeSafeWork(operation)
+    work.result.finished.connect(finished, Qt.ConnectionType.QueuedConnection)
+    QThreadPool.globalInstance().start(work)
+
+
 class MakeSafeButton(QPushButton):
     """Share one background request between a shutdown button and menu action."""
 
     def __init__(self, engine, parent: QWidget | None = None, *, tasks: TemperatureTasks | None = None) -> None:
         super().__init__("Make Safe", parent)
         self._engine = engine
+        self.operation = lambda: self._engine.make_safe()
         self._tasks = tasks
         self._busy = False
         self.setObjectName("makeSafeButton")
@@ -78,12 +86,10 @@ class MakeSafeButton(QPushButton):
         self.action.setEnabled(False)
         self.setText("Making Safe…")
         if self._tasks is not None:
-            if not self._tasks.submit(self, "make_safe", None, self._engine.make_safe, self._done, self._finish):
+            if not self._tasks.submit(self, "make_safe", None, self.operation, self._done, self._finish):
                 self._finish(None)
             return
-        work = _MakeSafeWork(self._engine.make_safe)
-        work.result.finished.connect(self._finish, Qt.ConnectionType.QueuedConnection)
-        QThreadPool.globalInstance().start(work)
+        start_make_safe(self.operation, self._finish)
 
     def _done(self, _result) -> None:
         """Handle successful completion from the temperature operation queue."""

@@ -7,6 +7,8 @@ from typing import Any
 
 from qtpy.QtWidgets import QFormLayout, QWidget
 
+from stoner_measurement.builtin_controllers import XRAY_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.plugins.command.set_engine_state import SetEngineStateCommand
 from stoner_measurement.plugins.state._xray_diffractometer_plugin import (
     add_xray_motion_mode_row,
@@ -103,7 +105,7 @@ class SetDiffractometerCommand(SetEngineStateCommand):
         return ("Theta", "2-Theta", "Counts", "At Target")
 
     def _ensure_engine(self) -> XrayControllerEngine:
-        engine = XrayControllerEngine.instance()
+        engine = legacy_controller(self.sequence_engine, XRAY_INSTANCE_ID, XrayControllerEngine)
         if engine.connected_driver is None:
             engine.connect_preferred_driver()
         if engine.connected_driver is None:

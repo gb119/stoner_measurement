@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+from stoner_measurement.builtin_controllers import XRAY_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.xray_control import XrayControllerEngine
@@ -57,7 +59,7 @@ class ReadDiffractometerCommand(CommandPlugin):
         return frozenset({"xray"})
 
     def execute(self) -> None:
-        engine = XrayControllerEngine.instance()
+        engine = legacy_controller(self.sequence_engine, XRAY_INSTANCE_ID, XrayControllerEngine)
         if engine.connected_driver is None:
             engine.connect_preferred_driver()
         if engine.connected_driver is None:

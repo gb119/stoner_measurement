@@ -166,6 +166,7 @@ class DaqmxPointScanPlugin(StateScanPlugin):
         self._input_task: Any | None = None
         self._output_task: Any | None = None
         self._trigger_output_task: Any | None = None
+        self._daq_lease = None
         self._input_channel_names: tuple[str, ...] = ()
         self._means: dict[str, float] = {}
         self._standard_deviations: dict[str, float] = {}
@@ -229,6 +230,12 @@ class DaqmxPointScanPlugin(StateScanPlugin):
                 trigger_output_task = runtime.create_digital_output_task(self._output_trigger.line)
                 runtime.verify_task(
                     trigger_output_task, DaqmxTaskKind.OUTPUT, DaqmxChannelFamily.DIGITAL
+                )
+            reserve = getattr(runtime, "reserve_tasks", None)
+            if reserve is not None:
+                self._daq_lease = reserve(
+                    self.instance_name, (input_task, output_task, trigger_output_task),
+                    (self._input_trigger.terminal,),
                 )
         except Exception:
             if runtime is not None:
@@ -383,11 +390,17 @@ class DaqmxPointScanPlugin(StateScanPlugin):
         input_task, self._input_task = self._input_task, None
         output_task, self._output_task = self._output_task, None
         trigger_output_task, self._trigger_output_task = self._trigger_output_task, None
+        lease, self._daq_lease = self._daq_lease, None
         self._configured = False
         self._input_channel_names = ()
         failures: list[Exception] = []
+        still_open = False
         if runtime is not None:
-            for task in (trigger_output_task, output_task, input_task):
+            for attribute, task in (
+                ("_trigger_output_task", trigger_output_task),
+                ("_output_task", output_task),
+                ("_input_task", input_task),
+            ):
                 if task is not None:
                     try:
                         runtime.stop(task)
@@ -397,6 +410,13 @@ class DaqmxPointScanPlugin(StateScanPlugin):
                         runtime.close(task)
                     except Exception as exc:
                         failures.append(exc)
+                        setattr(self, attribute, task)
+                        still_open = True
+        if still_open:
+            self._runtime = runtime
+            self._daq_lease = lease
+        elif lease is not None:
+            lease.release()
         if failures:
             raise RuntimeError(
                 "One or more DAQmx tasks could not be released cleanly."

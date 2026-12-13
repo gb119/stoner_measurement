@@ -13,6 +13,8 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from stoner_measurement.builtin_controllers import PRESSURE_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.plugins.monitor.base import MonitorPlugin
 from stoner_measurement.pressure_control.engine import PressureControllerEngine
@@ -132,7 +134,7 @@ class PressureMonitorPlugin(MonitorPlugin):
         return frozenset({"pressure"})
 
     def _engine(self) -> PressureControllerEngine:
-        return PressureControllerEngine.instance()
+        return legacy_controller(self.sequence_engine, PRESSURE_INSTANCE_ID, PressureControllerEngine)
 
     def _refresh_catalogs(self) -> None:
         if self.sequence_engine is not None:

@@ -20,6 +20,8 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from stoner_measurement.builtin_controllers import MAGNET_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.core.plugin_outputs import PluginOutputs, ScalarOutput
 from stoner_measurement.instruments.magnet_controller import HeaterState
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine, SwitchHeaterNotReady
@@ -140,7 +142,7 @@ class MagnetControllerPluginMixin:
             self.sequence_engine._rebuild_data_catalogs()  # noqa: SLF001
 
     def _engine(self) -> MagnetControllerEngine:
-        return MagnetControllerEngine.instance()
+        return legacy_controller(self.sequence_engine, MAGNET_INSTANCE_ID, MagnetControllerEngine)
 
     def _ensure_connected(self) -> MagnetControllerEngine:
         engine = self._engine()

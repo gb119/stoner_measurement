@@ -7,6 +7,8 @@ from typing import Any
 
 from qtpy.QtWidgets import QFormLayout, QWidget
 
+from stoner_measurement.builtin_controllers import PRESSURE_INSTANCE_ID
+from stoner_measurement.core.builtin_controller_adapter import legacy_controller
 from stoner_measurement.plugins.command.set_engine_state import SetEngineStateCommand
 from stoner_measurement.pressure_control.engine import PressureControllerEngine
 from stoner_measurement.ui.widgets import SISpinBox
@@ -102,7 +104,7 @@ class PressureSetFlowCommand(SetEngineStateCommand):
         self.setpoint_expr = str(value)
 
     def _ensure_engine(self):
-        engine = PressureControllerEngine.instance()
+        engine = legacy_controller(self.sequence_engine, PRESSURE_INSTANCE_ID, PressureControllerEngine)
         if engine.connected_mfc_driver is None:
             engine.connect_preferred_mfc_driver()
         if engine.connected_mfc_driver is None:

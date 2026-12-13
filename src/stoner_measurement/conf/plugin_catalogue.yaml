@@ -75,6 +75,16 @@ items:
       label: Sweep
     - plugin: magnetic_field_monitor
       label: Magnetic Field Monitor
+  - group: DAQ Magnet Control
+    items:
+    - plugin: daq_set_field
+      label: DAQ Set Field
+    - plugin: daq_field_scan
+      label: DAQ Field Scan
+    - plugin: daq_field_sweep
+      label: DAQ Field Sweep
+    - plugin: daq_field_monitor
+      label: DAQ Field Monitor
   - group: Motor Control
     items:
     - plugin: set_position
