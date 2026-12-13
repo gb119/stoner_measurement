@@ -26,6 +26,7 @@ from qtpy.QtWidgets import (
     QFormLayout,
     QHBoxLayout,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -416,9 +417,10 @@ class SaveCommand(CommandPlugin):
       state-scan and state-sweep tables.
 
     In the configuration panel you select which trace tables to save and
-    provide a **path expression**. The path
-    can be a fixed filename or a Python expression that builds a filename from
-    current sequence variables, for example::
+    provide a **path expression**. Save warns when you deselect the last trace
+    and requires at least one selected trace when the sequence configures it.
+    The path can be a fixed filename or a Python expression that builds a
+    filename from current sequence variables, for example::
 
         "f'data/run_{run_index:03d}.txt'"
 
@@ -525,7 +527,9 @@ class SaveCommand(CommandPlugin):
         self._incremental_files.clear()
 
     def configure(self) -> None:
-        """No-op lifecycle hook; Save has no hardware to configure."""
+        """Require at least one selected trace from the sequence catalogue."""
+        if not self._selected_traces(self.engine_namespace, trace_keys=None):
+            raise ValueError("Select at least one trace to save.")
 
     def disconnect(self) -> None:
         """No-op lifecycle hook; Save has no hardware to disconnect."""
@@ -1127,6 +1131,13 @@ class SaveCommand(CommandPlugin):
         traces_layout = QVBoxLayout(traces_container)
         traces_layout.setContentsMargins(4, 4, 4, 4)
 
+        def _set_trace_selected(checked: bool, trace_key: str) -> None:
+            self.trace_selection[trace_key] = checked
+            if not checked and not self._selected_traces(self.engine_namespace, trace_keys=None):
+                QMessageBox.warning(
+                    traces_container, "No traces selected", "Select at least one trace to save."
+                )
+
         def _populate_traces(traces_catalog: dict[str, str]) -> None:
             trace_keys = list(traces_catalog)
             for old_key in list(self.trace_selection):
@@ -1144,10 +1155,8 @@ class SaveCommand(CommandPlugin):
                 for trace_key in traces_catalog:
                     checkbox = QCheckBox(trace_key, traces_container)
                     checkbox.setChecked(self.trace_selection.get(trace_key, True))
-                    checkbox.stateChanged.connect(
-                        lambda state, key=trace_key: self.trace_selection.update(
-                            {key: bool(state)}
-                        )
+                    checkbox.toggled.connect(
+                        lambda checked, key=trace_key: _set_trace_selected(checked, key)
                     )
                     traces_layout.addWidget(checkbox)
             else:

@@ -143,6 +143,33 @@ class TestSaveCommand:
         assert renamed_check.isChecked() is False
         assert cmd.trace_selection == {"renamed:Dummy": False}
 
+    def test_config_widget_warns_when_the_last_trace_is_deselected(
+        self, engine, managed_plugin_config_tabs, monkeypatch
+    ):
+        from qtpy.QtWidgets import QCheckBox, QMessageBox
+
+        from stoner_measurement.plugins.trace import DummyPlugin
+
+        first = DummyPlugin()
+        second = DummyPlugin()
+        second.instance_name = "second"
+        cmd = SaveCommand()
+        engine.add_plugin("save", cmd)
+        engine.update_step_plugin_catalog([first, second, cmd])
+        warnings = []
+        monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[1:]))
+        widget = dict(managed_plugin_config_tabs(cmd))["General"]
+        checkboxes = {check.text(): check for check in widget.findChildren(QCheckBox)}
+
+        checkboxes["dummy:Dummy"].click()
+        assert warnings == []
+        checkboxes["second:Dummy"].click()
+        assert warnings == [("No traces selected", "Select at least one trace to save.")]
+        assert cmd.trace_selection == {"dummy:Dummy": False, "second:Dummy": False}
+        checkboxes["dummy:Dummy"].click()
+        assert len(warnings) == 1
+        cmd.configure()
+
     def test_execute_writes_tdi_file(self, qapp, engine, tmp_path):
         cmd = SaveCommand()
         engine.add_plugin("save", cmd)
@@ -678,6 +705,33 @@ class TestSaveCommand:
     # ------------------------------------------------------------------
     # Trace selection
     # ------------------------------------------------------------------
+
+    def test_configure_rejects_an_empty_trace_catalogue(self, engine):
+        cmd = SaveCommand()
+        engine.add_plugin("save", cmd)
+
+        with pytest.raises(ValueError, match="Select at least one trace to save"):
+            cmd.configure()
+
+    def test_configure_rejects_disabled_traces_even_with_a_stale_selection(self, engine):
+        from stoner_measurement.plugins.trace import DummyPlugin
+
+        cmd = SaveCommand()
+        engine.add_plugin("save", cmd)
+        engine.update_step_plugin_catalog([DummyPlugin(), cmd])
+        cmd.trace_selection = {"dummy:Dummy": False, "removed:Dummy": True}
+
+        with pytest.raises(ValueError, match="Select at least one trace to save"):
+            cmd.configure()
+
+    def test_configure_accepts_a_default_selection_before_acquisition(self, engine):
+        from stoner_measurement.plugins.trace import DummyPlugin
+
+        cmd = SaveCommand()
+        engine.add_plugin("save", cmd)
+        engine.update_step_plugin_catalog([DummyPlugin(), cmd])
+
+        cmd.configure()
 
     def test_trace_selection_excludes_disabled_trace(self, qapp, engine, tmp_path):
         from stoner_measurement.plugins.trace import DummyPlugin
