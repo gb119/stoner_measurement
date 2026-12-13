@@ -1,0 +1,136 @@
+{
+  "scope": "Actual commands with simulated target/read timing, synthetic tracer CPU, and transport-free timer bookkeeping; no hardware.",
+  "qt_binding": "PyQt5",
+  "gui_engine_worker_connect": {
+    "timer_active_after_worker_connect": true,
+    "configured_poll_rate_hz": 10.0,
+    "qt_messages": [],
+    "worker_started_timer_callbacks_in_350ms": 3,
+    "gui_started_timer_callbacks_in_350ms": 3
+  },
+  "synthetic_python_bookkeeping": {
+    "untraced_ms": 0.2829000004567206,
+    "traced_ms": 5.698799999663606
+  },
+  "slow_gauge_independent_flow": {
+    "full_pressure_snapshot_ms": 60.773400000471156,
+    "flow_only_snapshot_ms": 10.468600001331652
+  },
+  "100ms_xray_move": {
+    "wait_False_command_ms": 0.7175999999162741,
+    "wait_False_at_target_output": 0.0,
+    "wait_True_command_ms": 101.8999999978405,
+    "wait_True_at_target_output": 1.0
+  },
+  "scan_fallback": {
+    "50ms_target_without_automatic_poll_ms": 523.4805000000051,
+    "snapshot_reads": 2
+  },
+  "gui_poll_scheduling": {
+    "schedule_ms": 0.3232000017305836,
+    "hardware_reads_for_21_requests": 1,
+    "gui_heartbeat_callbacks_while_read_blocked": 4
+  },
+  "SetFieldCommand": {
+    "already_reached_no_read_delay": {
+      "median_ms": 0.20460000087041408,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "wait_false_10ms_snapshot": {
+      "median_ms": 10.644900001352653,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "50ms_target_10ms_snapshot": {
+      "median_ms": 530.6199999977252,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    },
+    "50ms_target_notified_10ms_snapshot": {
+      "median_ms": 62.20479999683448,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    }
+  },
+  "SetTemperatureCommand": {
+    "already_reached_no_read_delay": {
+      "median_ms": 0.21779999951831996,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "wait_false_10ms_snapshot": {
+      "median_ms": 10.397899997769855,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "50ms_target_10ms_snapshot": {
+      "median_ms": 529.3574000024819,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    },
+    "50ms_target_notified_10ms_snapshot": {
+      "median_ms": 61.901000000943895,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    }
+  },
+  "SetPositionCommand": {
+    "already_reached_no_read_delay": {
+      "median_ms": 0.3451000011409633,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "wait_false_10ms_snapshot": {
+      "median_ms": 10.5851000007533,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "50ms_target_10ms_snapshot": {
+      "median_ms": 529.1012000016053,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    },
+    "50ms_target_notified_10ms_snapshot": {
+      "median_ms": 62.17299999843817,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    }
+  }
+}

@@ -1,0 +1,83 @@
+{
+  "qt_binding": "PyQt5",
+  "scope": "Offscreen logical apply and graphics preparation; no frame presentation or hardware.",
+  "1000_points_direct_plain": {
+    "median_ms_per_100_points": 31.568999998853542,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "1000_points_service_plain": {
+    "median_ms_per_100_points": 51.306199999089586,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "1000_points_direct_styled": {
+    "median_ms_per_100_points": 30.766699997911928,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "1000_points_service_styled": {
+    "median_ms_per_100_points": 50.156799999967916,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_direct_plain": {
+    "median_ms_per_100_points": 131.3278999987233,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_service_plain": {
+    "median_ms_per_100_points": 152.87590000298223,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_direct_styled": {
+    "median_ms_per_100_points": 161.5118000008806,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_service_styled": {
+    "median_ms_per_100_points": 170.32990000006976,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_service_bulk_100": {
+    "median_ms_per_100_points": 1.7972000023291912,
+    "counts_for_300_points": {
+      "_update_trace_display": 3
+    }
+  },
+  "worker_ticket": {
+    "median_round_trip_ms": 0.1964999992196681,
+    "p95_round_trip_ms": 0.2814399998896988,
+    "idle_condition_median_ms": 0.07310000000870787,
+    "eight_series_group_median_ms": 0.5483499990077689
+  },
+  "intensity": {
+    "cells": 10000,
+    "snapshot_median_ms": 0.000400003045797348,
+    "render_preparation_median_ms": 0.28329999986453913,
+    "changed_frame_preparation_median_ms": 6.385599997884128,
+    "one_cell_apply_ms": 0.6681000013486482,
+    "validation_counts": {
+      "renderer_surface_validations": 1
+    },
+    "separate_service_and_display_cell_stores": true
+  },
+  "regrid": {
+    "1000": {
+      "already_ordered_unique_grid_median_ms": 0.07570000161649659
+    },
+    "20000": {
+      "already_ordered_unique_grid_median_ms": 0.09159999899566174
+    }
+  }
+}

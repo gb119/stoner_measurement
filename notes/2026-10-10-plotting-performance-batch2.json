@@ -1,0 +1,80 @@
+{
+  "qt_binding": "PyQt5",
+  "scope": "Offscreen logical apply and graphics preparation; no frame presentation or hardware.",
+  "1000_points_direct_plain": {
+    "median_ms_per_100_points": 31.29329999865149,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "1000_points_service_plain": {
+    "median_ms_per_100_points": 50.411099997290876,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "1000_points_direct_styled": {
+    "median_ms_per_100_points": 32.43049999946379,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "1000_points_service_styled": {
+    "median_ms_per_100_points": 49.98320000231615,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_direct_plain": {
+    "median_ms_per_100_points": 132.3277000010421,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_service_plain": {
+    "median_ms_per_100_points": 160.2645000020857,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_direct_styled": {
+    "median_ms_per_100_points": 145.82080000036513,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_service_styled": {
+    "median_ms_per_100_points": 203.25249999950756,
+    "counts_for_300_points": {
+      "_update_trace_display": 300
+    }
+  },
+  "20000_points_service_bulk_100": {
+    "median_ms_per_100_points": 1.6359000001102686,
+    "counts_for_300_points": {
+      "_update_trace_display": 3
+    }
+  },
+  "worker_ticket": {
+    "median_round_trip_ms": 0.182549998498871,
+    "p95_round_trip_ms": 0.21993499794916727
+  },
+  "intensity": {
+    "cells": 10000,
+    "snapshot_median_ms": 3.2792999991215765,
+    "render_preparation_median_ms": 101.08549999858951,
+    "one_cell_apply_ms": 0.40100000114762224,
+    "validation_counts": {
+      "renderer_surface_validations": 3
+    },
+    "separate_service_and_display_cell_stores": true
+  },
+  "regrid": {
+    "1000": {
+      "already_ordered_unique_grid_median_ms": 0.07919999916339293
+    },
+    "20000": {
+      "already_ordered_unique_grid_median_ms": 0.059300000430084765
+    }
+  }
+}

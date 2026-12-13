@@ -1,0 +1,121 @@
+{
+  "scope": "Actual commands with simulated target/read timing, synthetic tracer CPU, and transport-free timer bookkeeping; no hardware.",
+  "qt_binding": "PyQt5",
+  "gui_engine_worker_connect": {
+    "timer_active_after_worker_connect": true,
+    "configured_poll_rate_hz": 10.0,
+    "qt_messages": [],
+    "worker_started_timer_callbacks_in_350ms": 3,
+    "gui_started_timer_callbacks_in_350ms": 3
+  },
+  "synthetic_python_bookkeeping": {
+    "untraced_ms": 0.29720000020461157,
+    "traced_ms": 6.632699998590397
+  },
+  "slow_gauge_independent_flow": {
+    "full_pressure_snapshot_ms": 61.06780000118306,
+    "flow_only_snapshot_ms": 10.53890000184765
+  },
+  "SetFieldCommand": {
+    "already_reached_no_read_delay": {
+      "median_ms": 0.2798999994411133,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "wait_false_10ms_snapshot": {
+      "median_ms": 10.44980000006035,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "50ms_target_10ms_snapshot": {
+      "median_ms": 526.7215999992914,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    },
+    "50ms_target_notified_10ms_snapshot": {
+      "median_ms": 61.898799998743925,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    }
+  },
+  "SetTemperatureCommand": {
+    "already_reached_no_read_delay": {
+      "median_ms": 0.30360000164364465,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "wait_false_10ms_snapshot": {
+      "median_ms": 10.68920000034268,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "50ms_target_10ms_snapshot": {
+      "median_ms": 531.84279999914,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    },
+    "50ms_target_notified_10ms_snapshot": {
+      "median_ms": 61.67980000100215,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    }
+  },
+  "SetPositionCommand": {
+    "already_reached_no_read_delay": {
+      "median_ms": 0.1864000005298294,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "wait_false_10ms_snapshot": {
+      "median_ms": 10.468499996932223,
+      "snapshot_reads_per_execution": [
+        1,
+        1,
+        1
+      ]
+    },
+    "50ms_target_10ms_snapshot": {
+      "median_ms": 533.7336000011419,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    },
+    "50ms_target_notified_10ms_snapshot": {
+      "median_ms": 61.85389999882318,
+      "snapshot_reads_per_execution": [
+        2,
+        2,
+        2
+      ]
+    }
+  }
+}
