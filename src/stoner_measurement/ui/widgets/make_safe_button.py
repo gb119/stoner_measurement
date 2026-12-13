@@ -53,7 +53,6 @@ class MakeSafeButton(QPushButton):
     def __init__(self, engine, parent: QWidget | None = None, *, tasks: TemperatureTasks | None = None) -> None:
         super().__init__("Make Safe", parent)
         self._engine = engine
-        self.operation = lambda: self._engine.make_safe()
         self._tasks = tasks
         self._busy = False
         self.setObjectName("makeSafeButton")
@@ -70,6 +69,10 @@ class MakeSafeButton(QPushButton):
         if safe_state_changed is not None:
             safe_state_changed.connect(self._refresh_button, Qt.ConnectionType.QueuedConnection)
         self._refresh_button()
+
+    def operation(self) -> None:
+        """Run the attached controller's Make Safe action."""
+        self._engine.make_safe()
 
     @Slot()
     def _refresh_button(self) -> None:

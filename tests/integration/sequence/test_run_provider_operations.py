@@ -1,4 +1,4 @@
-"""Check that Stop reaches provider operations blocked in parallel children."""
+"""Check cancellation of provider operations blocked in parallel children."""
 
 from threading import Event
 
@@ -55,3 +55,18 @@ def test_registration_after_stop_cannot_arm():
     context.request_cancel()
     with pytest.raises(RunCancelled):
         context.register(_WaitingOperation())
+
+
+def test_branch_failure_cancels_an_earlier_provider_wait(qapp):
+    operation = _WaitingOperation()
+    parallel = RunParallelPlugin()
+
+    def fail_after_operation_starts():
+        assert operation.ready.wait(2)
+        raise ValueError("branch failed")
+
+    with pytest.raises(ValueError, match="branch failed"):
+        parallel.execute([operation.work, fail_after_operation_starts])
+
+    assert operation.cancelled.is_set()
+    assert operation.terminal.is_set()

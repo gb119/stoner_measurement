@@ -6,23 +6,46 @@ import pytest
 from qtpy.QtCore import QCoreApplication, QEvent, QTimer
 from qtpy.QtWidgets import QMessageBox, QWidget
 
+from stoner_measurement.builtin_controllers import (
+    TEMPERATURE_INSTANCE_ID,
+    TEMPERATURE_PROVIDER,
+)
+from stoner_measurement.core.controller_providers import ControllerInstance, ControllerRegistry
 from stoner_measurement.instruments.simulated import SimulatedTemperatureController
 from stoner_measurement.instruments.temperature_controller import ZoneEntry
 from stoner_measurement.temperature_control import engine as engine_module
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
+from stoner_measurement.ui.controller_controls import ControllerControls
+from stoner_measurement.ui.engine_status_indicators import EngineActivityIndicator
 from stoner_measurement.ui.temperature_panel import _ZoneTableWidget
 from stoner_measurement.ui.temperature_tasks import tasks_for
 from stoner_measurement.ui.widgets import VisaResourceStatus
 
 
 @pytest.fixture
-def rig(qapp, monkeypatch):
+def temperature_registry(qapp, monkeypatch):
     monkeypatch.setattr(engine_module, "load_temperature_controller_config", lambda: {})
-    service = TemperatureControllerEngine()
+    monkeypatch.setattr(TemperatureControllerEngine, "_singleton", None)
+    registry = ControllerRegistry((TEMPERATURE_PROVIDER,))
+    registry.start((ControllerInstance(TEMPERATURE_INSTANCE_ID, TEMPERATURE_PROVIDER.provider_id),))
+    yield registry
+    registry.shutdown()
+
+
+@pytest.fixture
+def rig(temperature_registry):
+    service = temperature_registry.require(TEMPERATURE_INSTANCE_ID, TemperatureControllerEngine)
     service.set_polling_rate(0)
-    monkeypatch.setattr(TemperatureControllerEngine, "_singleton", service)
-    yield service
-    service.shutdown()
+    return service
+
+
+@pytest.fixture
+def temperature_controls(temperature_registry, managed_qt_widget):
+    owner = managed_qt_widget(QWidget())
+    indicator = EngineActivityIndicator("Temperature", owner)
+    controls = ControllerControls(owner, temperature_registry, temperature_registry.instances[0], indicator)
+    yield controls
+    controls.close()
 
 
 def test_slow_zone_read_keeps_gui_timer_running_and_applies_on_gui_thread(
@@ -285,11 +308,8 @@ def test_changed_input_columns_discard_outstanding_read(
 
 @pytest.mark.parametrize("secondary_enabled", [False, True])
 def test_temperature_status_bar_actions_use_background_queue(
-    rig, managed_qt_widget, monkeypatch, wait_temperature_tasks, secondary_enabled
+    rig, temperature_controls, monkeypatch, wait_temperature_tasks, secondary_enabled
 ):
-    from stoner_measurement.app import MeasurementApp
-
-    owner = managed_qt_widget(QWidget())
     rig.set_controller_enabled("secondary", secondary_enabled)
     threads = []
     calls = []
@@ -304,9 +324,9 @@ def test_temperature_status_bar_actions_use_background_queue(
 
         monkeypatch.setattr(session, "connect_preferred_driver", connect)
         monkeypatch.setattr(session, "disconnect_instrument", disconnect)
-    MeasurementApp._connect_engine_from_indicator(owner, "Temperature controller", rig)
+    temperature_controls._invoke("connect")
     wait_temperature_tasks(rig)
-    MeasurementApp._disconnect_engine_from_indicator(owner, "Temperature controller", rig)
+    temperature_controls._invoke("disconnect")
     wait_temperature_tasks(rig)
     expected = [("primary", "connect")]
     if secondary_enabled:
@@ -318,11 +338,8 @@ def test_temperature_status_bar_actions_use_background_queue(
 
 @pytest.mark.parametrize("failed_action", ["connect", "disconnect"])
 def test_temperature_indicator_failure_does_not_skip_peer(
-    rig, managed_qt_widget, monkeypatch, wait_temperature_tasks, failed_action
+    rig, temperature_controls, monkeypatch, wait_temperature_tasks, failed_action
 ):
-    from stoner_measurement.app import MeasurementApp
-
-    owner = managed_qt_widget(QWidget())
     rig.set_controller_enabled("secondary", True)
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda _owner, title, text: warnings.append(text))
@@ -338,11 +355,9 @@ def test_temperature_indicator_failure_does_not_skip_peer(
             secondary, "connect_preferred_driver",
             lambda: secondary.connect_instrument(SimulatedTemperatureController()),
         )
-        action = MeasurementApp._connect_engine_from_indicator
     else:
         secondary.connect_instrument(SimulatedTemperatureController())
-        action = MeasurementApp._disconnect_engine_from_indicator
-    action(owner, "Temperature controller", rig)
+    temperature_controls._invoke(failed_action)
     wait_temperature_tasks(rig)
     assert (secondary.connected_driver is not None) == (failed_action == "connect")
     assert warnings == ["Primary controller: primary unavailable"]
@@ -350,23 +365,12 @@ def test_temperature_indicator_failure_does_not_skip_peer(
 
 @pytest.mark.parametrize("connected_slots", [(), ("primary",), ("secondary",), ("primary", "secondary")])
 def test_temperature_indicator_menu_handles_partial_connections(
-    rig, managed_qt_widget, connected_slots, monkeypatch, wait_temperature_tasks
+    rig, temperature_controls, connected_slots, monkeypatch, wait_temperature_tasks
 ):
-    from stoner_measurement.app import MeasurementApp
-
-    owner = managed_qt_widget(QWidget())
-    owner._connect_engine_from_indicator = lambda label, engine: MeasurementApp._connect_engine_from_indicator(
-        owner, label, engine
-    )
-    owner._disconnect_engine_from_indicator = lambda label, engine: MeasurementApp._disconnect_engine_from_indicator(
-        owner, label, engine
-    )
     rig.set_controller_enabled("secondary", True)
     for slot in connected_slots:
         rig.connect_instrument(SimulatedTemperatureController(), controller_id=slot)
-    menu = MeasurementApp._build_engine_indicator_menu(
-        owner, "Temperature controller", rig, rig.status.value
-    )
+    menu = temperature_controls._connection_menu()
     assert menu.actions()[0].isEnabled() == (len(connected_slots) < 2)
     assert menu.actions()[1].isEnabled() == bool(connected_slots)
     existing = {slot: session.connected_driver for slot, session in rig.controllers.items()}
@@ -384,9 +388,7 @@ def test_temperature_indicator_menu_handles_partial_connections(
         assert session.connected_driver is not None
         if slot in connected_slots:
             assert session.connected_driver is existing[slot]
-    menu = MeasurementApp._build_engine_indicator_menu(
-        owner, "Temperature controller", rig, rig.status.value
-    )
+    menu = temperature_controls._connection_menu()
     menu.actions()[1].trigger()
     wait_temperature_tasks(rig)
     assert all(session.connected_driver is None for session in rig.controllers.values())

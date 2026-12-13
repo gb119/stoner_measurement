@@ -56,7 +56,7 @@ class DaqMagnetPanel(QWidget):
         self.connection_button.clicked.connect(self._connect_or_disconnect)
         self.ramp_button.clicked.connect(self._ramp)
         self.stop_button.clicked.connect(service.stop)
-        self.recover_button.clicked.connect(lambda: service.recover())
+        self.recover_button.clicked.connect(service.recover)
         for button in (
             self.connection_button,
             self.ramp_button,

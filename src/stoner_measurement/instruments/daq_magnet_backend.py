@@ -18,14 +18,28 @@ from stoner_measurement.instruments.daq_reservations import DaqResource
 class DaqMagnetBackend(Protocol):
     """All methods run on the owning magnet worker."""
 
-    def open(self) -> None: ...
-    def close(self) -> None: ...
-    def read(self) -> tuple[float, ...]: ...
-    def contacts(self) -> tuple[bool, int]: ...
-    def switch(self, polarity: int, cancelled: Event) -> None: ...
+    def open(self) -> None:
+        """Open the backend's channels."""
+
+    def close(self) -> None:
+        """Release the backend's resources."""
+
+    def read(self) -> tuple[float, ...]:
+        """Read the configured inputs in channel order."""
+        ...
+
+    def contacts(self) -> tuple[bool, int]:
+        """Read the reversal permission and polarity position."""
+        ...
+
+    def switch(self, polarity: int, cancelled: Event) -> None:
+        """Switch polarity and verify its position."""
+
     def waveform(
         self, volts: np.ndarray, cancelled: Event
-    ) -> Iterator[tuple[int, float, np.ndarray]]: ...
+    ) -> Iterator[tuple[int, float, np.ndarray]]:
+        """Generate the demand waveform and yield synchronised readback batches."""
+        ...
 
 
 def magnet_resources(profile: MagnetProfile) -> tuple[DaqResource, ...]:

@@ -180,9 +180,8 @@ class RunParallelPlugin(_FunctionSequencePlugin):
     instance name, for example ``_run_parallel_fit_branch``. Repeated child
     names receive a numeric suffix. :meth:`execute` starts one worker thread
     per helper and blocks until every submitted branch has completed. If a
-    branch fails, all other submitted branches are still allowed to finish;
-    the exception is then propagated to the sequence engine so the run is
-    reported as failed.
+    branch fails, the run requests cancellation of its controller operations
+    and waits for all submitted branches before reporting the failure.
 
     Parallel branches share the sequence engine namespace. Use independent
     instruments or read-only inputs unless the child plugins explicitly
@@ -237,8 +236,6 @@ class RunParallelPlugin(_FunctionSequencePlugin):
                     future.result()
             except BaseException:
                 run.request_cancel()
-                for future in futures:
-                    future.cancel()
                 raise
 
     def execute_sequence(self, sub_steps: list[Callable[[], None]]) -> None:
