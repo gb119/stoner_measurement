@@ -27,7 +27,9 @@ def test_simulated_waveform_waits_until_each_sample_timestamp(monkeypatch):
     class EarlyTimer(Event):
         now = 0.0
 
-        def wait(self, timeout):
+        def wait(self, timeout=None):
+            if timeout is None:
+                return super().wait()
             self.now += min(timeout, 0.06)
             return self.is_set()
 
