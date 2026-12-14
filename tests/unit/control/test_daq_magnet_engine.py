@@ -3,10 +3,12 @@
 from dataclasses import replace
 from threading import Event
 
+import numpy as np
 import pytest
 
 from stoner_measurement.core.run_operations import RunCancelled, RunOperations
 from stoner_measurement.daq_magnet_control.engine import DaqMagnetService, FieldOperationState
+from stoner_measurement.instruments import daq_magnet_backend
 from stoner_measurement.instruments.daq_magnet_backend import SimulatedMagnetBackend
 from stoner_measurement.instruments.daq_magnet_profile import (
     AnalogueInput,
@@ -19,6 +21,23 @@ from stoner_measurement.instruments.daq_reservations import (
     DaqResource,
     DaqResourceBusy,
 )
+
+
+def test_simulated_waveform_waits_until_each_sample_timestamp(monkeypatch):
+    class EarlyTimer(Event):
+        now = 0.0
+
+        def wait(self, timeout):
+            self.now += min(timeout, 0.06)
+            return self.is_set()
+
+    timer = EarlyTimer()
+    monkeypatch.setattr(daq_magnet_backend, "monotonic", lambda: timer.now)
+    profile = MagnetProfile.from_settings({"sample_rate": 10.0})
+    backend = SimulatedMagnetBackend(profile)
+
+    for index, started, _ in backend.waveform(np.zeros(3), timer):
+        assert timer.now >= started + index / profile.sample_rate
 
 
 def test_duplicate_daq_plans_fail_atomically_and_allow_disjoint_devices():

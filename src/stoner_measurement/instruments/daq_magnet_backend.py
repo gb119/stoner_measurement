@@ -104,7 +104,12 @@ class SimulatedMagnetBackend:
         rate = self.profile.sample_rate
         started = monotonic()
         for index, command in enumerate(volts):
-            if cancelled.wait(max(0.0, started + index / rate - monotonic())):
+            deadline = started + index / rate
+            # A Windows timed wait can return before the monotonic clock reaches its deadline.
+            while (remaining := deadline - monotonic()) > 0:
+                if cancelled.wait(remaining):
+                    break
+            if cancelled.is_set():
                 raise RunCancelled("Field generation cancelled.")
             self.command = float(command)
             yield index, started, np.asarray([self.read()], dtype=float)

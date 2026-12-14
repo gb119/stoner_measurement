@@ -102,11 +102,13 @@ class CaptureFakeFrame(CommandPlugin):
         magnet = engine.require_controller("daq_magnet", DaqMagnetService)
         sample = magnet.state.sample
         captured = monotonic()
-        if (
-            sample is None
-            or not 0 <= captured - sample.monotonic_time <= magnet.profile.max_sample_age
-        ):
-            raise RuntimeError("The simulated exposure has no fresh matching field observation.")
+        if sample is None:
+            raise RuntimeError("The simulated exposure has no field observation.")
+        age = captured - sample.monotonic_time
+        if not 0 <= age <= magnet.profile.max_sample_age:
+            raise RuntimeError(
+                f"The field observation was {age:.6f} s old at the simulated exposure."
+            )
         self.frames.append(
             {
                 "frame": len(self.frames),

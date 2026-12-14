@@ -53,9 +53,15 @@ def fake_extension(monkeypatch):
 
         def entry_points(*, group):
             fixture = project["entry-points"].get(group, {})
+            existing = tuple(installed(group=group))
+            declarations = {(entry.name, entry.value) for entry in existing}
             return (
-                *installed(group=group),
-                *(metadata.EntryPoint(key, value, group) for key, value in fixture.items()),
+                *existing,
+                *(
+                    metadata.EntryPoint(key, value, group)
+                    for key, value in fixture.items()
+                    if (key, value) not in declarations
+                ),
             )
 
         monkeypatch.setattr(metadata, "entry_points", entry_points)
@@ -312,8 +318,12 @@ def test_external_capture_can_use_field_timing_during_a_sweep(
     script = engine.generate_sequence_code(
         [("sweep", ["capture"])], {"sweep": sweep, "capture": capture}
     )
-    with qtbot.waitSignal(engine.script_finished, timeout=6000):
-        engine.run_script(script)
+    failures, completions = [], []
+    engine.script_failed.connect(failures.append)
+    engine.script_finished.connect(lambda: completions.append(True))
+    engine.run_script(script)
+    qtbot.waitUntil(lambda: bool(completions or failures), timeout=6000)
+    assert not failures, failures[0].traceback_text if failures else ""
     assert len(capture.frames) >= 2
     assert len({frame["run_id"] for frame in capture.frames}) == 1
     assert all(frame["field_operation"] == sweep.operation.operation_id for frame in capture.frames)
