@@ -135,6 +135,9 @@ class BaseSweepGenerator(QObject, metaclass=_ABCQObjectMeta):
         if remaining > 0.0:
             time.sleep(remaining)
 
+    def configure(self) -> None:
+        """Check generator settings before the owning plugin starts a sweep."""
+
     @property
     def state_sweep(self) -> StateSweepPlugin | None:
         """Return the owning state-sweep plugin.

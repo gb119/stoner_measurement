@@ -55,6 +55,37 @@ running: this example writes into a ``guide`` subdirectory there.
    fit use the bottom/left axes; the parameter points use the top and extra
    right-side axes.
 
+.. _manually-started-ramp:
+
+Waiting for a manually started ramp
+-----------------------------------
+
+On a state sweep's **Sweep** tab, select **Monitor And Filter Sweep Generator**.
+For a passive temperature sweep, add a **Temperature Monitor** named ``temp``
+and enable stability reporting for primary control loop 1. Configure the
+generator as follows.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Setting
+     - Expression
+   * - **Start condition**
+     - ``temp.stable_1 == 0``
+   * - **Termination condition**
+     - ``temp.stable_1 == 1``
+
+Run the sequence, then start the temperature ramp manually. While the temperature
+is initially stable, child steps run with the measurement flag false and can
+update values used by the start condition. The sweep collects no rows during
+this wait. Once the monitor reports that the temperature is unstable, threshold
+and timeout triggers are enabled for the rest of the sweep. The measurement
+timeout counts from that point, and the sweep finishes when the monitor reports
+stability again. Leave **Start condition** blank to enable the triggers and
+termination check immediately. If both conditions are set, they must use
+different expressions. Matching expressions show a warning in the editor and
+prevent the sweep from running.
+
 Choosing what a scan or sweep collects
 --------------------------------------
 

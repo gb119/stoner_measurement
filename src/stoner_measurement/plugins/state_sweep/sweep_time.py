@@ -24,12 +24,13 @@ class SweepTimePlugin(StateSweepPlugin):
     points or time profile. The plugin simply reports elapsed time in seconds;
     it does not control any external hardware.
 
-    The sweep-generator tab is therefore the main configuration surface for
-    this plugin. It defines the time points, sample intervals, or multi-segment
-    timing profile to follow. In a multi-segment sweep, the start and target
-    fields accept intervals such as ``30 s`` or ``2 min``. Bare numbers and
-    runtime expression results are in seconds. The Help/About tab explains
-    that the plugin measures elapsed time rather than commanding an instrument.
+    The **Sweep** tab defines the time points, sample intervals, or
+    multi-segment timing profile. With Monitor And Filter, the optional
+    **Start condition** keeps the measurement flag false while child steps
+    run. The measurement timeout and **Termination condition** take effect
+    once the start condition becomes true. In a multi-segment sweep, the start
+    and target fields accept intervals such as ``30 s`` or ``2 min``. Bare
+    numbers and runtime expression results are in seconds.
 
     For script-oriented use, the internal state is the elapsed time measured
     from a monotonic clock, with :meth:`set_state` adjusting the effective

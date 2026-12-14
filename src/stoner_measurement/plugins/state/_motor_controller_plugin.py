@@ -115,6 +115,7 @@ class MotorControllerPluginMixin:
 
     def configure(self) -> None:
         """Push the configured velocity and acceleration into the engine."""
+        super().configure()
         engine = self._ensure_connected()
         if self._uses_velocity_setting():
             engine.set_velocity(self.eval_float(self.velocity))

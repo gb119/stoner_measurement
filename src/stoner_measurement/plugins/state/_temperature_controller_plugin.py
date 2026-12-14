@@ -129,6 +129,7 @@ class TemperatureControllerPluginMixin:
         self._engine_state(refresh=True)
 
     def configure(self) -> None:
+        super().configure()
         self._engine().set_ramp(self.control_loop, self.ramp_rate, True)
 
     def disconnect(self) -> None:

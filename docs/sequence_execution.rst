@@ -59,6 +59,21 @@ Reconfigure selection is not a mechanism for another instance to close a
 borrowed service's sessions. See the relevant controller reference for rig
 connection settings.
 
+.. _state-scans-and-sweeps:
+
+State scans and sweeps
+----------------------
+
+A **sweep** samples while the state changes. For a passive sweep, choose
+**Monitor And Filter Sweep Generator**. Its optional **Start condition**
+keeps the measurement flag false while child steps run and update their
+outputs. Once the expression becomes true, measurement triggers are enabled
+for the rest of that run. The measurement timeout starts at that point, and
+the **Termination condition** is checked at each poll before checking the
+measurement triggers. Leave **Start condition** blank to use the triggers and
+termination check from the first poll. Matching conditions raise a
+configuration error. See :ref:`manually-started-ramp` for a temperature example.
+
 Collecting and saving inside loops
 -----------------------------------
 

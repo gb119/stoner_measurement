@@ -29,7 +29,7 @@ from stoner_measurement.core.plugin_outputs import (
     PluginOutputs,
     ScalarOutput,
 )
-from stoner_measurement.plugins.base_plugin import instance_name_validation_error
+from stoner_measurement.plugins.base_plugin import instance_name_validation_error, lifecycle_noop
 from stoner_measurement.plugins.state.base import StatePlugin
 from stoner_measurement.plugins.state.output_selection import OutputSelectionTable
 from stoner_measurement.qt_compat import pyqtSignal
@@ -571,6 +571,11 @@ class StateSweepPlugin(StatePlugin):
     # Sweep iteration
     # ------------------------------------------------------------------
 
+    @lifecycle_noop
+    def configure(self) -> None:
+        """Check generator settings without configuring hardware."""
+        self.sweep_generator.configure()
+
     def _begin_sweep(self) -> None:
         """Reset the generator and record the sweep start time and deadline."""
         self._apply_sweep_engine_polling_rate()
@@ -710,8 +715,8 @@ class StateSweepPlugin(StatePlugin):
         """
         self._reset_iteration_state(-1)
         self.connect()
-        self.configure()
         try:
+            self.configure()
             logger.debug("Sweep starting")
             if self.clear_on_start:
                 self.clear_data()

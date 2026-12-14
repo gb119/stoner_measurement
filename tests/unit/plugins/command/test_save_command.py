@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from stoner_measurement.core.validation import ValidationError
 from stoner_measurement.plugins.command import SaveCommand
 from stoner_measurement.plugins.command.save import _flatten_to_metadata
 
@@ -710,7 +711,7 @@ class TestSaveCommand:
         cmd = SaveCommand()
         engine.add_plugin("save", cmd)
 
-        with pytest.raises(ValueError, match="Select at least one trace to save"):
+        with pytest.raises(ValidationError, match="Select at least one trace to save"):
             cmd.configure()
 
     def test_configure_rejects_disabled_traces_even_with_a_stale_selection(self, engine):
@@ -721,7 +722,7 @@ class TestSaveCommand:
         engine.update_step_plugin_catalog([DummyPlugin(), cmd])
         cmd.trace_selection = {"dummy:Dummy": False, "removed:Dummy": True}
 
-        with pytest.raises(ValueError, match="Select at least one trace to save"):
+        with pytest.raises(ValidationError, match="Select at least one trace to save"):
             cmd.configure()
 
     def test_configure_accepts_a_default_selection_before_acquisition(self, engine):

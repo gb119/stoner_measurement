@@ -35,6 +35,7 @@ from qtpy.QtWidgets import (
 
 from stoner_measurement.core.sequence_hooks import HookScope, active_iteration_scopes
 from stoner_measurement.core.sequence_metadata import sequence_metadata
+from stoner_measurement.core.validation import ValidationError
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.plugins.trace_catalog_ui import (
     bind_trace_catalog_updates,
@@ -529,7 +530,7 @@ class SaveCommand(CommandPlugin):
     def configure(self) -> None:
         """Require at least one selected trace from the sequence catalogue."""
         if not self._selected_traces(self.engine_namespace, trace_keys=None):
-            raise ValueError("Select at least one trace to save.")
+            raise ValidationError("Select at least one trace to save.")
 
     def disconnect(self) -> None:
         """No-op lifecycle hook; Save has no hardware to disconnect."""

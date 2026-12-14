@@ -35,6 +35,13 @@ class TemperatureControllerSweepPlugin(TemperatureControllerPluginMixin, StateSw
     controller. This sweep collects while moving instead of waiting for
     stability at each point.
 
+    For a manually started ramp, choose **Monitor And Filter Sweep Generator**
+    on **Sweep**. Set **Start condition** to wait for the temperature to become
+    unstable and **Termination condition** to finish when it stabilises again.
+    Start the sequence before starting the ramp on the temperature controller.
+    Child steps run with the measurement flag false while the sweep waits.
+    The measurement timeout starts when the start condition is met.
+
     Rates for multi-segment ramp sweeps are interpreted in ``K/min`` and the
     default timeout factor for this plugin is ``4.0``. That more generous
     default reflects that real cryostats often take substantially longer than
@@ -99,6 +106,13 @@ class TemperatureControllerSweepPlugin(TemperatureControllerPluginMixin, StateSw
             temperature_controller_sweep.control_loop = 2
             temperature_controller_sweep.collect_data = True
             temperature_controller_sweep.data.df.head()
+
+        With the Monitor And Filter generator and a Temperature Monitor named
+        ``temp`` reporting stability for primary loop 1::
+
+            generator = temperature_controller_sweep.sweep_generator
+            generator.start_condition = "temp.stable_1 == 0"
+            generator.termination_condition = "temp.stable_1 == 1"
     """
 
     _default_sweep_timeout_factor = 4.0

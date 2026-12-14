@@ -183,6 +183,7 @@ class MagnetControllerPluginMixin:
         self._raise_if_quenched(self._engine_state(refresh=True))
 
     def configure(self) -> None:
+        super().configure()
         self._raise_if_quenched(self._engine_state())
         if self.use_plugin_ramp_rate:
             self._engine().set_ramp_rate_field(self.eval_float(self.ramp_rate))

@@ -7,6 +7,7 @@ configured change threshold or timeout condition is met.
 
 from __future__ import annotations
 
+import ast
 import math
 import time
 from collections.abc import Iterator
@@ -21,6 +22,7 @@ from qtpy.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QTableWidget,
@@ -28,6 +30,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
+from stoner_measurement.core.validation import ValidationError, validate_expression
 from stoner_measurement.qt_compat import pyqtSignal
 from stoner_measurement.sweep.base import BaseSweepGenerator
 from stoner_measurement.ui.aspect_ratio_widget import set_table_visible_row_count
@@ -46,14 +49,24 @@ class MonitorAndFilterSweepGenerator(BaseSweepGenerator):
     measurement when one of the configured change thresholds is exceeded, or
     when the timeout between forced measurements elapses.
 
-    Args:
-        rows (list[tuple[str, bool, float]] | None):
+    An optional start condition is checked in the live sequence namespace
+    until it becomes true. While waiting, the generator yields points with the
+    measurement flag false so child steps can continue to update their outputs.
+    Once the condition is met, the measurement timeout starts and the
+    termination and threshold checks take effect. Leave the start condition
+    blank to enable these checks immediately. The start and termination
+    expressions must be different.
+
+    Keyword Parameters:
+        rows (list[tuple[str, bool, float | str]] | None):
             Monitor rows as ``(expression, percent, limit)`` tuples.
-        timeout (float):
-            Maximum time in seconds between forced measurement points.
+        timeout (float | str):
+            Maximum time in seconds between forced measurement points, or an
+            expression giving that interval.
+        start_condition (str):
+            Optional expression that must become truthy once per sweep run.
         termination_condition (str):
-            Expression evaluated in the sequence namespace; iteration stops when
-            it becomes truthy.
+            Expression that stops iteration when it is truthy after the start.
         poll_seconds (float):
             Delay in seconds between successive state evaluations.
         state_sweep:
@@ -76,6 +89,7 @@ class MonitorAndFilterSweepGenerator(BaseSweepGenerator):
         *,
         rows: list[tuple[str, bool, float | str]] | None = None,
         timeout: float | str = 1.0,
+        start_condition: str = "",
         termination_condition: str = "",
         poll_seconds: float = _DEFAULT_POLL_SECONDS,
         state_sweep=None,
@@ -84,6 +98,7 @@ class MonitorAndFilterSweepGenerator(BaseSweepGenerator):
         super().__init__(state_sweep=state_sweep, parent=parent)
         self._rows: list[tuple[str, bool, float | str]] = rows or [("", False, 0.0)]
         self._timeout = timeout
+        self._start_condition = str(start_condition)
         self._termination_condition = str(termination_condition)
         self._poll_seconds = max(0.0, float(poll_seconds))
 
@@ -130,6 +145,16 @@ class MonitorAndFilterSweepGenerator(BaseSweepGenerator):
                 Timeout in seconds.
         """
         self._timeout = value
+        self._invalidate()
+
+    @property
+    def start_condition(self) -> str:
+        """Return the optional expression that enables measurement triggers."""
+        return self._start_condition
+
+    @start_condition.setter
+    def start_condition(self, value: str) -> None:
+        self._start_condition = str(value)
         self._invalidate()
 
     @property
@@ -215,6 +240,20 @@ class MonitorAndFilterSweepGenerator(BaseSweepGenerator):
             delta = abs(current - baseline)
         return delta >= limit
 
+    def configure(self) -> None:
+        """Reject identical start and termination expressions.
+
+        Raises:
+            ValidationError: Both conditions contain the same expression.
+        """
+        try:
+            start = ast.parse(self._start_condition.strip(), mode="eval")
+            termination = ast.parse(self._termination_condition.strip(), mode="eval")
+        except SyntaxError:
+            return
+        if ast.dump(start) == ast.dump(termination):
+            raise ValidationError("Sweep start and termination conditions must be different.")
+
     def iter_points(self) -> Iterator[tuple[int, float, int, bool]]:
         """Yield monitor-driven sweep points.
 
@@ -226,18 +265,30 @@ class MonitorAndFilterSweepGenerator(BaseSweepGenerator):
                 ``stage`` is always ``0``, and ``measure_flag`` indicates
                 whether the point should be measured.
         """
+        self.configure()
         plugin = self.state_sweep
         if plugin is None:
             return
 
-        start_time = time.monotonic()
-        last_measure_time = start_time
+        start_condition = self._start_condition.strip()
+        if start_condition:
+            validate_expression(start_condition, plugin.engine_namespace, label="Sweep start condition")
+        started = not start_condition
+        last_measure_time = time.monotonic()
         baseline_values: list[float | None] = [None for _ in self._rows]
         poll_period = self.effective_poll_period_seconds(self._poll_seconds)
 
         while True:
             iteration_started = time.monotonic() if poll_period > 0.0 else None
             current_state = self.sample_state()
+            if not started:
+                started = self._eval_bool(start_condition)
+                if not started:
+                    yield -1, current_state, 0, False
+                    self.pace_iteration(iteration_started, self._poll_seconds)
+                    continue
+                last_measure_time = time.monotonic()
+
             if self._eval_bool(self._termination_condition):
                 return
 
@@ -305,6 +356,7 @@ class MonitorAndFilterSweepGenerator(BaseSweepGenerator):
             "type": "MonitorAndFilterSweepGenerator",
             "rows": [[expr, use_percent, limit] for expr, use_percent, limit in self._rows],
             "timeout": self._timeout,
+            "start_condition": self._start_condition,
             "termination_condition": self._termination_condition,
             "poll_seconds": self._poll_seconds,
         }
@@ -332,6 +384,7 @@ class MonitorAndFilterSweepGenerator(BaseSweepGenerator):
         return cls(
             rows=rows,
             timeout=data.get("timeout", 1.0),
+            start_condition=str(data.get("start_condition", "")),
             termination_condition=str(data.get("termination_condition", "")),
             poll_seconds=float(data.get("poll_seconds", _DEFAULT_POLL_SECONDS)),
             state_sweep=state_sweep,
@@ -362,7 +415,17 @@ class MonitorAndFilterSweepWidget(QWidget):
         self._progress.setFormat("0.0 / 0.0 s")
         form.addRow("Time since measurement:", self._progress)
 
+        self._start_edit = QLineEdit(self)
+        self._start_edit.setObjectName("start_condition")
+        self._start_edit.setPlaceholderText("Enable measurements immediately")
+        self._start_edit.setToolTip(
+            "Child steps run with the measurement flag false until this expression becomes true."
+        )
+        self._start_edit.editingFinished.connect(self._on_start_changed)
+        form.addRow("Start condition:", self._start_edit)
+
         self._termination_edit = QLineEdit(self)
+        self._termination_edit.setObjectName("termination_condition")
         self._termination_edit.editingFinished.connect(self._on_termination_changed)
         form.addRow("Termination condition:", self._termination_edit)
         root.addLayout(form)
@@ -440,6 +503,7 @@ class MonitorAndFilterSweepWidget(QWidget):
 
     def _populate_from_generator(self) -> None:
         self._timeout_spin.setValue(self._generator.timeout)
+        self._start_edit.setText(self._generator.start_condition)
         self._termination_edit.setText(self._generator.termination_condition)
         self._table.setRowCount(0)
         for expression, use_percent, limit in self._generator.rows:
@@ -464,8 +528,19 @@ class MonitorAndFilterSweepWidget(QWidget):
     def _on_timeout_changed(self, value: float | str) -> None:
         self._generator.timeout = value
 
+    def _on_start_changed(self) -> None:
+        self._generator.start_condition = self._start_edit.text().strip()
+        self._warn_if_conditions_match()
+
     def _on_termination_changed(self) -> None:
         self._generator.termination_condition = self._termination_edit.text().strip()
+        self._warn_if_conditions_match()
+
+    def _warn_if_conditions_match(self) -> None:
+        try:
+            self._generator.configure()
+        except ValidationError as exc:
+            QMessageBox.warning(self, "Matching sweep conditions", str(exc))
 
     def _update_progress(self, elapsed: float, timeout: float) -> None:
         """Update elapsed-time feedback from the generator's latest evaluation."""
