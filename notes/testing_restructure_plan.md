@@ -13,6 +13,12 @@
   moved or changed their assertions.
 - The scan and sweep suites passed all 321 tests on local Python 3.14.10 with
   offscreen PyQt6 6.8.1 and per-test coverage requested. Ruff passed.
+- The full local Python 3.14/PyQt6 suite passed with 5,429 tests and two skips.
+- CI passed on `eceec5d` for Python 3.12 and 3.14 with both PyQt5 and PyQt6,
+  including the previously failing Python 3.14/PyQt6 job. The merged coverage
+  upload passed, and Codacy reports **88.16% coverage** and zero new issues for
+  the same commit. [GitHub Actions run](https://github.com/gb119/stoner_measurement/actions/runs/49280081648) ·
+  [Codacy coverage](https://app.codacy.com/gh/gb119/stoner_measurement/coverage)
 
 ## 2026-12-09 Keithley 6221 phase-marker angle
 
