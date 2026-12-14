@@ -18,6 +18,16 @@ from stoner_measurement.scan import (
 )
 
 
+@pytest.fixture
+def make_widget(managed_qt_widget):
+    """Keep arbitrary-function previews alive through Qt event processing."""
+
+    def create(generator):
+        return managed_qt_widget(ArbitraryFunctionScanWidget(generator=generator))
+
+    return create
+
+
 class TestArbitraryFunctionScanGenerator:
     def test_generate_default_has_expected_length(self, qapp):
         gen = ArbitraryFunctionScanGenerator(num_points=32)
@@ -155,60 +165,60 @@ class TestArbitraryFunctionScanGenerator:
         assert isinstance(restored, ArbitraryFunctionScanGenerator)
         assert restored.num_points == 12
 
-    def test_config_widget_returns_arbitrary_widget(self, qapp):
+    def test_config_widget_returns_arbitrary_widget(self, managed_qt_widget):
         gen = ArbitraryFunctionScanGenerator()
-        widget = gen.config_widget()
+        widget = managed_qt_widget(gen.config_widget())
         assert isinstance(widget, ArbitraryFunctionScanWidget)
 
 
 class TestArbitraryFunctionScanWidget:
-    def test_is_qwidget(self, qapp):
-        widget = ArbitraryFunctionScanWidget(generator=ArbitraryFunctionScanGenerator())
+    def test_is_qwidget(self, make_widget):
+        widget = make_widget(ArbitraryFunctionScanGenerator())
         assert isinstance(widget, QWidget)
 
-    def test_points_spinbox_updates_generator(self, qapp):
+    def test_points_spinbox_updates_generator(self, make_widget):
         gen = ArbitraryFunctionScanGenerator(num_points=10)
-        widget = ArbitraryFunctionScanWidget(generator=gen)
+        widget = make_widget(gen)
         widget._points_spin.setValue(22)
         assert gen.num_points == 22
 
-    def test_editor_updates_generator_code_and_syntax_marker(self, qapp):
+    def test_editor_updates_generator_code_and_syntax_marker(self, make_widget):
         gen = ArbitraryFunctionScanGenerator()
-        widget = ArbitraryFunctionScanWidget(generator=gen)
+        widget = make_widget(gen)
         widget._editor.set_text("def scan(ix, omega)\n    return ix\n")
         assert gen.syntax_error_line is not None
         assert widget._editor.syntax_error_line == gen.syntax_error_line
 
-    def test_plot_curve_matches_generator_values(self, qapp):
+    def test_plot_curve_matches_generator_values(self, make_widget):
         gen = ArbitraryFunctionScanGenerator(num_points=16)
-        widget = ArbitraryFunctionScanWidget(generator=gen)
+        widget = make_widget(gen)
         widget._editor.set_text("def scan(ix, omega):\n    return np.cos(ix * omega)\n")
         _x, y = widget._curve.getData()
         assert np.allclose(y, gen.values)
 
-    def test_current_point_marker_tracks_iteration(self, qapp):
+    def test_current_point_marker_tracks_iteration(self, make_widget):
         gen = ArbitraryFunctionScanGenerator(num_points=8)
-        widget = ArbitraryFunctionScanWidget(generator=gen)
+        widget = make_widget(gen)
         next(iter(gen))
         x, y = widget._current_marker.getData()
         assert x is not None and y is not None
         assert x.tolist() == [0.0]
         assert y[0] == gen.values[0]
 
-    def test_namespace_label_is_present(self, qapp):
+    def test_namespace_label_is_present(self, make_widget):
         """Widget includes a label advertising the available namespace."""
-        widget = ArbitraryFunctionScanWidget(generator=ArbitraryFunctionScanGenerator())
+        widget = make_widget(ArbitraryFunctionScanGenerator())
         labels = widget.findChildren(QLabel)
         label_texts = " ".join(lbl.text() for lbl in labels)
         assert "np" in label_texts
         assert "log" in label_texts
 
-    def test_fixed_preset_applies_requested_code_and_point_count(self, qapp):
+    def test_fixed_preset_applies_requested_code_and_point_count(self, make_widget):
         gen = ArbitraryFunctionScanGenerator(
             num_points=20,
             code="def scan(ix, omega):\n    return ix\n",
         )
-        widget = ArbitraryFunctionScanWidget(generator=gen)
+        widget = make_widget(gen)
         widget._preset_buttons[0].click()
         assert gen.num_points == 1000
         assert gen.code == (
@@ -220,8 +230,8 @@ class TestArbitraryFunctionScanWidget:
         )
         assert widget._editor.text() == gen.code
 
-    def test_preset_button_faces_match_requested_layout(self, qapp):
-        widget = ArbitraryFunctionScanWidget(generator=ArbitraryFunctionScanGenerator())
+    def test_preset_button_faces_match_requested_layout(self, make_widget):
+        widget = make_widget(ArbitraryFunctionScanGenerator())
         assert len(widget._preset_buttons) == 6
         assert widget._preset_buttons[0].text() == ""
         assert not widget._preset_buttons[0].icon().isNull()
@@ -233,12 +243,12 @@ class TestArbitraryFunctionScanWidget:
             "5",
         ]
 
-    def test_editor_prefers_at_least_five_lines(self, qapp):
-        widget = ArbitraryFunctionScanWidget(generator=ArbitraryFunctionScanGenerator())
+    def test_editor_prefers_at_least_five_lines(self, make_widget):
+        widget = make_widget(ArbitraryFunctionScanGenerator())
         assert widget._editor.minimumHeight() >= 5 * widget._editor.fontMetrics().lineSpacing()
 
-    def test_preset_buttons_have_compact_minimum_and_can_grow(self, qapp):
-        widget = ArbitraryFunctionScanWidget(generator=ArbitraryFunctionScanGenerator())
+    def test_preset_buttons_have_compact_minimum_and_can_grow(self, make_widget):
+        widget = make_widget(ArbitraryFunctionScanGenerator())
         for button in widget._preset_buttons:
             assert button.minimumWidth() == 64
             assert button.minimumHeight() == 44
@@ -246,8 +256,8 @@ class TestArbitraryFunctionScanWidget:
             assert button.maximumHeight() > button.minimumHeight()
             assert button.sizePolicy().horizontalPolicy() == QSizePolicy.Policy.Fixed
 
-    def test_preview_caps_height_at_four_by_three_when_space_is_available(self, qapp):
-        widget = ArbitraryFunctionScanWidget(generator=ArbitraryFunctionScanGenerator())
+    def test_preview_caps_height_at_four_by_three_when_space_is_available(self, qapp, make_widget):
+        widget = make_widget(ArbitraryFunctionScanGenerator())
         widget.resize(800, 1200)
         widget.show()
         qapp.processEvents()
@@ -259,7 +269,7 @@ class TestArbitraryFunctionScanWidget:
 
     def test_user_preset_ctrl_click_stores_and_ordinary_click_recalls(
         self,
-        qapp,
+        make_widget,
         qtbot,
         tmp_path,
         monkeypatch,
@@ -271,7 +281,7 @@ class TestArbitraryFunctionScanWidget:
         monkeypatch.setattr(arbitrary_function_module, "_preset_settings", lambda: settings)
         stored_code = "def scan(ix, omega):\n    return np.cos(3 * ix * omega)\n"
         gen = ArbitraryFunctionScanGenerator(num_points=321, code=stored_code)
-        widget = ArbitraryFunctionScanWidget(generator=gen)
+        widget = make_widget(gen)
         qtbot.mouseClick(
             widget._preset_buttons[1],
             Qt.MouseButton.LeftButton,
@@ -282,7 +292,7 @@ class TestArbitraryFunctionScanWidget:
         assert "return np.cos(3 * ix * omega)" in stored_tooltip
 
         recalled = ArbitraryFunctionScanGenerator()
-        recalled_widget = ArbitraryFunctionScanWidget(generator=recalled)
+        recalled_widget = make_widget(recalled)
         assert recalled_widget._preset_buttons[1].toolTip() == stored_tooltip
         recalled_widget._preset_buttons[1].click()
         assert recalled.code == stored_code

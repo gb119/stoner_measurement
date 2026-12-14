@@ -1,5 +1,19 @@
 # Testing Restructure Plan
 
+## 2026-12-14: Arbitrary-function scan preview teardown
+
+- Both attempts of the Python 3.14/PyQt6 job aborted while pytest-qt processed a
+  PyQtGraph resize event for a deleted `QGraphicsTextItem`. The first
+  arbitrary-function scan preview factory test was active in both attempts.
+  [CI retry](https://github.com/gb119/stoner_measurement/actions/runs/49275668123/job/151612236598)
+- Registered every arbitrary-function scan preview with `managed_qt_widget`,
+  including the generator factory result and both previews in the preset
+  recall test. The fixture retains the widgets through pytest-qt event
+  processing and closes them before draining deferred deletes. No test cases
+  moved or changed their assertions.
+- The scan and sweep suites passed all 321 tests on local Python 3.14.10 with
+  offscreen PyQt6 6.8.1 and per-test coverage requested. Ruff passed.
+
 ## 2026-12-09 Keithley 6221 phase-marker angle
 
 - Section 7, Table 7-4 of the Keithley reference manual gives the `SOUR:WAVE:PMAR`
