@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections import deque
@@ -22,6 +23,7 @@ from stoner_measurement.core.controller_polling import (
     ControllerUpdates,
     controller_setting,
     coordinated_read,
+    estimate_travel_seconds,
 )
 from stoner_measurement.instruments.addressing import (
     parse_ethernet_address,
@@ -437,6 +439,25 @@ class MotorControllerEngine(ControllerSafeState, QObject):
                 self._driver.set_acceleration(value)
             except Exception:
                 logger.exception("Failed to set motor acceleration to %s deg/s²", acceleration)
+
+    def estimate_transition_seconds(
+        self, target: float, *, direction: MotorMoveDirection = MotorMoveDirection.CLOCKWISE
+    ) -> float | None:
+        """Estimate travel to an angle in degrees using the latest reading and velocity.
+
+        Use the same direction and soft limits as :meth:`move_to_angle`.
+        Return seconds at travel velocity, or ``None`` when the move cannot be
+        estimated. Acceleration and settling are outside this estimate.
+        """
+        with self._engine_lock:
+            reading = self.get_engine_state().reading
+            if reading is None or not (math.isfinite(reading.angle) and math.isfinite(target)):
+                return None
+            try:
+                plan = resolve_relative_motor_move(reading.angle, target, direction, soft_limit=self._soft_limit)
+            except ValueError:
+                return None
+            return estimate_travel_seconds(plan.current_angle, plan.target_angle, self._velocity)
 
     @controller_setting
     def move_to_angle(

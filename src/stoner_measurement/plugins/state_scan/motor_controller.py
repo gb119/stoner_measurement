@@ -25,8 +25,10 @@ class MotorControllerScanPlugin(MotorControllerPluginMixin, StateScanPlugin):
     nested sequence steps run once the shared motor-controller engine reports
     that each target has been reached. The plugin polls the engine while
     settling and raises a state error if a point does not settle within the
-    state-scan timeout. The shared engine polls at a minimum of 10 Hz
-    during the scan and restores its previous rate when the scan exits.
+    estimated travel time plus the **Stability timeout**. The travel estimate
+    uses the selected route and the configured velocity. The shared engine
+    polls at a minimum of 10 Hz during the scan and restores its previous rate
+    when the scan exits.
 
     The **Settings** tab controls velocity in degrees per second, acceleration
     in degrees per second squared, and whether each absolute move follows the
@@ -52,6 +54,9 @@ class MotorControllerScanPlugin(MotorControllerPluginMixin, StateScanPlugin):
             squared.
         direction (MotorMoveDirection):
             Direction policy used for each absolute move.
+        settle_timeout_minutes (float | str):
+            Minutes allowed for settling in addition to estimated travel.
+            Accepts a per-point expression and defaults to one minute.
         report_outputs (list[str] | None):
             Optional selection of motor readbacks exposed to the sequence
             value catalogue; ``None`` selects all available readbacks.
@@ -105,6 +110,9 @@ class MotorControllerScanPlugin(MotorControllerPluginMixin, StateScanPlugin):
     @property
     def units(self) -> str:
         return "deg"
+
+    def _estimate_transition_seconds(self, controller, value: float, **options) -> float | None:
+        return super()._estimate_transition_seconds(controller, value, direction=self.direction)
 
     def to_json(self) -> dict[str, object]:
         data = super().to_json()

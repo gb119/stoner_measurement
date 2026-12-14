@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -16,6 +17,17 @@ from stoner_measurement.instruments.lock_registry import get_instrument_lock
 from stoner_measurement.instruments.transport.base import BaseTransport
 
 logger = logging.getLogger(__name__)
+
+
+def estimate_travel_seconds(current: float, target: float, rate_per_second: float | None) -> float | None:
+    """Estimate constant-rate travel, returning None for an unavailable estimate."""
+    distance = abs(target - current)
+    if distance == 0.0:
+        return 0.0
+    if rate_per_second is None or not math.isfinite(rate_per_second) or rate_per_second <= 0.0:
+        return None
+    duration = distance / rate_per_second
+    return duration if math.isfinite(duration) else None
 
 
 def raise_for_controller_failure(state, context="Controller", controller_id=None):

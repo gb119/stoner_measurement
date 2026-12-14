@@ -150,6 +150,5 @@ with a ``(chart)`` suffix so both traces remain available.
 
 For direct Python access, use the public controller services in
 :doc:`console_api` and the signatures in :doc:`api/core` and
-:doc:`api/instruments`. The sequence engine namespace is not itself an
-instrument controller. Plugin authors must preserve shared-service ownership;
-see :doc:`third_party_plugins`.
+:doc:`api/instruments`. Plugin authors can find service lookup, ownership and
+callback signatures in :ref:`controller-provider-api`.

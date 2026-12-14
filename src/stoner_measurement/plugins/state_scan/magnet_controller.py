@@ -25,6 +25,7 @@ class MagnetControllerScanPlugin(MagnetControllerPluginMixin, StateScanPlugin):
     **Settings** selects the stability timeout in minutes (default 20),
     the ramp rate in tesla per minute (a number or
     expression) and reported controller outputs.
+    The wait allows the estimated field ramp time plus the stability timeout.
     **Scan** defines targets in tesla; **Data** selects collected values and
     column roles. Target and stability status comes from the shared magnet
     engine. A reported quench stops execution. If the persistent-switch heater
@@ -35,7 +36,8 @@ class MagnetControllerScanPlugin(MagnetControllerPluginMixin, StateScanPlugin):
 
     Attributes:
         settle_timeout_minutes (float | str):
-            Maximum wait for each target, in minutes or a per-point expression.
+            Time allowed for settling beyond the estimated ramp time, in
+            minutes or as a per-point expression.
             Defaults to 20. After timeout, child steps run with timed_out set.
         ramp_rate (float | str):
             Ramp rate in tesla per minute or runtime expression.

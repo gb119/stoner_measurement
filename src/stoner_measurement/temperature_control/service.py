@@ -399,6 +399,13 @@ class TemperatureServiceMixin:
         method = super().set_all_loop_settings if session is self else session.set_all_loop_settings
         return method(local, **settings)
 
+    def estimate_transition_seconds(self, target: float, *, loop: int | LoopRef = 1) -> float | None:
+        """Estimate the ramp in seconds using the controller that owns the loop."""
+        ref = loop_ref(loop)
+        session = self.controller(ref.controller_id)
+        estimate = super().estimate_transition_seconds if session is self else session.estimate_transition_seconds
+        return estimate(target, loop=ref.loop)
+
     def set_setpoint(self, loop, value):
         """Route set setpoint to the owning controller."""
         session, local = self._resolve_loop(loop)

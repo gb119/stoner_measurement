@@ -64,6 +64,21 @@ connection settings.
 State scans and sweeps
 ----------------------
 
+Motor, magnet and temperature **scans** move to one target at a time. At each
+point the wait allows the engine's estimated transition time plus the
+**Stability timeout** from **Settings**. A numeric timeout or a per-point
+expression gives the extra allowance in minutes. The scan continues as soon
+as the controller reports that the point has reached its completion condition.
+If an estimate is unavailable, the configured timeout is the full allowance.
+
+The motor estimate uses the selected travel direction and configured velocity.
+The magnet estimate uses the measured field and active ramp rate. The
+temperature estimate starts from the selected loop's latest control sensor
+reading and uses the active ramp rate. In Zone mode, controllers with
+per-zone ramp rates use the programmed rate for each zone they enter. The
+temperature scan's **Skip unstable points** option skips the child steps and
+collection when the combined wait expires.
+
 A **sweep** samples while the state changes. For a passive sweep, choose
 **Monitor And Filter Sweep Generator**. Its optional **Start condition**
 keeps the measurement flag false while child steps run and update their

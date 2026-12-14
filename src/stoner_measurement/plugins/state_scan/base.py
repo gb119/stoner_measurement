@@ -309,8 +309,9 @@ class StateScanPlugin(StatePlugin):
             Available to child steps. Defaults to :attr:`value` when the scan
             has no separate readback.
         settle_timeout_minutes (float | str):
-            Maximum wait for stability at each target, in minutes or as an
-            expression evaluated at each point. The default is one minute.
+            Stability allowance in minutes, or an expression evaluated at
+            each point. Added to the estimated transition time when available.
+            The default is one minute.
             Magnet and temperature scans default to 20 minutes.
             The Stability timeout editor on the Settings tab also accepts
             explicit units such as ``90 s`` or ``1.5 min``.
@@ -569,7 +570,7 @@ class StateScanPlugin(StatePlugin):
         timeout_spin.setOpts(bounds=(0.1, 1.0e6), decimals=3, step=1.0)
         timeout_spin.setValue(self.settle_timeout_minutes)
         timeout_spin.setToolTip(
-            "Maximum time to reach the target and settle. "
+            "Time allowed to settle, added to the estimated transition time when available. "
             "Enter an interval such as 90 s or 1.5 min. "
             "Bare numbers and per-point expression results are in minutes."
         )
@@ -691,11 +692,11 @@ class StateScanPlugin(StatePlugin):
 
     @property
     def settle_timeout(self) -> float:
-        """Resolve the per-point stability timeout from the setting in minutes.
+        """Resolve the per-point stability allowance from the setting in minutes.
 
         Returns:
             (float):
-                Timeout in seconds, with a minimum of six seconds. Defaults to
+                Allowance in seconds, with a minimum of six seconds. Defaults to
                 60 seconds, or 20 minutes for magnet and temperature scans.
         """
         minutes = self.eval_float(self.settle_timeout_minutes)
@@ -703,14 +704,20 @@ class StateScanPlugin(StatePlugin):
             raise ValueError("Stability timeout must be finite.")
         return 60.0 * max(0.1, minutes)
 
+    def _estimate_transition_seconds(self, controller, value: float, **options: Any) -> float | None:
+        """Use the controller's optional transition estimate for the requested target."""
+        estimate = getattr(controller, "estimate_transition_seconds", None)
+        return estimate(value, **options) if callable(estimate) else None
+
     def ramp_to(self, value: float, poll_interval: float = 0.5) -> None:
         """Command hardware to *value* and block until settled or timed out.
 
         Validates *value* against :attr:`limits`, calls :meth:`set_state`, then
-        polls :meth:`is_at_target`.  :attr:`state_changed` is emitted at each
-        poll and :attr:`state_reached` on success. Out-of-range targets and
-        timeouts emit :attr:`state_error`. With timeout skipping enabled,
-        a timeout is logged as a warning.
+        polls :meth:`is_at_target`. The wait allows the estimated transition
+        time when available, plus :attr:`settle_timeout`. The scan emits
+        :attr:`state_changed` at each poll and :attr:`state_reached` on success.
+        Out-of-range targets and timeouts emit :attr:`state_error`. With timeout
+        skipping enabled, a timeout is logged as a warning.
 
         Args:
             value (float):
@@ -759,6 +766,10 @@ class StateScanPlugin(StatePlugin):
         updates = getattr(owner, "_state_updates", None)
         if updates is not None:
             controller.read_controller_state()
+        transition = self._estimate_transition_seconds(controller, value)
+        if transition is not None and math.isfinite(transition) and transition > 0.0:
+            timeout += transition
+            deadline = time.monotonic() + timeout
         revision = updates.revision if updates is not None else None
         while True:
             if controller is not None and hasattr(controller, "get_engine_state"):

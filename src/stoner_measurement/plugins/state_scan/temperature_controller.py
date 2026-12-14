@@ -27,7 +27,9 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
     (a number or per-point expression), **Skip unstable points**, and
     **Reported sensors** (blank means all known sensors). **Scan** defines
     temperatures in kelvin and **Data** selects collected outputs and column
-    roles. The scan sets ``timed_out`` when the stability wait expires. By
+    roles. The stability wait includes the estimated ramp time, using the
+    active ramp rate and any zone rates along the path. The scan sets
+    ``timed_out`` when the stability wait expires. By
     default the child steps still run. Enable **Skip unstable points** to
     bypass the child steps and data collection for that set-point and try the
     next one.
@@ -43,8 +45,8 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
         controller_id (str):
             Persistent controller slot, ``"primary"`` (default) or ``"secondary"``.
         settle_timeout_minutes (float | str):
-            Maximum time to wait for the selected loop to become stable at
-            each set-point, as a number or runtime expression in minutes.
+            Time allowed for the selected loop to stabilise in addition to the
+            estimated ramp time, as a number or runtime expression in minutes.
             Expressions are reevaluated at each point and may refer to the
             current target through :attr:`value`. Defaults to ``20.0``.
         skip_unstable_points (bool):
@@ -113,6 +115,9 @@ class TemperatureControllerScanPlugin(TemperatureControllerPluginMixin, StateSca
     @property
     def units(self) -> str:
         return "K"
+
+    def _estimate_transition_seconds(self, controller, value: float, **options) -> float | None:
+        return super()._estimate_transition_seconds(controller, value, loop=self.control_loop)
 
     def to_json(self) -> dict[str, object]:
         data = super().to_json()

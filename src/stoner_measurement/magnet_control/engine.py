@@ -32,6 +32,7 @@ from stoner_measurement.core.controller_polling import (
     ControllerUpdates,
     controller_setting,
     coordinated_read,
+    estimate_travel_seconds,
     raise_for_controller_failure,
     retry_controller_read,
 )
@@ -799,6 +800,19 @@ class MagnetControllerEngine(ControllerSafeState, QObject):
                 self._driver.ramp_to_target()
             except Exception:
                 logger.exception("Failed to start ramp to target")
+
+    def estimate_transition_seconds(self, target: float) -> float | None:
+        """Estimate seconds to a target in tesla using the latest field and ramp rate.
+
+        Return ``None`` when a field or usable rate is unavailable. The estimate
+        covers the field ramp itself.
+        """
+        with self._engine_lock:
+            state = self.get_engine_state()
+            if state.reading is None or state.reading.field is None:
+                return None
+            rate = state.ramp_rate_field
+            return estimate_travel_seconds(state.reading.field, target, None if rate is None else rate / 60.0)
 
     @controller_setting
     def ramp_to_field(

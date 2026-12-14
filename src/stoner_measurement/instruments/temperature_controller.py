@@ -355,6 +355,8 @@ class ControllerCapabilities:
             ``True`` if the driver supports sensor alarm limits.
         has_zone (bool):
             ``True`` if the driver supports zone/table (scheduled PID) control.
+        has_zone_ramp_rate (bool):
+            Whether the zone table programs the setpoint ramp rate for each zone.
         has_user_curves (bool):
             ``True`` if the driver supports user-defined calibration curves.
         has_sensor_excitation (bool):
@@ -422,6 +424,7 @@ class ControllerCapabilities:
     heater_range_loops: tuple[int, ...] | None = None
     setpoint_after_configuration: bool = False
     input_settings_model: str = "standard"
+    has_zone_ramp_rate: bool = False
 
 
 # ---------------------------------------------------------------------------

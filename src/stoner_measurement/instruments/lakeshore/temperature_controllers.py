@@ -507,6 +507,7 @@ class Lakeshore335(_LakeshoreTemperatureControllerBase):
         has_ramp=True,
         has_pid=True,
         has_zone=True,
+        has_zone_ramp_rate=True,
         has_input_settings=True,
         heater_range_labels={1: _LS335_RANGES, 2: _LS335_RANGES},
     )
@@ -532,6 +533,7 @@ class Lakeshore336(_LakeshoreTemperatureControllerBase):
         has_ramp=True,
         has_pid=True,
         has_zone=True,
+        has_zone_ramp_rate=True,
         has_input_settings=True,
         heater_range_labels={
             1: _LS336_WARM_RANGES,

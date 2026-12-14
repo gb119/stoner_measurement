@@ -49,6 +49,8 @@ Editable installs expose source edits, but an already running process retains
 its imported classes. Discovery failures are logged and isolated from other
 entry points.
 
+.. _controller-provider-api:
+
 Controller providers
 --------------------
 
@@ -65,9 +67,11 @@ uses ``api_version=1`` by default.
    "my_lab.microscope" = "my_measurement_extras.microscope:PROVIDER"
 
 Configure instances in the user's ``application.yaml``. Changes to the selected
-profile or its instances take effect on the next launch. The instance ID is the
-stable name that steps store and use for lookup. Settings are passed to the
-service factory for that instance.
+profile or its instances take effect on the next launch. The provider ID names
+the implementation. The instance ID names a configured device or service and
+is the stable name that steps store and use for lookup. A provider can support
+several instances or set ``multiple_instances=False``. The service factory
+gets a separate copy of each instance's settings.
 
 Configured instances of registered providers also appear in **Preferences →
 Features**. A step can declare ``required_controller_providers`` as a set of
@@ -95,12 +99,14 @@ settings and Preferences feature switches still apply to these built-in instance
              settings:
                camera: replay
 
-Create services without opening hardware. The launcher calls ``shutdown()`` on
-each service it owns after closing controller panels and the measurement display.
-The factory owns resources it allocates until it returns successfully. A panel
-factory receives ``(service, context)`` and creates its window on the GUI thread.
-Opening and closing the panel leaves the service running. Release subscriptions
-when the panel closes and recreate them when it opens again.
+``create_service(settings)`` runs on the launcher thread and returns a
+disconnected service that implements ``shutdown()``. The factory owns resources
+it allocates until it returns successfully. The launcher owns each returned
+service and calls ``shutdown()`` after closing controller panels and the
+measurement display. Implement shutdown to release partial connections and
+stop any service workers. The optional ``create_panel(service, context)`` runs
+on the GUI thread. Opening and closing the panel leaves the service running.
+Release panel subscriptions on close and recreate them on reopening.
 
 Steps resolve an instance with
 ``self.sequence_engine.require_controller(instance_id, MyService)``. A display
@@ -108,16 +114,25 @@ can implement ``bind_controller_context(context)`` and call
 ``context.require(instance_id, MyService)`` before subscribing. Its existing
 ``close()`` method releases those subscriptions. The display factory still takes
 only a parent widget. Lookup raises ``ControllerUnavailable`` for absent,
-failed or incompatible instances.
+failed or incompatible instances. Steps, panels and displays borrow the
+service from the registry. Their cleanup releases only their own subscriptions
+and run-owned work.
 
 Set ``toolbar=True`` to expose the panel's Engines menu action on the toolbar.
 The optional ``status(service)`` callback returns a cached ``ControllerStatus``.
-The optional ``subscribe(service, report_status, report_activity)`` callback
-returns an unsubscribe function. Connection actions use the cached status to
-decide when Connect or Disconnect is available. Make Safe runs off the GUI
-thread and is also callable from sequences. Keep it bounded and complete it
-without waiting on Qt GUI event delivery. For operations that start hardware
-work, have the service coordinate that work with its shutdown.
+Its ``can_connect`` and ``can_disconnect`` flags enable the corresponding
+actions. ``subscribe(service, report_status, report_activity)`` reports status
+and polling activity. ``subscribe_notice(service, report_notice)`` reports
+operator messages. Both subscriptions return an unsubscribe function. The
+callbacks may arrive on a worker thread.
+
+``connect(service)``, ``disconnect(service)`` and ``stop(service)`` back the
+controller's GUI actions. Keep them prompt by delegating long operations to
+the service's worker. An optional ``is_safe(service)`` lets the indicator read
+the cached safe state. ``make_safe(service)`` can run off the GUI thread, and
+the registry serialises Make Safe calls for each instance. Keep the operation
+bounded and independent of Qt GUI event delivery. For descriptor signatures
+and registry methods see :doc:`api/core`.
 
 Run-owned controller operations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -561,6 +576,16 @@ the snapshot is the last reading from that wait and ``timed_out`` is true.
 When no snapshot is available, ``readback`` falls back to ``value``. The
 snapshot resets at the beginning of each scan. Plugin-specific readbacks such
 as ``motor_controller.angle`` remain available for live values.
+
+For controller-backed scans, the standard ramp adds the controller's
+``estimate_transition_seconds(target)`` to the configured stability timeout
+when an estimate is available. This optional service method returns a finite
+duration in seconds or ``None`` when an estimate is unavailable. It estimates
+remaining travel from the controller's readback after the target has been
+commanded. Motor scans pass their move direction, and temperature scans pass
+the selected native loop to its owning session. The stability timeout remains
+a per-point expression in minutes. The wait checks target status throughout
+and can finish early when the controller reports that it has settled.
 
 ``StateSweepPlugin`` exposes the same properties. ``value`` holds the active
 target, including the evaluated endpoint of a ramp segment. It is NaN when

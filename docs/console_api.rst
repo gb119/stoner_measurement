@@ -257,12 +257,18 @@ explicitly; ``engine`` is not an automatically injected controller variable:
    state = temperature.get_engine_state()
    state.all_readings[ChannelRef('secondary', 'A')].value
    state.loop_values('setpoints')[LoopRef('secondary', 1)]
+   seconds = temperature.estimate_transition_seconds(280.0, loop=LoopRef('secondary', 1))
 
 These examples require the corresponding connected controllers and supported
 channels. ``temperature.controller('secondary')`` exposes controller-local
 settings. Legacy integer-keyed state dictionaries and ``state.readings`` remain
 primary views; ``state.secondary`` contains the secondary snapshot.
 ``cache_ages`` and ``controller_statuses`` distinguish freshness and status.
+
+The estimate uses the latest reading from the loop's control sensor, the active
+ramp rate, and any per-zone rates encountered on the way to the target. It
+returns seconds or ``None`` if the estimate is unavailable. A temperature scan
+adds the estimate to its **Stability timeout** for each point.
 
 For step attributes and console examples, see the
 :doc:`Temperature Control commands </_generated/sequence_commands/group-temperature-control>`.

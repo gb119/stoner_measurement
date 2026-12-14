@@ -17,11 +17,13 @@ import logging
 import math
 import threading
 import time
+from bisect import bisect_left
 from collections import deque
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
+from itertools import pairwise
 from traceback import format_exc
 from typing import TYPE_CHECKING
 
@@ -33,7 +35,9 @@ from stoner_measurement.core.controller_polling import (
     ControllerSafeState,
     ControllerTimer,
     ControllerUpdates,
+    controller_action,
     controller_setting,
+    estimate_travel_seconds,
     retry_controller_read,
 )
 from stoner_measurement.instruments.addressing import (
@@ -633,6 +637,41 @@ class _ControllerSession(ControllerSafeState, QObject):
                 raise
             self._target_setpoints.clear()
             self._invalidate_state()
+
+    @controller_action
+    def estimate_transition_seconds(self, target: float, *, loop: int = 1) -> float | None:
+        """Estimate seconds from the latest control sensor reading to a target in kelvin.
+
+        Use the active ramp rate on this loop and any rates loaded at zone
+        boundaries. Return zero for a disabled ramp and ``None`` when the
+        reading or ramp settings are unavailable. Thermal settling is outside
+        this estimate.
+        """
+        driver = self._driver
+        if driver is None:
+            return None
+        state = self._latest_state
+        mode = state.loop_modes.get(loop)
+        reading = state.readings.get(state.input_channels.get(loop, ""))
+        if mode not in (ControlMode.CLOSED_LOOP, ControlMode.ZONE) or reading is None:
+            return None
+        if reading.status is not SensorStatus.OK or reading.units != "K":
+            return None
+        current = reading.value
+        if not (math.isfinite(current) and math.isfinite(target)):
+            return None
+        caps = driver.get_capabilities()
+        if current == target or not caps.has_ramp:
+            return 0.0
+        enabled = self._safe_read_loop(driver.get_ramp_enabled, loop, "ramp enabled", None)
+        if not enabled:
+            return None if enabled is None else 0.0
+        rate = self._safe_read_loop(driver.get_ramp_rate, loop, "ramp rate", None)
+        if rate is None or not math.isfinite(rate) or rate <= 0.0:
+            return None
+        if mode is ControlMode.ZONE and caps.has_zone_ramp_rate:
+            return _estimate_zone_transition_seconds(current, target, rate, self.get_zone_table(loop) or [])
+        return estimate_travel_seconds(current, target, rate / 60.0)
 
     @controller_setting
     def set_setpoint(self, loop: int, value: float) -> None:
@@ -1939,6 +1978,34 @@ def _stability_config_from_mapping(mapping: dict, fallback: StabilityConfig) -> 
         min_rate=float(mapping.get("min_rate", fallback.min_rate)),
         unstable_holdoff_s=holdoff,
     )
+
+
+def _estimate_zone_transition_seconds(
+    current: float, target: float, rate: float, entries: list[ZoneEntry]
+) -> float | None:
+    """Use the current rate until the next zone and sum the remaining ramp segments."""
+    zones = [entry for entry in entries if entry.upper_bound > 0.0]
+    bounds = [entry.upper_bound for entry in zones]
+    if any(left >= right for left, right in pairwise(bounds)):
+        return None
+
+    lower, upper = sorted((current, target))
+    crossings = [bound for bound in bounds if lower < bound < upper]
+    if target < current:
+        crossings.reverse()
+    active_zone = bisect_left(bounds, current)
+    duration = 0.0
+    for start, end in pairwise([current, *crossings, target]):
+        zone = bisect_left(bounds, max(start, end))
+        if zone != active_zone and zone < len(zones):
+            rate = zones[zone].ramp_rate
+            active_zone = zone
+        if rate != 0.0:
+            seconds = estimate_travel_seconds(start, end, rate / 60.0)
+            if seconds is None:
+                return None
+            duration += seconds
+    return duration if math.isfinite(duration) else None
 
 
 def _select_stability_band(config: StabilityConfig, setpoint: float) -> StabilityBand:

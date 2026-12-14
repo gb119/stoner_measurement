@@ -125,5 +125,25 @@ def test_engine_preserves_negative_180_branch_for_following_shortest_move(qapp):
     engine.shutdown()
 
 
+def test_transition_estimate_uses_motor_velocity_and_direction(qapp):
+    engine = MotorControllerEngine()
+    engine.set_polling_rate(0)
+    driver = SimulatedMotorController()
+    engine.connect_instrument(driver)
+    try:
+        engine.set_home(175.0)
+        engine.set_velocity(5.0)
+        engine.read_controller_state()
+
+        assert engine.estimate_transition_seconds(-175.0) == pytest.approx(2.0)
+        assert engine.estimate_transition_seconds(
+            -175.0, direction=MotorMoveDirection.COUNTERCLOCKWISE
+        ) == pytest.approx(70.0)
+        engine.set_velocity(0.0)
+        assert engine.estimate_transition_seconds(-175.0) is None
+    finally:
+        engine.shutdown()
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "--pdb"]))

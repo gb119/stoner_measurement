@@ -1,5 +1,13 @@
 # Lake Shore temperature-controller command boundaries
 
+## Zone ramp estimates
+
+The 335 and 336 expose a ramp-rate field in each zone record. The 340 uses the
+loop ramp rate because its six-field zone record has no ramp-rate field. The
+336 manual's Zone Settings example uses the live ramp rate in the starting
+zone and loads the entered zone's programmed rate at each crossing.
+[Model 336 manual, §5.3](https://www.lakeshore.com/docs/default-source/product-downloads/336manual.pdf#page=81)
+
 ## Model 340 audit, 11 November 2026
 
 Evidence: [Lake Shore Model 340 User's Manual](https://www.lakeshore.com/docs/default-source/product-downloads/340_manual.pdf),

@@ -1,6 +1,12 @@
 Core modules
 ============
 
+.. automodule:: stoner_measurement.core.controller_providers
+   :members: ControllerService, ControllerLookup, ControllerUnavailable, ControllerStatus, ControllerProvider, ControllerInstance, ControllerContext, ControllerRegistry
+
+.. automodule:: stoner_measurement.core.run_operations
+   :members: RunOperation, RunOperations, RunCancelled, current_run, operation_run
+
 .. automodule:: stoner_measurement.core.plugin_outputs
    :members: PluginOutputs, ScalarOutput, TraceOutput, resolve_outputs
    :show-inheritance:
