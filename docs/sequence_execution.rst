@@ -89,6 +89,21 @@ measurement triggers. Leave **Start condition** blank to use the triggers and
 termination check from the first poll. Matching conditions raise a
 configuration error. See :ref:`manually-started-ramp` for a temperature example.
 
+Output choices at code generation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When the application generates code for a scan or sweep, it refreshes the
+step's **Data** tab and the collection settings written into the script.
+**Refresh output list** applies the same update on demand. Newly available
+outputs start with **Include** checked. Outputs that have gone away are removed
+from the selection together with their labels and roles. Outputs that are
+still available retain their existing choices.
+
+Older sequence files with a saved subset use the first available catalogue as
+their starting point. Existing choices are preserved on that first refresh.
+When the selected columns change, use **Clear on start** for the next run so
+the new rows have the updated table layout.
+
 Collecting and saving inside loops
 -----------------------------------
 

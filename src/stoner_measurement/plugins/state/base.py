@@ -19,7 +19,7 @@ both families:
 from __future__ import annotations
 
 from abc import abstractmethod
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any, ClassVar, SupportsInt
 
@@ -159,6 +159,7 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
     state_changed = pyqtSignal(float)
     state_reached = pyqtSignal(float)
     state_error = pyqtSignal(str)
+    collect_outputs_refreshed = pyqtSignal(object)
     engine_cache_max_age_seconds: float = 5.0
     _state_output_attribute: ClassVar[str] = "value"
 
@@ -189,6 +190,8 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
         self.collect_filter: str = f"{self.instance_name}.meas_flag"
         self.clear_filter: str = "True"
         self.collect_outputs: list[str] | None = None
+        self._known_collect_outputs: set[str] | None = None
+        self._save_known_collect_outputs = False
         self.collect_output_roles: dict[str, str] = {}
         self.collect_output_labels: dict[str, str] = {}
         # Subclass state metadata may depend on fields initialised after
@@ -510,6 +513,29 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
             requested = self.collect_outputs
         return [key for key in requested if key in values_cat]
 
+    def remember_collect_outputs(self, available_outputs: Iterable[str], *, persist: bool = False) -> None:
+        """Remember the initial catalogue, or record the keys behind an output selection."""
+        if persist or self._known_collect_outputs is None:
+            self._known_collect_outputs = set(available_outputs)
+            self._save_known_collect_outputs = persist
+
+    def refresh_collect_outputs(self, available_outputs: Iterable[str]) -> None:
+        """Keep existing choices, include new outputs and drop unavailable ones."""
+        available = set(available_outputs)
+        previous = available if self._known_collect_outputs is None else self._known_collect_outputs
+        if self.collect_outputs is not None:
+            selected = [key for key in self.collect_outputs if key in available]
+            selected.extend(sorted(available.difference(previous, selected)))
+            self.collect_outputs = None if available and set(selected) == available else selected
+        self.collect_output_roles = {
+            key: role for key, role in self.collect_output_roles.items() if key in available
+        }
+        self.collect_output_labels = {
+            key: label for key, label in self.collect_output_labels.items() if key in available
+        }
+        self.remember_collect_outputs(available, persist=True)
+        self.collect_outputs_refreshed.emit(sorted(available))
+
     def _evaluate_collect_outputs(
         self, values_cat: dict[str, str], keys: list[str], state_value: float
     ) -> dict[str, Any]:
@@ -632,6 +658,8 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
         data["collect_outputs"] = (
             None if self.collect_outputs is None else list(self.collect_outputs)
         )
+        if self.collect_outputs is not None and self._save_known_collect_outputs:
+            data["known_collect_outputs"] = sorted(self._known_collect_outputs or ())
         roles = {
             key: role
             for key, role in self.collect_output_roles.items()
@@ -678,6 +706,11 @@ class StatePlugin(QObject, SequencePlugin, metaclass=_ABCQObjectMeta):
                 self.collect_outputs = [str(item) for item in raw]
             else:
                 self.collect_outputs = None
+        known_outputs = data.get("known_collect_outputs")
+        self._known_collect_outputs = (
+            {str(key) for key in known_outputs} if isinstance(known_outputs, list) else None
+        )
+        self._save_known_collect_outputs = self._known_collect_outputs is not None
         raw_roles = data.get("collect_output_roles", {})
         if isinstance(raw_roles, dict):
             roles = {

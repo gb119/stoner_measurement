@@ -17,7 +17,7 @@ from qtpy.QtWidgets import (
 )
 
 from stoner_measurement.plugins.state.base import COLLECT_OUTPUT_ROLES, DEFAULT_OUTPUT_ROLE
-from stoner_measurement.qt_compat import pyqtSignal
+from stoner_measurement.qt_compat import pyqtSignal, pyqtSlot
 
 if TYPE_CHECKING:
     from stoner_measurement.plugins.state.base import StatePlugin
@@ -48,7 +48,11 @@ class OutputSelectionTable(QTableWidget):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.refresh()
+        plugin.collect_outputs_refreshed.connect(self._rebuild_rows)
+        keys = sorted(plugin.engine_namespace.get("_values", {}))
+        if keys:
+            plugin.remember_collect_outputs(keys)
+        self._rebuild_rows(keys)
 
     @property
     def all_selected(self) -> bool:
@@ -56,12 +60,18 @@ class OutputSelectionTable(QTableWidget):
         return bool(self._checks) and all(check.isChecked() for check in self._checks.values())
 
     def refresh(self) -> None:
-        """Rebuild the table from the current engine values catalogue."""
+        """Refresh the available outputs and reconcile the plugin's choices."""
+        engine = self._plugin.sequence_engine
+        if engine is not None:
+            engine.refresh_collection_outputs(self._plugin)
+
+    @pyqtSlot(object)
+    def _rebuild_rows(self, keys: list[str]) -> None:
+        """Display the plugin's reconciled output choices."""
         self._sync_in_progress = True
         self.setRowCount(0)
         self._checks.clear()
         self._role_combos.clear()
-        keys = sorted(str(key) for key in self._plugin.engine_namespace.get("_values", {}))
         selected = (
             None if self._plugin.collect_outputs is None else set(self._plugin.collect_outputs)
         )
@@ -99,7 +109,7 @@ class OutputSelectionTable(QTableWidget):
             self._checks[key] = check
             self._role_combos[key] = role_combo
         self._sync_in_progress = False
-        self._sync_plugin()
+        self.selection_changed.emit(self.all_selected)
         self._update_height_limit()
 
     def _update_height_limit(self) -> None:
@@ -151,6 +161,7 @@ class OutputSelectionTable(QTableWidget):
             return
         selected = [key for key, check in self._checks.items() if check.isChecked()]
         self._plugin.collect_outputs = None if len(selected) == len(self._checks) else selected
+        self._plugin.remember_collect_outputs(self._checks, persist=True)
         self._plugin.collect_output_roles = {
             key: role
             for key, combo in self._role_combos.items()

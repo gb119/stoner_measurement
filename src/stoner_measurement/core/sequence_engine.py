@@ -48,6 +48,7 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Sequence
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from io import TextIOBase
@@ -73,6 +74,7 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from stoner_measurement.plugins.base_plugin import BasePlugin
+    from stoner_measurement.plugins.state.base import StatePlugin
 
 
 #: Root logger name for the entire stoner_measurement package.  The Qt log
@@ -1174,12 +1176,14 @@ class SequenceEngine(QObject):
             self._plugin_var_names[ep_name] = new_var_name
         self._rebuild_data_catalogs()
 
-    def _rebuild_data_catalogs(self, script=False) -> None:
+    def _rebuild_data_catalogs(
+        self,
+        script=False,
+        *,
+        collect_plugins: Sequence[StatePlugin] = (),
+        fallback_plugins: Sequence[BasePlugin] = (),
+    ) -> None:
         """Rebuild the ``_traces`` and ``_values`` namespace entries from sequence-step plugins.
-
-        Keyword Args:
-            script (bool, False):
-                If set True then the sequence steps are not used as we're about to run a script.'
 
         Iterates over the sequence-step plugins registered via
         :meth:`update_step_plugin_catalog` and resolves their unified output
@@ -1195,16 +1199,24 @@ class SequenceEngine(QObject):
         :meth:`remove_plugin`, :meth:`rename_plugin`, and
         :meth:`update_step_plugin_catalog` so that the catalogs always reflect
         the current sequence.
+
+        Keyword Parameters:
+            script (bool): Use an empty sequence-step catalogue in script mode.
+            collect_plugins (Sequence[StatePlugin]): Reconcile these selections
+                before materialising their configured trace schemas.
+            fallback_plugins (Sequence[BasePlugin]): Steps supplied for code
+                generation when there is no registered editor catalogue.
         """
         from stoner_measurement.core.plugin_outputs import resolve_outputs
         from stoner_measurement.core.value_catalog import ValueCatalogEntry
         from stoner_measurement.plugins.base_plugin import BasePlugin
+        from stoner_measurement.plugins.state.base import StatePlugin
 
         traces: dict[str, str] = {}
         values: dict[str, ValueCatalogEntry] = {}
         declarations = []
         if not script:
-            for plugin in self._extra_catalog_plugins:
+            for plugin in self._extra_catalog_plugins or fallback_plugins:
                 if isinstance(plugin, BasePlugin):
                     outputs = resolve_outputs(plugin)
                     declarations.append((plugin, outputs))
@@ -1219,10 +1231,14 @@ class SequenceEngine(QObject):
         trace_catalog, chart_schemas = self._combined_trace_catalog()
         self._namespace["_traces"] = trace_catalog
         self._namespace["_values"] = values
+        for plugin in collect_plugins:
+            plugin.refresh_collect_outputs(values)
         # State collection schemas depend on the completed scalar catalogue.
         schemas = {}
         if not script:
             for plugin, outputs in declarations:
+                if isinstance(plugin, StatePlugin):
+                    plugin.remember_collect_outputs(values)
                 try:
                     schemas.update(
                         (key, schema)
@@ -1356,6 +1372,13 @@ class SequenceEngine(QObject):
         can call this lighter public boundary instead.
         """
         self._rebuild_data_catalogs()
+
+    def refresh_collection_outputs(self, plugin: StatePlugin) -> None:
+        """Refresh one state's collection settings and configured trace schema."""
+        if self._extra_catalog_plugins:
+            self._rebuild_data_catalogs(collect_plugins=(plugin,))
+        else:
+            plugin.refresh_collect_outputs(self._namespace["_values"])
 
     def rename_trace_output(
         self,
@@ -2062,6 +2085,12 @@ class SequenceEngine(QObject):
         if not ordered_plugins:
             code = "\n".join(header) + "# No sequence steps defined yet.\n"
             return (code, {}) if return_line_map else code
+
+        from stoner_measurement.plugins.state.base import StatePlugin
+
+        collect_plugins = [plugin for plugin in ordered_plugins if isinstance(plugin, StatePlugin)]
+        if collect_plugins:
+            self._rebuild_data_catalogs(collect_plugins=collect_plugins, fallback_plugins=all_step_plugins)
 
         lines: list[str] = list(header)
         lines.extend(self._generate_instantiation_phase(ordered_plugins, all_step_plugins))

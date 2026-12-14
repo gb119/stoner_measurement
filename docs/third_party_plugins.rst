@@ -587,6 +587,12 @@ the selected native loop to its owning session. The stability timeout remains
 a per-point expression in minutes. The wait checks target status throughout
 and can finish early when the controller reports that it has settled.
 
+At code generation the sequence engine reconciles a state plugin's collection
+choices with the scalar catalogue before computing trace schemas and
+serialising the plugin. Declare outputs through :doc:`plugin_outputs` so
+new keys can be selected and missing keys can be removed. Use the same stable
+key for an output when its label in the collected table is edited.
+
 ``StateSweepPlugin`` exposes the same properties. ``value`` holds the active
 target, including the evaluated endpoint of a ramp segment. It is NaN when
 the sweep has issued no target, as in a monitor-and-filter sweep. ``readback``

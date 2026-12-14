@@ -95,8 +95,10 @@ of scalar readings for that step.
 
 1. Use the **Include** checkboxes in **Collected outputs** to choose which
    readings to retain. Add measurement and processing steps first so their
-   outputs appear. Use **Refresh output list** after changing the available
-   outputs.
+   outputs appear. Code generation refreshes the list automatically. Use
+   **Refresh output list** to see changes before generating code. New outputs
+   start with **Include** checked, and unavailable outputs are removed. See
+   :ref:`state-scans-and-sweeps` for timing and collection behaviour.
 2. Set each included output's **Role**. In this example, collect
    ``curve_fit:Ic``, ``curve_fit:Rn`` and their ``_err`` uncertainties.
    ``scan:Value`` is selected as the independent variable.
