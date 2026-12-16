@@ -3,15 +3,16 @@
 The Keithley 6221 + multiple SR830 trace plugin treats sensitivity as an
 explicit per-lock-in mode:
 
-* `Auto` is the first startup sensitivity choice. With the full range available
-  or per-point autoranging disabled, configuration sends the SR830 `AGAN`
-  command, waits for the Instrument Finished Command (IFC) status bit, then
-  stores the range read back. When
-  configured bounds restrict the available ranges, configuration starts at
-  the largest allowed range so instrument auto gain cannot leave the bounds.
-* Selecting a numeric range applies that starting range directly. Autoranging
-  may change the active range during acquisition. The startup range is saved
-  and reapplied each time the step is configured.
+* `Auto` is the first startup sensitivity choice. Configuration normally
+  sends the SR830 `AGAN` command, waits for the Instrument Finished Command
+  (IFC) status bit, then stores the range read back. With per-point auto-ranging
+  enabled, configuration skips `AGAN` and starts at the largest allowed range
+  when the harmonic exceeds 1 or the bounds restrict the available ranges.
+* Selecting a numeric range applies that starting range directly. The startup
+  setting is saved and reapplied each time the step is configured. With
+  auto-ranging enabled, configuration adjusts the range on the settled startup
+  waveform before calculating automatic offsets. Acquisition then continues
+  to auto-range before each reading, subject to the offset guard.
 * After all configuration and offset operations, the plugin sends `*CLS` to
   each SR830, waits 100 ms for fresh status, then reads `LIAS?`. Only overload
   flags that reassert after the clear trigger a settling retry. If the first

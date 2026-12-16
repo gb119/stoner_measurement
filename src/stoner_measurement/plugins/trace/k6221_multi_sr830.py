@@ -26,6 +26,7 @@ from qtpy.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QTableWidget,
@@ -310,11 +311,10 @@ class LockInEntry:
             Reference phase offset in degrees, or ``None`` to run auto-phase
             after settling during configure.
         auto_sensitivity (bool):
-            Select automatic gain at configuration instead of a numeric
-            starting sensitivity.
+            Select the startup range automatically during configuration.
         auto_range_enabled (bool):
-            Adjust the range before recording each point. Nonzero output
-            offsets keep the sensitivity fixed during acquisition.
+            Adjust the range after startup settles and before recording each
+            point. Nonzero output offsets keep the range fixed while applied.
         auto_sensitivity_low (float | str):
             Signal-to-full-scale ratio below which to step down. Accepts an
             expression evaluated in the sequence namespace.
@@ -382,7 +382,7 @@ class LockInEntry:
         return low, high
 
     def can_auto_range(self) -> bool:
-        """Return whether per-point ranging can preserve the configured offsets."""
+        """Return whether auto-ranging can preserve the configured offsets."""
         return self.auto_range_enabled and not (
             _lockin_has_output_offsets(self.model)
             and (self.offset_pct != 0.0 or any(self.auto_offsets.values()))
@@ -487,10 +487,14 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
     If adjacent ranges straddle both ratios, it keeps the larger range.
     Lock-ins with nonzero output offsets keep their range during the trace.
     **Sensitivity** sets the starting range each time the step is configured.
-    With **Auto**, configuration normally uses instrument auto gain. If
-    **Auto-ranging** also restricts the available ranges, configuration starts
-    at the largest permitted range. Select a numeric starting sensitivity and
-    enable **Auto-ranging** to adjust the range in software during acquisition.
+    With **Auto**, configuration normally uses instrument auto gain.
+    With **Auto-ranging** enabled, a harmonic above 1 or restricted range
+    bounds make **Auto** start at the largest permitted range. The settings
+    panel warns when **Auto** startup sensitivity uses instrument auto gain
+    above harmonic 1 with **Auto-ranging** disabled.
+    During configuration, **Auto-ranging** also adjusts the range once the
+    startup waveform and filters have settled, before applying output offsets.
+    A nonzero manual offset keeps the selected startup range.
 
     The second tab contains the lock-in configuration table. Each column
     represents one instrument. For each lock-in you choose its model and set a
@@ -1046,6 +1050,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
             self._run_auto_phase()
             self._k6221.enable_output(True)
+            self._auto_range_at_startup()
             self._configure_output_offsets()
             self._clear_configuration_lia_status()
         except Exception:
@@ -1076,6 +1081,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             self._reset_lockin(entry, lockin)
         elif entry.model is LockInModel.SR830:
             cast(SRS830, lockin).clear_output_offsets(LockInOutputChannel)
+        entry.auto_offsets.clear()
         lockin.set_reference_source(LockInReferenceSource.EXTERNAL)
         lockin.set_reference_source(LockInReferenceSource.EXTERNAL, LockinRefenceEdge.FALLING)
         lockin.set_time_constant(self._time_constant)
@@ -1102,7 +1108,9 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 if entry.auto_range_enabled
                 else full_range
             )
-            if bounds == full_range:
+            if bounds != full_range or (entry.auto_range_enabled and entry.harmonic > 1):
+                sensitivity = sensitivities[bounds[1]]
+            else:
                 self._wait_for_lockin_settle(lockin)
                 lockin.auto_gain()
                 selected = lockin.get_sensitivity()
@@ -1110,9 +1118,29 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                     float(selected) * scale if isinstance(selected, (int, float)) else None
                 )
                 return
-            sensitivity = sensitivities[bounds[1]]
         lockin.set_sensitivity(sensitivity / scale)
         entry._active_sensitivity = sensitivity
+
+    def _auto_range_at_startup(self) -> None:
+        """Range eligible lock-ins on the settled startup waveform before offsets."""
+        eligible = [
+            (entry, lockin)
+            for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True)
+            if entry.can_auto_range()
+        ]
+        if not eligible:
+            return
+        with ThreadPoolExecutor(max_workers=len(eligible)) as executor:
+            futures = [
+                executor.submit(self._wait_for_lockin_settle, lockin) for _, lockin in eligible
+            ]
+            for future in futures:
+                future.result()
+        self._refresh_sr830_ranging_status(
+            [lockin for entry, lockin in eligible if entry.model is LockInModel.SR830],
+            self._wait_during_lockin_setup,
+        )
+        self._read_settled_lockins(startup_lockins=eligible)
 
     def _configure_output_offsets(self) -> None:
         """Apply manual offsets or calculate automatic offsets after settling."""
@@ -1204,7 +1232,6 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
     def _configure_one_lockin_offsets(self, entry: LockInEntry, lockin: SupportedLockIn) -> None:
         """Apply configured offset and expand values to one SR830."""
-        entry.auto_offsets.clear()
         if not _lockin_has_output_offsets(entry.model):
             if entry.reset_lockin:
                 self._wait_for_lockin_settle(lockin)
@@ -1717,7 +1744,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
 
                 sensitivity_combo.currentIndexChanged.connect(
                     lambda index, *, idx=col, combo=sensitivity_combo: self._set_lockin_sensitivity(
-                        idx, combo.itemData(index)
+                        idx, combo.itemData(index), lockins_table
                     )
                 )
                 lockins_table.setCellWidget(_ROW_SENSITIVITY, col, sensitivity_combo)
@@ -1728,8 +1755,8 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 harmonic_spin.setMaximum(_lockin_max_harmonic(entry.model))
                 harmonic_spin.setValue(entry.harmonic)
                 harmonic_spin.valueChanged.connect(
-                    lambda value, *, idx=col: setattr(
-                        self._lockin_entries[idx], "harmonic", int(value)
+                    lambda value, *, idx=col: self._set_lockin_harmonic(
+                        idx, value, lockins_table
                     )
                 )
                 lockins_table.setCellWidget(_ROW_HARMONIC, col, harmonic_spin)
@@ -1860,13 +1887,14 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         root_layout.addWidget(tab_widget)
         return root
 
-    @staticmethod
-    def _populate_auto_range_controls(table: QTableWidget, column: int, entry: LockInEntry) -> None:
+    def _populate_auto_range_controls(
+        self, table: QTableWidget, column: int, entry: LockInEntry
+    ) -> None:
         """Add the autoranging settings to one lock-in's column."""
         enabled = QCheckBox()
         enabled.setToolTip(
-            "Adjust sensitivity before recording each point. "
-            "Nonzero output offsets keep this lock-in's sensitivity fixed."
+            "Adjust sensitivity during configuration and before recording each point. "
+            "Nonzero output offsets keep this lock-in's sensitivity fixed while they are applied."
         )
         table.setCellWidget(_ROW_AUTO_RANGE, column, enabled)
         editors: list[QWidget] = []
@@ -1903,9 +1931,12 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
             editors.append(bound)
 
         def set_enabled(checked: bool) -> None:
+            changed = entry.auto_range_enabled != checked
             entry.auto_range_enabled = checked
             for editor in editors:
                 editor.setEnabled(checked)
+            if changed:
+                self._warn_if_startup_auto_gain_risks_overload(entry, table)
 
         enabled.setChecked(entry.auto_range_enabled)
         enabled.toggled.connect(set_enabled)
@@ -2016,12 +2047,35 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         for column, editor in label_edits.items():
             editor.setStyleSheet(selected_style if column in selected else "")
 
-    def _set_lockin_sensitivity(self, index: int, selected: float | None) -> None:
+    def _set_lockin_sensitivity(self, index: int, selected: float | None, parent: QWidget) -> None:
         """Store an automatic or explicit sensitivity selection."""
         entry = self._lockin_entries[index]
         entry.auto_sensitivity = selected is None
         if selected is not None:
             entry.sensitivity = float(selected)
+        else:
+            self._warn_if_startup_auto_gain_risks_overload(entry, parent)
+
+    def _set_lockin_harmonic(self, index: int, harmonic: int, parent: QWidget) -> None:
+        """Store the harmonic and warn when entering a higher harmonic with Auto."""
+        entry = self._lockin_entries[index]
+        previous_harmonic = entry.harmonic
+        entry.harmonic = harmonic
+        if previous_harmonic == 1:
+            self._warn_if_startup_auto_gain_risks_overload(entry, parent)
+
+    @staticmethod
+    def _warn_if_startup_auto_gain_risks_overload(entry: LockInEntry, parent: QWidget) -> None:
+        """Warn when instrument auto gain would run at a higher harmonic."""
+        if entry.auto_sensitivity and entry.harmonic > 1 and not entry.auto_range_enabled:
+            QMessageBox.warning(
+                parent,
+                "Lock-in overload risk",
+                "Instrument auto gain for startup sensitivity at harmonics above 1 "
+                "can leave the lock-in in overload.\n\n"
+                "With Auto-ranging enabled, configuration skips instrument auto gain "
+                "and starts at the largest allowed range.",
+            )
 
     def _common_time_constants(self) -> tuple[float, ...]:
         """Return time constants supported by every configured lock-in model."""
@@ -2495,37 +2549,56 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         for entry in self._lockin_entries:
             self._last_read_at[entry.resource] = timestamp
 
-    def _read_settled_lockins(self) -> dict[str, LockInReading]:
-        """Range and settle the lock-ins before returning a point's readings."""
-        readings = self._read_lockins()
+    def _read_settled_lockins(
+        self, *, startup_lockins: list[tuple[LockInEntry, SupportedLockIn]] | None = None
+    ) -> dict[str, LockInReading]:
+        """Range and settle lock-ins for startup or a trace point."""
+        wait = time.sleep if startup_lockins is None else self._wait_during_lockin_setup
+        readings = self._read_lockins(startup_lockins)
         minimum_ranges: dict[str, float] = {}
         while changed_lockins := self._apply_auto_sensitivity(readings, minimum_ranges):
             cooldown = max(5.0, self.eval_float(self._read_rate_multiple)) * self._time_constant
-            time.sleep(cooldown)
+            wait(cooldown)
             overloaded_sr830s = [
                 lockin
                 for entry, lockin in changed_lockins
                 if readings[entry.resource].sr830_overload
             ]
-            for lockin in overloaded_sr830s:
-                lockin.clear()
-            if overloaded_sr830s:
-                time.sleep(_SR830_STATUS_REFRESH_DELAY)
-            readings = self._read_lockins()
+            self._refresh_sr830_ranging_status(overloaded_sr830s, wait)
+            readings = self._read_lockins(startup_lockins)
         return readings
 
-    def _read_lockins(self) -> dict[str, LockInReading]:
-        self._trigger_gpib_lockins()
-        with ThreadPoolExecutor(max_workers=max(1, len(self._lockins))) as executor:
+    @staticmethod
+    def _refresh_sr830_ranging_status(
+        lockins: list[SupportedLockIn], wait: Callable[[float], None]
+    ) -> None:
+        """Clear latched overloads and let persistent conditions reassert."""
+        for lockin in lockins:
+            lockin.clear()
+        if lockins:
+            wait(_SR830_STATUS_REFRESH_DELAY)
+
+    def _read_lockins(
+        self, startup_lockins: list[tuple[LockInEntry, SupportedLockIn]] | None = None
+    ) -> dict[str, LockInReading]:
+        lockins = (
+            startup_lockins
+            if startup_lockins is not None
+            else list(zip(self._lockin_entries, self._lockins, strict=True))
+        )
+        self._trigger_gpib_lockins(lockins)
+        with ThreadPoolExecutor(max_workers=max(1, len(lockins))) as executor:
             futures = [
-                executor.submit(self._read_one_lockin, entry, lockin)
-                for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True)
+                executor.submit(
+                    self._read_one_lockin, entry, lockin, startup=startup_lockins is not None
+                )
+                for entry, lockin in lockins
             ]
             results = [future.result() for future in futures]
         return dict(results)
 
     def _read_one_lockin(
-        self, entry: LockInEntry, lockin: SupportedLockIn
+        self, entry: LockInEntry, lockin: SupportedLockIn, *, startup: bool = False
     ) -> tuple[str, LockInReading]:
         """Read outputs from one lock-in and return ``(resource, reading)``.
 
@@ -2534,6 +2607,10 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 Lock-in configuration entry specifying the requested outputs.
             lockin (SRS830):
                 SR830 instrument driver to read from.
+
+        Keyword Parameters:
+            startup (bool):
+                Read only the ranging magnitude before offsets and expansion are applied.
 
         Returns:
             (str):
@@ -2544,13 +2621,14 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 with overload represented as infinity.
         """
         auto_range = entry.can_auto_range()
-        requested_outputs = entry.outputs
+        outputs = () if startup else entry.outputs
+        requested_outputs = outputs
         if LockInOutput.R not in requested_outputs:
             requested_outputs = (*requested_outputs, LockInOutput.R)
         try:
             measured_values = lockin.measure_outputs(requested_outputs)
         except TimeoutError:
-            if entry.model is not LockInModel.SR830:
+            if startup or entry.model is not LockInModel.SR830:
                 raise
             sr830 = cast(SRS830, lockin)
             status_byte = sr830.read_status_byte() or 0
@@ -2565,8 +2643,9 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
                 or exc.status.has_command_error
             ):
                 raise
-            return entry.resource, LockInReading({}, math.inf, overload=exc)
-        output_values = {output: float(measured_values[output]) for output in entry.outputs}
+            # The final configuration status check handles overloads that persist at the bound.
+            return entry.resource, LockInReading({}, math.inf, overload=None if startup else exc)
+        output_values = {output: float(measured_values[output]) for output in outputs}
         ratio_signal = abs(float(measured_values[LockInOutput.R]))
         sr830_overload = (
             auto_range
@@ -2622,8 +2701,9 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         lockin.write("*CLS")
         return True
 
-    def _trigger_gpib_lockins(self) -> None:
-        for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True):
+    @staticmethod
+    def _trigger_gpib_lockins(lockins: list[tuple[LockInEntry, SupportedLockIn]]) -> None:
+        for entry, lockin in lockins:
             if entry.model is not LockInModel.SR830:
                 continue
             transport = lockin.transport
@@ -2637,7 +2717,7 @@ class Keithley6221_MultiSR830Plugin(TracePlugin):  # pylint: disable=invalid-nam
         eligible = [
             (entry, lockin)
             for entry, lockin in zip(self._lockin_entries, self._lockins, strict=True)
-            if entry.auto_range_enabled
+            if entry.auto_range_enabled and entry.resource in readings
         ]
         if not eligible:
             return []

@@ -38,9 +38,16 @@ and maximum default to the extremes supported by that model and input.
 **Sensitivity** sets the starting range at configuration. Choose a numeric
 range and tick **Auto-ranging** when you want the plugin to start on that
 range and adjust it during acquisition. **Sensitivity → Auto** normally uses
-the instrument's auto gain at configuration. When autoranging bounds restrict
-the available ranges, **Sensitivity → Auto** starts at the largest allowed
-range. Each Reconfigure uses the starting setting again.
+the instrument's auto gain at configuration. With **Auto-ranging** enabled,
+configuration skips instrument auto gain and starts at the largest allowed
+range when the harmonic is above 1 or the range bounds restrict the available
+ranges. Each Reconfigure uses the starting setting again.
+The settings panel warns about overload when startup sensitivity is **Auto**,
+the harmonic is above 1, and **Auto-ranging** is off.
+
+With **Auto-ranging** enabled, configuration adjusts the range once the
+startup waveform and filters have settled, before calculating automatic
+offsets. A nonzero manual offset keeps the selected starting range.
 
 Before recording a point, the plugin compares the lock-in magnitude (R)
 with its full-scale sensitivity. It steps to the next larger range above the

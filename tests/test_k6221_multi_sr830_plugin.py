@@ -608,10 +608,12 @@ class TestConfiguration:
         lockin.set_reserve_mode.assert_not_called()
         lockin.set_output_offset.assert_not_called()
 
-    def test_configure_auto_sensitivity_waits_for_agan_and_reads_back_range(self, qapp):
+    @pytest.mark.parametrize("harmonic", [1, 2])
+    def test_configure_auto_sensitivity_waits_for_agan_and_reads_back_range(self, qapp, harmonic):
         plugin = _make_plugin()
         plugin._time_constant = 1e-5
         plugin._read_rate_multiple = 0.0
+        plugin._lockin_entries[0].harmonic = harmonic
         plugin.scan_generator.generate = MagicMock(return_value=np.array([0.1]))
         plugin._k6221 = MagicMock()
         lockin = MagicMock()
