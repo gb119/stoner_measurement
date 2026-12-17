@@ -9,6 +9,7 @@ from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QDialog, QDialogButtonBox, QLineEdit, QMessageBox
 
 from stoner_measurement.app_config import FEATURE_DEFINITIONS
+from stoner_measurement.core.controller_providers import ControllerProvider, ControllerRegistry
 from stoner_measurement.ui import settings_dialog as settings_module
 from stoner_measurement.ui.font_aware_tabs import FontAwareTabWidget
 from stoner_measurement.ui.settings_dialog import SettingsDialog
@@ -71,6 +72,7 @@ class TestSettingsDialogBasics:
         assert dialog._toolbar_icon_size_spin.value() == 32
         assert dialog._feature_checkboxes["temperature"].isChecked() is True
         assert dialog._feature_checkboxes["magnetic_field"].isChecked() is False
+        assert "pressure" not in dialog._feature_checkboxes
 
     def test_unknown_saved_theme_falls_back_to_first_available_theme(self, qapp, monkeypatch):
         _install_dialog_dependencies(
@@ -85,7 +87,9 @@ class TestSettingsDialogBasics:
 
         assert dialog._theme_combo.currentText().lower() == settings_module.available_themes()[0]
 
-    def test_accept_persists_data_directory_theme_and_features(self, qapp, tmp_path, monkeypatch):
+    def test_accept_persists_data_directory_theme_and_features(
+        self, managed_qt_widget, tmp_path, monkeypatch
+    ):
         saved = _install_dialog_dependencies(
             monkeypatch,
             {
@@ -99,7 +103,10 @@ class TestSettingsDialogBasics:
                 },
             },
         )
-        dialog = SettingsDialog()
+        parent = managed_qt_widget(QDialog())
+        provider = ControllerProvider("stoner_measurement.pressure", "Pressure", lambda _settings: None)
+        parent.controller_registry = ControllerRegistry((provider,))
+        dialog = managed_qt_widget(SettingsDialog(parent))
 
         dialog._data_dir_edit.setText(f"  {tmp_path / 'runs'}  ")
         dialog._rig_edit.setText("  Cryostat-2  ")
