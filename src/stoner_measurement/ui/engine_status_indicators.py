@@ -124,8 +124,6 @@ class EngineActivityStatusWidget(QWidget):
         self.temperature_indicator = EngineActivityIndicator("Temp", self)
         self.magnet_indicator = EngineActivityIndicator("Magnet", self)
         self.motor_indicator = EngineActivityIndicator("Motor", self)
-        self.pressure_indicator = EngineActivityIndicator("Pressure", self)
-        self.xray_indicator = EngineActivityIndicator("X-ray", self)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 0, 2, 0)
@@ -133,8 +131,6 @@ class EngineActivityStatusWidget(QWidget):
         layout.addWidget(self.temperature_indicator)
         layout.addWidget(self.magnet_indicator)
         layout.addWidget(self.motor_indicator)
-        layout.addWidget(self.pressure_indicator)
-        layout.addWidget(self.xray_indicator)
 
     def add_indicator(self, label: str) -> EngineActivityIndicator:
         """Append an indicator for a configured controller provider."""
@@ -154,14 +150,6 @@ class EngineActivityStatusWidget(QWidget):
         """Update the motor engine indicator."""
         self.motor_indicator.set_status(status)
 
-    def set_pressure_status(self, status: object) -> None:
-        """Update the pressure engine indicator."""
-        self.pressure_indicator.set_status(status)
-
-    def set_xray_status(self, status: object) -> None:
-        """Update the X-ray engine indicator."""
-        self.xray_indicator.set_status(status)
-
     def blink_temperature(self) -> None:
         """Pulse the temperature engine indicator."""
         self.temperature_indicator.blink()
@@ -173,14 +161,6 @@ class EngineActivityStatusWidget(QWidget):
     def blink_motor(self) -> None:
         """Pulse the motor engine indicator."""
         self.motor_indicator.blink()
-
-    def blink_pressure(self) -> None:
-        """Pulse the pressure engine indicator."""
-        self.pressure_indicator.blink()
-
-    def blink_xray(self) -> None:
-        """Pulse the X-ray engine indicator."""
-        self.xray_indicator.blink()
 
 
 def _normalise_status(status: object) -> str:

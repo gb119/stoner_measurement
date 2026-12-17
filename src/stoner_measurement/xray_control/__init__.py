@@ -1,20 +1,7 @@
-"""X-ray diffractometer engine, pub/sub bus and state types."""
+"""Compatibility imports for the optional X-ray diffractometer extension."""
 
-from stoner_measurement.xray_control.engine import XrayControllerEngine, XrayOperation
-from stoner_measurement.xray_control.pubsub import XrayPublisher
-from stoner_measurement.xray_control.types import (
-    XrayConnectionInfo,
-    XrayEngineState,
-    XrayEngineStatus,
-    XrayMotionMode,
-)
+from functools import partial
 
-__all__ = [
-    "XrayConnectionInfo",
-    "XrayControllerEngine",
-    "XrayEngineState",
-    "XrayEngineStatus",
-    "XrayMotionMode",
-    "XrayOperation",
-    "XrayPublisher",
-]
+from stoner_measurement.core.externalised_controllers import xray_compat_attr
+
+__getattr__ = partial(xray_compat_attr, "controller")

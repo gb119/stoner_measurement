@@ -8,7 +8,6 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import partial
 from os.path import abspath
 from pathlib import Path
 from traceback import format_exception_only
@@ -33,8 +32,8 @@ from qtpy.QtWidgets import (
 )
 
 from stoner_measurement.app_config import (
+    configured_controller_instances,
     console_font_size_setting,
-    controller_instances,
     default_data_directory,
     editor_font_size_setting,
     font_size_setting,
@@ -46,9 +45,7 @@ from stoner_measurement.builtin_controllers import (
     BUILTIN_CONTROLLERS,
     BUILTIN_INSTANCES,
     MAGNET_INSTANCE_ID,
-    PRESSURE_INSTANCE_ID,
     TEMPERATURE_INSTANCE_ID,
-    XRAY_INSTANCE_ID,
 )
 from stoner_measurement.core.controller_providers import ControllerRegistry
 from stoner_measurement.core.plugin_manager import PluginManager
@@ -73,12 +70,10 @@ from stoner_measurement.ui.icons import (
     make_magnet_icon,
     make_motor_icon,
     make_pause_icon,
-    make_pressure_icon,
     make_run_icon,
     make_stop_icon,
     make_temperature_icon,
     make_watch_icon,
-    make_xray_icon,
 )
 from stoner_measurement.ui.log_viewer import LogViewerWindow
 from stoner_measurement.ui.main_window import MainWindow
@@ -103,8 +98,6 @@ _BUILTIN_UI = {
     TEMPERATURE_INSTANCE_ID: ("temperature", "temp", "&Temperature", make_temperature_icon),
     MAGNET_INSTANCE_ID: ("magnet", "magnet", "&Magnet", make_magnet_icon),
     MOTOR_INSTANCE_ID: ("motor", "motor", "&Motor", make_motor_icon),
-    PRESSURE_INSTANCE_ID: ("pressure", "pressure", "&Pressure", make_pressure_icon),
-    XRAY_INSTANCE_ID: ("xray", "xray", "&X-ray", make_xray_icon),
 }
 
 # Backward-compatible status-bar colour constants retained for tests and
@@ -204,7 +197,10 @@ class MeasurementApp(QMainWindow):
         self._engine = SequenceEngine(parent=self, controller_registry=self._controllers)
         self._app_config = load_app_config()
         self._controllers.discover()
-        self._controllers.start((*BUILTIN_INSTANCES, *controller_instances(self._app_config)))
+        self._controllers.start((
+            *BUILTIN_INSTANCES,
+            *configured_controller_instances(self._app_config, self._controllers),
+        ))
 
         # Tracks which plugins have been wired to the engine / plot so they can
         # be cleanly removed when the plugin list changes.
@@ -333,6 +329,9 @@ class MeasurementApp(QMainWindow):
             if builtin is None:
                 indicator = self._engine_activity_status.add_indicator(self._controllers.label(instance))
                 controls = ControllerControls(self, self._controllers, instance, indicator)
+                provider = self._controllers.provider(instance.provider_id)
+                if provider is not None and provider.background_panel:
+                    self._initialise_controller_panel(controls, instance_id)
             else:
                 name, suffix, menu_title, icon = builtin
                 indicator = getattr(self._engine_activity_status, f"{name}_indicator")
@@ -344,12 +343,9 @@ class MeasurementApp(QMainWindow):
                     icon=icon(),
                     show_text=f"Show {menu_title} Control",
                     stop_text=f"Stop {instance.label} &Engine",
-                    connection_label=(
-                        "X-ray diffractometer" if instance_id == XRAY_INSTANCE_ID
-                        else f"{instance.label} controller"
-                    ),
+                    connection_label=f"{instance.label} controller",
                 )
-                panel = self._initialise_builtin_panel(controls, instance_id)
+                panel = self._initialise_controller_panel(controls, instance_id)
                 self._feature_ui[instance_id] = {
                     "action": controls.open_action,
                     "stop_action": controls.stop_action,
@@ -365,8 +361,8 @@ class MeasurementApp(QMainWindow):
             controls.notice.connect(self._show_make_safe_reminder, Qt.ConnectionType.QueuedConnection)
             self._provider_controls[instance_id] = controls
 
-    def _initialise_builtin_panel(self, controls: ControllerControls, instance_id: str):
-        """Keep built-in background chart recording and the shared Make Safe button."""
+    def _initialise_controller_panel(self, controls: ControllerControls, instance_id: str):
+        """Prepare a panel whose background chart must record at launch."""
         if not controls.has_panel:
             return None
         try:
@@ -378,9 +374,6 @@ class MeasurementApp(QMainWindow):
         chart_controls = panel.findChild(ChartTraceControls)
         if chart_controls is not None:
             chart_controls.bind_sequence_engine(self._engine)
-        button = panel.make_safe_button
-        button.operation = partial(self._controllers.make_safe, instance_id)
-        controls.share_make_safe_action(button.action)
         return panel
 
     def _feature_enabled(self, feature: str) -> bool:
@@ -1010,6 +1003,8 @@ class MeasurementApp(QMainWindow):
         )
         for action, factory in factories:
             action.setIcon(factory(size))
+        for controls in self._provider_controls.values():
+            controls.refresh_provider_icon(size)
 
     def _load_toolbar_configuration(self) -> dict:
         return load_toolbar_config()

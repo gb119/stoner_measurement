@@ -55,9 +55,6 @@ null transport for tests) as long as the protocol matches the instrument command
    base.BaseProtocol
    ieee488.parse_ieee_block
    lakeshore.LakeshoreProtocol
-   leybold.LeyboldCenterProtocol
-   mks.MKSPR4000Protocol
-   mks.MKSPSRProtocol
    modbus.ModbusRtuProtocol
    oxford.OxfordProtocol
    scpi.ScpiProtocol
@@ -100,7 +97,6 @@ Hierarchy overview:
 * :class:`~stoner_measurement.instruments.magnet_controller.MagnetController`
 * :class:`~stoner_measurement.instruments.source_meter.SourceMeter`
 * :class:`~stoner_measurement.instruments.nanovoltmeter.Nanovoltmeter`
-* :class:`~stoner_measurement.instruments.xray_diffractometer.XrayDiffractometer`
 
 Concrete classes currently included in the package:
 
@@ -117,9 +113,6 @@ Concrete classes currently included in the package:
 * Magnet controller drivers:
   :class:`~stoner_measurement.instruments.lakeshore.ls625.Lakeshore625`,
   :class:`~stoner_measurement.instruments.oxford.ips120.OxfordIPS120`
-* X-ray diffractometer drivers:
-  :class:`~stoner_measurement.instruments.xray.legacy_diffractometer.LegacyXrayDiffractometer`,
-  :class:`~stoner_measurement.instruments.xray.simulated.SimulatedXrayDiffractometer`
 
 The legacy Oxford ITC503 and IPS120 drivers share acknowledgement and numeric
 response handling through ``OxfordProtocol``. Setting commands wait for and
@@ -156,8 +149,6 @@ retried, since the setting may already have been applied.
    errors.InstrumentError
    eurotherm.temperature_controllers.Eurotherm2000Series
    eurotherm.temperature_controllers.Eurotherm3200Series
-   leybold.pressure_controllers.LeyboldCenterThree
-   leybold.pressure_controllers.LeyboldDisplayThree
    lockin_amplifier.LockInAmplifier
    lockin_amplifier.LockInAmplifierCapabilities
    lockin_amplifier.LockInExpandFactor
@@ -173,11 +164,6 @@ retried, since the setting may already have been applied.
    magnet_controller.MagnetLimits
    magnet_controller.MagnetState
    magnet_controller.MagnetStatus
-   mass_flow_controller.MassFlowController
-   mass_flow_controller.MassFlowControllerCapabilities
-   mks.controllers.MKSPR4000BS
-   mks.controllers.MKSPSR1A
-   mks.controllers.MKSPSR4A
    motor_controller.Motor
    motor_controller.MotorController
    motor_controller.MotorStatus
@@ -195,17 +181,8 @@ retried, since the setting may already have been applied.
    network_analyser.SweepConfiguration
    network_analyser.SweepType
    network_analyser.TraceFormat
-   pressure_controller.PressureControllerCapabilities
-   pressure_controller.PressureGaugeController
-   pressure_controller.PressureReading
-   pressure_controller.PressureRelayState
-   pressure_controller.PressureSetpoint
-   pressure_controller.PressureStatus
-   pressure_controller.PressureUnit
    simulated.SimulatedMagnetController
-   simulated.SimulatedMassFlowController
    simulated.SimulatedMotorController
-   simulated.SimulatedPressureGaugeController
    simulated.SimulatedTemperatureController
    source_meter.MeasureFunction
    source_meter.SourceMeter
@@ -229,11 +206,6 @@ retried, since the setting may already have been applied.
    temperature_controller.ZoneEntry
    thorlabs.hdr50.ThorlabsHDR50
    thorlabs.kdc101_kprmte.ThorlabsKDC101KPRMTE
-   xray.legacy_diffractometer.LegacyXrayDiffractometer
-   xray.protocol.XraySnapshot
-   xray.simulated.SimulatedXrayDiffractometer
-   xray_diffractometer.DiffractometerMechanics
-   xray_diffractometer.XrayDiffractometer
 
 .. automodule:: stoner_measurement.instruments.keithley
 
@@ -277,35 +249,3 @@ retried, since the setting may already have been applied.
    mercury_ips.OxfordMercuryIPS
    temperature_controllers.OxfordITC503
    temperature_controllers.OxfordMercuryTemperatureController
-
-.. automodule:: stoner_measurement.instruments.xray_diffractometer
-
-.. autosummary::
-   :toctree: ../_generated/api
-   :nosignatures:
-
-   AxisDirection
-   AxisMechanics
-   CountResult
-   XrayMotionDisabledError
-   XrayMotionError
-   XrayOperationCancelled
-   XrayPositionError
-   XrayTravelLimitError
-   cancellation_requested
-
-.. automodule:: stoner_measurement.instruments.xray
-
-.. autosummary::
-   :toctree: ../_generated/api
-   :nosignatures:
-
-   protocol.ControllerStatus
-   protocol.LegacyXrayProtocol
-   protocol.XrayBcdError
-   protocol.XrayFrameLengthError
-   protocol.XrayOpcode
-   protocol.XrayProtocolError
-   protocol.decode_le_bcd
-   protocol.decode_snapshot
-   protocol.decode_wrapped_six_digits

@@ -12,7 +12,10 @@ from dataclasses import dataclass, field
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Protocol
 
+from stoner_measurement.core.externalised_controllers import missing_provider_message
+
 if TYPE_CHECKING:
+    from qtpy.QtGui import QIcon
     from qtpy.QtWidgets import QWidget
 
 logger = logging.getLogger(__name__)
@@ -77,6 +80,8 @@ class ControllerProvider:
     stop: Callable[[Any], None] | None = None
     make_safe: Callable[[Any], None] | None = None
     subscribe_notice: Callable[[Any, Callable[[str], None]], Callable[[], None]] | None = None
+    toolbar_icon: Callable[[int], QIcon] | None = None
+    background_panel: bool = False
 
 
 @dataclass(frozen=True)
@@ -196,6 +201,7 @@ class ControllerRegistry:
             "status",
             "subscribe",
             "subscribe_notice",
+            "toolbar_icon",
             "is_safe",
             "connect",
             "disconnect",
@@ -225,7 +231,7 @@ class ControllerRegistry:
             provider = self.provider(instance.provider_id)
             try:
                 if provider is None:
-                    raise ControllerUnavailable(f"provider {instance.provider_id!r} is unavailable")
+                    raise ControllerUnavailable(missing_provider_message(instance.provider_id))
                 if not provider.multiple_instances and provider.provider_id in seen_providers:
                     raise ValueError("provider supports only one instance")
                 seen_providers.add(provider.provider_id)

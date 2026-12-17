@@ -1,17 +1,7 @@
-"""Pressure controller engine and associated types."""
+"""Compatibility imports for the optional pressure and mass-flow extension."""
 
-from stoner_measurement.pressure_control.engine import PressureControllerEngine
-from stoner_measurement.pressure_control.pubsub import PressurePublisher
-from stoner_measurement.pressure_control.types import (
-    PressureEngineReading,
-    PressureEngineState,
-    PressureEngineStatus,
-)
+from functools import partial
 
-__all__ = [
-    "PressureControllerEngine",
-    "PressureEngineReading",
-    "PressureEngineState",
-    "PressureEngineStatus",
-    "PressurePublisher",
-]
+from stoner_measurement.core.externalised_controllers import extension_compat_attr
+
+__getattr__ = partial(extension_compat_attr, "stoner_measurement_pressure.controller")

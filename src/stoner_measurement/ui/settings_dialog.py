@@ -52,6 +52,7 @@ from stoner_measurement.app_config import (
     theme_setting,
     toolbar_icon_size_setting,
 )
+from stoner_measurement.core.externalised_controllers import EXTERNALISED_CONTROLLERS
 from stoner_measurement.resources import (
     install_predefined_sequence,
     install_toolbar_icon,
@@ -233,18 +234,31 @@ class SettingsDialog(QDialog):
         help_label.setWordWrap(True)
         layout.addWidget(help_label)
 
+        registry = self._controller_registry
+        instances = controller_instances(app_config, include_disabled=True)
+        profile_ids = {instance.instance_id for instance in instances}
+        profile_providers = {instance.provider_id for instance in instances}
+        externalised_features = set()
         for entry in FEATURE_DEFINITIONS:
+            instance_id = entry["key"]
+            if instance_id in EXTERNALISED_CONTROLLERS:
+                provider_id, _ = EXTERNALISED_CONTROLLERS[instance_id]
+                if (
+                    registry is None or registry.provider(provider_id) is None
+                    or instance_id in profile_ids or provider_id in profile_providers
+                ):
+                    continue
+                externalised_features.add(instance_id)
             checkbox = QCheckBox(f"Enable {entry['label']}", tab)
             checkbox.setChecked(bool(app_config.get("features", {}).get(entry["key"], True)))
             self._feature_checkboxes[entry["key"]] = checkbox
             form.addRow(f"{entry['label']}:", checkbox)
 
         layout.addLayout(form)
-        registry = self._controller_registry
         profiles = app_config.get("controller_profiles")
         self._profile_id = profiles.get("active") if isinstance(profiles, dict) else None
         if registry is not None:
-            for instance in controller_instances(app_config, include_disabled=True):
+            for instance in instances:
                 if registry.provider(instance.provider_id) is None or instance.instance_id in self._feature_checkboxes:
                     continue
                 label = registry.label(instance)
@@ -252,7 +266,7 @@ class SettingsDialog(QDialog):
                 checkbox.setChecked(instance.enabled)
                 self._provider_checkboxes[instance.instance_id] = (instance.provider_id, checkbox)
                 form.addRow(label, checkbox)
-        if self._provider_checkboxes:
+        if self._provider_checkboxes or externalised_features:
             layout.addWidget(QLabel("Controller profile changes take effect when Stoner restarts.", tab))
         layout.addStretch(1)
         return tab
@@ -891,10 +905,13 @@ class SettingsDialog(QDialog):
         set_app_config_value(config, KEY_CONSOLE_FONT_SIZE, self._console_font_size_spin.value())
         set_app_config_value(config, KEY_TOOLBAR_ICON_SIZE, self._toolbar_icon_size_spin.value())
         for entry in FEATURE_DEFINITIONS:
+            checkbox = self._feature_checkboxes.get(entry["key"])
+            if checkbox is None:
+                continue
             set_app_config_value(
                 config,
                 entry["config_key"],
-                self._feature_checkboxes[entry["key"]].isChecked(),
+                checkbox.isChecked(),
             )
         if self._profile_id is not None:
             for instance_id, (provider_id, checkbox) in self._provider_checkboxes.items():

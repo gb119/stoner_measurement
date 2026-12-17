@@ -1,8 +1,7 @@
-"""Leybold pressure-gauge controller drivers."""
+"""Compatibility imports for the optional pressure and mass-flow extension."""
 
-from stoner_measurement.instruments.leybold.pressure_controllers import (
-    LeyboldCenterThree,
-    LeyboldDisplayThree,
-)
+from functools import partial
 
-__all__ = ["LeyboldCenterThree", "LeyboldDisplayThree"]
+from stoner_measurement.core.externalised_controllers import extension_compat_attr
+
+__getattr__ = partial(extension_compat_attr, "stoner_measurement_pressure.instruments.leybold")

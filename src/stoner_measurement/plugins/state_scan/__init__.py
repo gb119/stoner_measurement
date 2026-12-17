@@ -23,9 +23,6 @@ from stoner_measurement.plugins.state_scan.network_analyser import (
 from stoner_measurement.plugins.state_scan.temperature_controller import (
     TemperatureControllerScanPlugin,
 )
-from stoner_measurement.plugins.state_scan.xray_diffractometer import (
-    XrayDiffractometerScanPlugin,
-)
 
 __all__ = [
     "CounterPlugin",
@@ -37,5 +34,17 @@ __all__ = [
     "NetworkAnalyserPointScanPlugin",
     "StateScanPlugin",
     "TemperatureControllerScanPlugin",
-    "XrayDiffractometerScanPlugin",
 ]
+
+
+_XRAY_EXPORTS = {
+    "XrayDiffractometerScanPlugin": "plugins.scan",
+}
+
+
+def __getattr__(name: str):
+    if name in _XRAY_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import xray_compat_attr
+
+        return xray_compat_attr(_XRAY_EXPORTS[name], name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

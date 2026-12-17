@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import builtins
 import html as _html_mod
-import importlib
 import inspect
 import keyword
 import logging
@@ -39,6 +38,7 @@ import asteval
 from qtpy.QtCore import QObject
 from qtpy.QtWidgets import QFormLayout, QLineEdit, QTextBrowser, QWidget
 
+from stoner_measurement.core.externalised_controllers import import_with_extension_hint
 from stoner_measurement.core.plugin_outputs import (
     PluginOutputs,
     legacy_output_hook,
@@ -1120,7 +1120,7 @@ class BasePlugin(ABC):
         """
         class_path = data["class"]
         module_name, class_name = class_path.rsplit(":", 1)
-        module = importlib.import_module(module_name)
+        module = import_with_extension_hint(module_name)
         plugin_cls = getattr(module, class_name)
         try:
             instance: BasePlugin = plugin_cls(parent=parent)

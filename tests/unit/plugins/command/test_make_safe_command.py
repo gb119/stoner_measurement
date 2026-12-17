@@ -12,9 +12,7 @@ from stoner_measurement.magnet_control.engine import MagnetControllerEngine
 from stoner_measurement.motor_control.engine import MotorControllerEngine
 from stoner_measurement.plugins.command.make_safe import MakeSafeCommand
 from stoner_measurement.plugins.trace.dummy import DummyPlugin
-from stoner_measurement.pressure_control.engine import PressureControllerEngine
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
-from stoner_measurement.xray_control.engine import XrayControllerEngine
 
 
 @pytest.fixture
@@ -52,7 +50,7 @@ def test_cached_config_shows_only_enabled_feature_rows(managed_plugin_config_tab
 
     assert all(widget.isHidden() for widget in rows["Magnet:"])
     assert all(widget.isHidden() for widget in rows["Pressure/power (placeholder):"])
-    assert not any(widget.isHidden() for widget in rows["X-ray (placeholder):"])
+    assert all(widget.isHidden() for widget in rows["X-ray (placeholder):"])
     assert not any(widget.isHidden() for widget in rows["Motor:"])
 
     feature_config.update(magnetic_field=True, motor_position=False, xray=False)
@@ -70,27 +68,24 @@ def test_execute_calls_each_selected_enabled_engine_once(monkeypatch, qapp, feat
         ("temperature", TemperatureControllerEngine),
         ("magnet", MagnetControllerEngine),
         ("motor", MotorControllerEngine),
-        ("pressure", PressureControllerEngine),
-        ("xray", XrayControllerEngine),
     ):
         factories[name] = Mock(return_value=SimpleNamespace(make_safe=getattr(calls, name)))
         monkeypatch.setattr(engine, "instance", factories[name])
 
     command = MakeSafeCommand()
     command.temperature = False
-    command.pressure = command.xray = True
     feature_config.update(magnetic_field=False, pressure=False)
     command.execute()
 
-    assert [item[0] for item in calls.mock_calls] == ["motor", "xray"]
-    for skipped in ("temperature", "magnet", "pressure"):
+    assert [item[0] for item in calls.mock_calls] == ["motor"]
+    for skipped in ("temperature", "magnet"):
         factories[skipped].assert_not_called()
 
     calls.reset_mock()
     feature_config.clear()
     command.temperature = True
     command.execute()
-    assert [item[0] for item in calls.mock_calls] == ["temperature", "magnet", "motor", "pressure", "xray"]
+    assert [item[0] for item in calls.mock_calls] == ["temperature", "magnet", "motor"]
 
 
 def test_always_make_safe_precedes_lifecycle_disconnect(qapp, engine):

@@ -54,9 +54,7 @@ from stoner_measurement.plugins.command import (
     DetailsCommand,
     IfCommand,
     PlotTraceCommand,
-    ReadDiffractometerCommand,
     SaveCommand,
-    SetDiffractometerCommand,
 )
 from stoner_measurement.plugins.monitor import (
     MagneticFieldMonitorPlugin,
@@ -78,7 +76,6 @@ from stoner_measurement.plugins.state_scan import (
     MotorControllerScanPlugin,
     StateScanPlugin,
     TemperatureControllerScanPlugin,
-    XrayDiffractometerScanPlugin,
 )
 from stoner_measurement.plugins.state_sweep import (
     MagnetControllerSweepPlugin,
@@ -103,9 +100,7 @@ __all__ = [
     "MagneticFieldMonitorPlugin",
     "MotorAngleMonitorPlugin",
     "PlotTraceCommand",
-    "ReadDiffractometerCommand",
     "SaveCommand",
-    "SetDiffractometerCommand",
     "RunParallelPlugin",
     "RunSequentiallyPlugin",
     "SequencePlugin",
@@ -115,7 +110,6 @@ __all__ = [
     "MagnetControllerScanPlugin",
     "MotorControllerScanPlugin",
     "TemperatureControllerScanPlugin",
-    "XrayDiffractometerScanPlugin",
     "StateSweepPlugin",
     "MagnetControllerSweepPlugin",
     "MotorControllerSweepPlugin",
@@ -126,3 +120,18 @@ __all__ = [
     "TracePlugin",
     "TransformPlugin",
 ]
+
+
+_XRAY_EXPORTS = {
+    "ReadDiffractometerCommand": "plugins.read",
+    "SetDiffractometerCommand": "plugins.set_angle",
+    "XrayDiffractometerScanPlugin": "plugins.scan",
+}
+
+
+def __getattr__(name: str):
+    if name in _XRAY_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import xray_compat_attr
+
+        return xray_compat_attr(_XRAY_EXPORTS[name], name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

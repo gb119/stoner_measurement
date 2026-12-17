@@ -49,24 +49,11 @@ from stoner_measurement.plugins.command.plot_markers import (
 )
 from stoner_measurement.plugins.command.plot_points import PlotPointsCommand
 from stoner_measurement.plugins.command.plot_trace import PlotTraceCommand
-from stoner_measurement.plugins.command.pressure_gauge_channel import (
-    PressureGaugeChannelCommand,
-)
-from stoner_measurement.plugins.command.pressure_set_flow import (
-    PressureSetFlowCommand,
-    SetFlowCommand,
-)
-from stoner_measurement.plugins.command.read_diffractometer import (
-    ReadDiffractometerCommand,
-)
 from stoner_measurement.plugins.command.read_electrometer import ReadElectrometerCommand
 from stoner_measurement.plugins.command.read_multimeter import ReadMultimeterCommand
 from stoner_measurement.plugins.command.reconfigure import ReconfigureCommand
 from stoner_measurement.plugins.command.run_again import RunAgainCommand
 from stoner_measurement.plugins.command.save import SaveCommand
-from stoner_measurement.plugins.command.set_diffractometer import (
-    SetDiffractometerCommand,
-)
 from stoner_measurement.plugins.command.set_field import SetFieldCommand
 from stoner_measurement.plugins.command.set_position import SetPositionCommand
 from stoner_measurement.plugins.command.set_temperature import SetTemperatureCommand
@@ -93,9 +80,6 @@ __all__ = [
     "PlotClearCommand",
     "PlotPointsCommand",
     "PlotTraceCommand",
-    "PressureGaugeChannelCommand",
-    "PressureSetFlowCommand",
-    "ReadDiffractometerCommand",
     "ReadElectrometerCommand",
     "ReadMultimeterCommand",
     "ReconfigureCommand",
@@ -103,7 +87,6 @@ __all__ = [
     "RemovePlotMarkersCommand",
     "SaveCommand",
     "SetFieldCommand",
-    "SetDiffractometerCommand",
     "SetFlowCommand",
     "SetPositionCommand",
     "SetTemperatureCommand",
@@ -111,3 +94,27 @@ __all__ = [
     "WaitCommand",
     "WaitUntilCommand",
 ]
+
+
+_XRAY_EXPORTS = {
+    "ReadDiffractometerCommand": "plugins.read",
+    "SetDiffractometerCommand": "plugins.set_angle",
+}
+
+
+_PRESSURE_EXPORTS = {
+    "PressureGaugeChannelCommand": "stoner_measurement_pressure.plugins.gauge_channel",
+    "PressureSetFlowCommand": "stoner_measurement_pressure.plugins.set_flow",
+}
+
+
+def __getattr__(name: str):
+    if name in _PRESSURE_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import extension_compat_attr
+
+        return extension_compat_attr(_PRESSURE_EXPORTS[name], name)
+    if name in _XRAY_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import xray_compat_attr
+
+        return xray_compat_attr(_XRAY_EXPORTS[name], name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

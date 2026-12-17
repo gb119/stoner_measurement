@@ -13,9 +13,10 @@ from collections.abc import Callable
 from functools import wraps
 from threading import local
 
-from qtpy.QtCore import QObject, QTimer
+from qtpy.QtCore import QObject
 from qtpy.QtWidgets import QWidget
 
+from stoner_measurement.core.controller_polling import ControllerTimer
 from stoner_measurement.core.plugin_outputs import (
     PluginOutputs,
     ScalarOutput,
@@ -132,7 +133,7 @@ class MonitorPlugin(QObject, BasePlugin, metaclass=_ABCQObjectMeta):
     def __init__(self, parent: QObject | None = None) -> None:
         """Initialise the Qt object hierarchy and the internal polling timer."""
         super().__init__(parent)
-        self._timer = QTimer(self)
+        self._timer = ControllerTimer(self)
         self._timer.timeout.connect(self._poll)
         self._last_reading: dict[str, float] = {}
         self._monitor_read_context = local()

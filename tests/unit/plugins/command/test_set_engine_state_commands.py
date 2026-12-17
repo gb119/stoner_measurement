@@ -18,7 +18,6 @@ from stoner_measurement.plugins.command import (
     SetPositionCommand,
     SetTemperatureCommand,
 )
-from stoner_measurement.plugins.command.pressure_set_flow import PressureSetFlowCommand
 from stoner_measurement.ui.widgets import SISpinBox, TimeIntervalSpinBox
 
 
@@ -46,8 +45,6 @@ class _StateEngine:
     def move_to_angle(self, value, *, direction):
         self.calls.append(("position", value, direction))
 
-    def set_flow_rate(self, channel, value):
-        self.calls.append(("flow", channel, value))
 
 
 def _install_engine(monkeypatch, module: str, class_name: str, fake) -> None:
@@ -217,30 +214,6 @@ def test_position_passes_configured_direction(monkeypatch, qapp, engine):
     assert command.output_value("Stable") == 1.0
 
 
-def test_flow_waits_until_actual_is_within_configured_tolerance(monkeypatch, qapp, engine):
-    pending = SimpleNamespace(flow_actual={2: 3.0}, flow_setpoints={2: 5.0})
-    reached = SimpleNamespace(flow_actual={2: 4.95}, flow_setpoints={2: 5.0})
-    fake = _StateEngine([pending, reached], driver_attribute="connected_mfc_driver")
-    _install_engine(
-        monkeypatch,
-        "stoner_measurement.plugins.command.pressure_set_flow",
-        "PressureControllerEngine",
-        fake,
-    )
-    monkeypatch.setattr("stoner_measurement.plugins.command.set_engine_state.time.sleep", lambda _: None)
-    command = PressureSetFlowCommand()
-    command.channel = 2
-    command.setpoint_expr = "requested_flow"
-    command.tolerance_expr = "flow_tolerance"
-    engine.add_plugin("set_flow", command)
-    engine._namespace.update({"requested_flow": 5.0, "flow_tolerance": 0.1})  # noqa: SLF001
-
-    command.execute()
-
-    assert fake.calls == [("flow", 2, 5.0)]
-    assert fake.index == 2
-    assert command.output_value("Flow") == 4.95
-    assert command.output_value("At Target") == 1.0
 
 
 def test_common_and_specific_configuration_widgets(qapp):
@@ -271,7 +244,6 @@ def test_common_and_specific_configuration_widgets(qapp):
     [
         (SetTemperatureCommand(), "control_loop", 3),
         (SetPositionCommand(), "direction", MotorMoveDirection.CLOCKWISE),
-        (PressureSetFlowCommand(), "channel_expr", "selected_channel"),
     ],
 )
 def test_specific_settings_round_trip(qapp, command, attribute, value):
@@ -307,20 +279,6 @@ def test_reported_values_reference_final_snapshot(qapp):
     assert values["set_field:Stable"] == "set_field.output_value('Stable')"
 
 
-def test_legacy_flow_json_restores_runtime_expressions(qapp):
-    data = PressureSetFlowCommand().to_json()
-    data.pop("setpoint_expr")
-    data.pop("wait_expr")
-    data.pop("tolerance_expr")
-    data["channel_expr"] = "selected_channel"
-    data["flow_expr"] = "base_flow * 2"
-
-    restored = BasePlugin.from_json(data)
-
-    assert isinstance(restored, PressureSetFlowCommand)
-    assert restored.channel_expr == "selected_channel"
-    assert restored.setpoint_expr == "base_flow * 2"
-    assert restored.wait_expr == "True"
 
 
 def test_position_wait_wakes_on_published_state_without_extra_read(qapp, engine, monkeypatch):

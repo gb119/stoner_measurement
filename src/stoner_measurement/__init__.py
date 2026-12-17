@@ -2,9 +2,7 @@
 
 from stoner_measurement.instruments import (
     SimulatedMagnetController,
-    SimulatedMassFlowController,
     SimulatedMotorController,
-    SimulatedPressureGaugeController,
     SimulatedTemperatureController,
 )
 from stoner_measurement.magnet_control import (
@@ -23,13 +21,6 @@ from stoner_measurement.motor_control import (
     MotorReading,
     MotorStabilityConfig,
 )
-from stoner_measurement.pressure_control import (
-    PressureControllerEngine,
-    PressureEngineReading,
-    PressureEngineState,
-    PressureEngineStatus,
-    PressurePublisher,
-)
 from stoner_measurement.temperature_control import (
     EngineStatus,
     LoopSettings,
@@ -40,7 +31,7 @@ from stoner_measurement.temperature_control import (
     TemperaturePublisher,
 )
 
-__version__ = "0.10.0b9"
+__version__ = "0.10.0rc1"
 __author__ = "Gavin Burnell"
 
 __all__ = [
@@ -50,9 +41,7 @@ __all__ = [
     "LoopSettings",
     "MagnetControllerEngine",
     "SimulatedMagnetController",
-    "SimulatedMassFlowController",
     "SimulatedMotorController",
-    "SimulatedPressureGaugeController",
     "SimulatedTemperatureController",
     "MagnetEngineState",
     "MagnetEngineStatus",
@@ -65,14 +54,28 @@ __all__ = [
     "MotorPublisher",
     "MotorReading",
     "MotorStabilityConfig",
-    "PressureEngineStatus",
-    "PressurePublisher",
-    "PressureEngineState",
-    "PressureEngineReading",
-    "PressureControllerEngine",
     "StabilityConfig",
     "TemperatureChannelReading",
     "TemperatureControllerEngine",
     "TemperatureEngineState",
     "TemperaturePublisher",
 ]
+
+
+_PRESSURE_EXPORTS = {
+    "PressureControllerEngine": "stoner_measurement_pressure.controller",
+    "PressureEngineReading": "stoner_measurement_pressure.controller",
+    "PressureEngineState": "stoner_measurement_pressure.controller",
+    "PressureEngineStatus": "stoner_measurement_pressure.controller",
+    "PressurePublisher": "stoner_measurement_pressure.controller",
+    "SimulatedMassFlowController": "stoner_measurement_pressure.instruments.simulated",
+    "SimulatedPressureGaugeController": "stoner_measurement_pressure.instruments.simulated",
+}
+
+
+def __getattr__(name: str):
+    if name in _PRESSURE_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import extension_compat_attr
+
+        return extension_compat_attr(_PRESSURE_EXPORTS[name], name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

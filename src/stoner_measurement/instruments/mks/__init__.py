@@ -1,9 +1,7 @@
-"""MKS controller drivers."""
+"""Compatibility imports for the optional pressure and mass-flow extension."""
 
-from stoner_measurement.instruments.mks.controllers import (
-    MKSPR4000BS,
-    MKSPSR1A,
-    MKSPSR4A,
-)
+from functools import partial
 
-__all__ = ["MKSPR4000BS", "MKSPSR1A", "MKSPSR4A"]
+from stoner_measurement.core.externalised_controllers import extension_compat_attr
+
+__getattr__ = partial(extension_compat_attr, "stoner_measurement_pressure.instruments.mks")

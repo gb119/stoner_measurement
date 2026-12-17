@@ -11,9 +11,7 @@ from qtpy.QtCore import QSettings
 from stoner_measurement.builtin_controllers import (
     BUILTIN_CONTROLLERS,
     MAGNET_INSTANCE_ID,
-    PRESSURE_INSTANCE_ID,
     TEMPERATURE_INSTANCE_ID,
-    XRAY_INSTANCE_ID,
 )
 from stoner_measurement.instruments.simulated import SimulatedMotorController
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
@@ -26,18 +24,14 @@ from stoner_measurement.plugins.command.set_position import SetPositionCommand
 from stoner_measurement.plugins.daq_magnet import DaqFieldSweepPlugin
 from stoner_measurement.plugins.monitor.magnet_controller import MagneticFieldMonitorPlugin
 from stoner_measurement.plugins.monitor.motor_controller import MotorAngleMonitorPlugin
-from stoner_measurement.plugins.monitor.pressure_controller import PressureMonitorPlugin
 from stoner_measurement.plugins.monitor.temperature_controller import TemperatureMonitorPlugin
 from stoner_measurement.plugins.state_scan.motor_controller import MotorControllerScanPlugin
 from stoner_measurement.plugins.state_scan.temperature_controller import (
     TemperatureControllerScanPlugin,
 )
-from stoner_measurement.plugins.state_scan.xray_diffractometer import XrayDiffractometerScanPlugin
 from stoner_measurement.plugins.state_sweep.motor_controller import MotorControllerSweepPlugin
-from stoner_measurement.pressure_control.engine import PressureControllerEngine
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.ui.settings_dialog import SettingsDialog
-from stoner_measurement.xray_control.engine import XrayControllerEngine
 
 
 @pytest.fixture
@@ -102,8 +96,6 @@ def test_existing_controllers_share_the_registered_service_and_stop_in_place(
     cases = (
         (MAGNET_INSTANCE_ID, MagnetControllerEngine, MagneticFieldMonitorPlugin),
         (TEMPERATURE_INSTANCE_ID, TemperatureControllerEngine, TemperatureMonitorPlugin),
-        (PRESSURE_INSTANCE_ID, PressureControllerEngine, PressureMonitorPlugin),
-        (XRAY_INSTANCE_ID, XrayControllerEngine, XrayDiffractometerScanPlugin),
     )
     secondary_scan = TemperatureControllerScanPlugin()
     secondary_scan.sequence_engine = app._engine

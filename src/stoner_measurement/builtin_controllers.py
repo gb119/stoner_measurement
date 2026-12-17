@@ -70,27 +70,10 @@ MAGNET_PROVIDER = builtin_provider(
     "ui.magnet_panel:MagnetControlPanel",
     safe_state=True,
 )
-PRESSURE_PROVIDER = builtin_provider(
-    "pressure",
-    "Pressure",
-    "pressure_control.engine:PressureControllerEngine",
-    "ui.pressure_panel:PressureControlPanel",
-    notice=True,
-)
-XRAY_PROVIDER = builtin_provider(
-    "xray",
-    "X-ray",
-    "xray_control.engine:XrayControllerEngine",
-    "ui.xray_panel:XrayControlPanel",
-    notice=True,
-)
-
 BUILTIN_CONTROLLERS = {
     TEMPERATURE_INSTANCE_ID: TEMPERATURE_PROVIDER,
     MAGNET_INSTANCE_ID: MAGNET_PROVIDER,
     MOTOR_INSTANCE_ID: MOTOR_PROVIDER,
-    PRESSURE_INSTANCE_ID: PRESSURE_PROVIDER,
-    XRAY_INSTANCE_ID: XRAY_PROVIDER,
 }
 BUILTIN_INSTANCES = tuple(
     ControllerInstance(key, provider.provider_id, provider.name)

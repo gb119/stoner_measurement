@@ -21,11 +21,6 @@ UI modules
    :undoc-members:
    :show-inheritance:
 
-.. automodule:: stoner_measurement.ui.xray_panel
-   :members:
-   :undoc-members:
-   :show-inheritance:
-
 .. automodule:: stoner_measurement.ui.widgets.round_dial
    :members:
    :undoc-members:

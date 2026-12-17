@@ -60,43 +60,14 @@ and moving/at-target status. Motion progresses with elapsed time as readings
 are requested. It is useful for exercising motor scan and monitor workflows,
 but does not reproduce a particular stage's travel limits or mechanics.
 
-Pressure Gauge Controller
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-``SimulatedPressureGaugeController`` supplies three pressure channels in mbar,
-two stored relay setpoints and named interlock states. Its capability flags
-disable remote gauge switching and pump control in the UI. Relay readback is
-fixed rather than a simulation of threshold switching. Developer scripts can
-exercise interlock handling with ``set_simulated_interlock(name, satisfied)``.
-
-Mass-flow Controller
-~~~~~~~~~~~~~~~~~~~~
-
-``SimulatedMassFlowController`` supplies two flow channels, initially in sccm,
-with setpoint, unit and range settings. Each actual-value read moves halfway
-from the previous reading towards the requested setpoint. This is a simple
-response model for flow controls and monitoring, not a calibrated gas model.
-
-X-ray Diffractometer
-~~~~~~~~~~~~~~~~~~~~
-
-``SimulatedXrayDiffractometer`` implements the same abstract
-``XrayDiffractometer`` contract as the FTDI-backed legacy driver. It provides:
-
-* independent theta and 2-theta motion;
-* coupled ``2-theta = 2 * theta + offset`` motion;
-* exact hardware step quantisation;
-* scalar detector counts and count rates;
-* a deterministic synthetic powder-diffraction peak pattern.
-
-Select **Simulated** in the X-ray panel's instrument list. No address is
-required.
+The optional :doc:`pressure_controllers` and :doc:`xray_diffractometer`
+provide their own simulators.
 
 Using Simulated Instruments
 ---------------------------
 
 The simulated drivers appear in the normal driver-selection controls used by
-the temperature, magnet, motor, pressure/flow and X-ray control panels.
+the temperature, magnet and motor control panels.
 
 No special configuration is required:
 

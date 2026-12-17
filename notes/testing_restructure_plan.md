@@ -1,5 +1,41 @@
 # Testing Restructure Plan
 
+## 2026-12-17 Pressure and mass-flow extension
+
+- Moved the pressure-only driver, protocol, contract, service, panel and plugin tests into the
+  [pressure project](https://github.com/gb119/stoner_measurement_extensions/tree/main/pressure).
+  Moved pressure-specific cases out of mixed polling, connection and sequence tests. Retained generic
+  chart, controller registry, Preferences and Make Safe coverage in core.
+- The pressure workflow loads legacy sequence JSON and generated scripts, runs the simulators,
+  verifies background chart binding, preserves separate sessions and exercises the Make Safe reminder.
+  A combined test opens both installed providers from one launcher.
+- Monitor timers now use the existing queued controller timer so a sequence worker can start and stop
+  a monitor owned by the GUI thread. The core monitor and polling tests cover this shared path.
+- The core wheel passed 136 focused tests and collected all 5,295 core tests with both extensions absent.
+  Installed-wheel tests passed on PyQt5 and PyQt6 for both extensions, including the combined launcher test
+  on PyQt6. The separate MKS discovery checks also passed against the installed pressure extension.
+  Both Sphinx guides and the rebuilt core Windows guide passed their builds.
+- Conda Build passed the installed-package checks for core and both extensions. A fresh Python 3.13
+  environment installed from the local PyQt5 channel then loaded both providers, discovered all six
+  sequence plugins, and read simulated pressure, flow and X-ray data through the launcher.
+
+## 2026-12-17 X-ray diffractometer extension
+
+- Moved the six X-ray protocol, driver, engine, command, scan and panel test modules to
+  [the extension suite](https://github.com/gb119/stoner_measurement_extensions/tree/main/xray/tests).
+  Retained the generic launcher, provider and Make Safe
+  tests in core. The extension fixtures retain Qt widgets and isolate machine configuration without a
+  checkout of the core tests.
+- Added installed-wheel coverage for loading old sequence JSON, rehydrating the old class paths in
+  generated Python, running scan/set/read against the simulator, and sharing the controller service
+  with the lazily opened panel. Added core-only checks for the missing-extension message and for
+  explicit controller profiles taking precedence over legacy Preferences.
+- `pytest --collect-only -q tests` collected 5,372 core tests. The affected core run passed 130 tests
+  on PyQt5, and 28 provider, launcher and Make Safe tests passed again after the panel action teardown
+  change. `pytest extensions/xray/tests` passed all 72 tests against the final installed wheels on
+  PyQt5 5.15.11 and PyQt6 6.8.1 with Python 3.14.10. Both Sphinx guides built with warnings treated
+  as errors. The installed-wheel CI check runs on the PyQt5 and PyQt6 jobs for Python 3.14.
+
 ## 2026-12-14: Arbitrary-function scan preview teardown
 
 - Both attempts of the Python 3.14/PyQt6 job aborted while pytest-qt processed a

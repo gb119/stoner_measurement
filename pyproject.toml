@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stoner_measurement"
-version = "0.10.0b9"
+version = "0.10.0rc1"
 description = "A Python/Qt (PyQt5/PyQt6 via qtpy) application for running scientific measurements"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -87,7 +87,6 @@ k6221_set = "stoner_measurement.plugins.command.keithley_set:Keithley6221SetComm
 network_analyser_point_scan = "stoner_measurement.plugins.state_scan.network_analyser:NetworkAnalyserPointScanPlugin"
 temperature_controller_scan = "stoner_measurement.plugins.state_scan.temperature_controller:TemperatureControllerScanPlugin"
 motor_controller_scan = "stoner_measurement.plugins.state_scan.motor_controller:MotorControllerScanPlugin"
-xray_diffractometer_scan = "stoner_measurement.plugins.state_scan.xray_diffractometer:XrayDiffractometerScanPlugin"
 sweep_time = "stoner_measurement.plugins.state_sweep.sweep_time:SweepTimePlugin"
 magnet_controller_sweep = "stoner_measurement.plugins.state_sweep.magnet_controller:MagnetControllerSweepPlugin"
 temperature_controller_sweep = "stoner_measurement.plugins.state_sweep.temperature_controller:TemperatureControllerSweepPlugin"
@@ -134,14 +133,9 @@ make_safe = "stoner_measurement.plugins.command.make_safe:MakeSafeCommand"
 magnetic_field_monitor = "stoner_measurement.plugins.monitor.magnet_controller:MagneticFieldMonitorPlugin"
 temperature_monitor = "stoner_measurement.plugins.monitor.temperature_controller:TemperatureMonitorPlugin"
 motor_angle_monitor = "stoner_measurement.plugins.monitor.motor_controller:MotorAngleMonitorPlugin"
-pressure_monitor = "stoner_measurement.plugins.monitor.pressure_controller:PressureMonitorPlugin"
-pressure_set_flow = "stoner_measurement.plugins.command.pressure_set_flow:PressureSetFlowCommand"
-pressure_gauge_channel = "stoner_measurement.plugins.command.pressure_gauge_channel:PressureGaugeChannelCommand"
 set_temperature = "stoner_measurement.plugins.command.set_temperature:SetTemperatureCommand"
 set_field = "stoner_measurement.plugins.command.set_field:SetFieldCommand"
 set_position = "stoner_measurement.plugins.command.set_position:SetPositionCommand"
-set_diffractometer = "stoner_measurement.plugins.command.set_diffractometer:SetDiffractometerCommand"
-read_diffractometer = "stoner_measurement.plugins.command.read_diffractometer:ReadDiffractometerCommand"
 read_electrometer = "stoner_measurement.plugins.command.read_electrometer:ReadElectrometerCommand"
 read_multimeter = "stoner_measurement.plugins.command.read_multimeter:ReadMultimeterCommand"
 
@@ -149,8 +143,6 @@ read_multimeter = "stoner_measurement.plugins.command.read_multimeter:ReadMultim
 "stoner_measurement.temperature" = "stoner_measurement.builtin_controllers:TEMPERATURE_PROVIDER"
 "stoner_measurement.magnet" = "stoner_measurement.builtin_controllers:MAGNET_PROVIDER"
 "stoner_measurement.motor" = "stoner_measurement.motor_control.provider:MOTOR_PROVIDER"
-"stoner_measurement.pressure" = "stoner_measurement.builtin_controllers:PRESSURE_PROVIDER"
-"stoner_measurement.xray" = "stoner_measurement.builtin_controllers:XRAY_PROVIDER"
 "stoner_measurement.daq_magnet" = "stoner_measurement.daq_magnet_control.provider:DAQ_MAGNET_PROVIDER"
 
 [project.entry-points."stoner_measurement.plot_displays"]
@@ -160,9 +152,6 @@ cartesian_3d = "stoner_measurement.ui.plotting.surface_displays:Cartesian3DDispl
 intensity = "stoner_measurement.ui.plotting.surface_displays:IntensityDisplayFactory"
 
 [project.entry-points."stoner_measurement.instruments"]
-mks_pr4000b_s = "stoner_measurement.instruments.mks:MKSPR4000BS"
-mks_psr1a = "stoner_measurement.instruments.mks:MKSPSR1A"
-mks_psr4a = "stoner_measurement.instruments.mks:MKSPSR4A"
 
 [tool.setuptools.packages.find]
 where = ["src"]

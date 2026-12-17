@@ -1,54 +1,14 @@
-Pressure and flow controllers
-=============================
+Pressure and mass-flow extension
+================================
 
-The Pressure Control panel combines gauge readings and mass-flow control in a
-shared engine. Open it from **Engines > Pressure** or its toolbar button.
-:doc:`rig_controls` explains the common engine and status-bar controls.
+Install the optional ``stoner-measurement-pressure`` package in the Stoner
+Measurement environment and restart the application. The extension provides
+the pressure and flow panel, chart, drivers, simulators and Vacuum System
+sequence steps.
 
-Gauge and mass-flow connections
--------------------------------
+Existing ``pressure_controller.yaml`` settings and saved sequences work with
+the extension. Controller profiles use instance ID ``pressure`` and provider ID
+``stoner_measurement.pressure``.
 
-**Connection** has separate instrument sections for the pressure controller
-and optional mass-flow controller. Choose the driver, transport and address
-for each device. Their sessions are independent; **Save Settings to YAML**
-persists both sets of preferences.
-
-.. figure:: _static/screenshots/controller-pressure-connection.png
-   :alt: Dark Pressure Control connection page with separate gauge and mass-flow controller connection forms.
-   :width: 100%
-
-   The two connection forms, shown with simulated instruments.
-
-The main-window **Pressure** indicator connects or disconnects the preferred
-pressure gauge. It leaves the independent mass-flow session unchanged. Use
-the panel's mass-flow connection controls to connect or disconnect that device.
-Disabling polling retains the connections and permits explicit reads.
-
-Channels, flow and monitoring
------------------------------
-
-**Control** shows the gauge channels and available channel controls, flow
-setpoints and actual flow, plus any interlocks or remote controls advertised
-by the selected devices. A pressure read and a flow setpoint are different
-operations: choose the device and channel that own the required capability.
-Units and optional controls follow the selected driver.
-
-.. figure:: _static/screenshots/controller-pressure.png
-   :alt: Dark Pressure Control Monitor page showing simulated gauge readings and mass-flow control rows.
-   :width: 100%
-
-   Channel monitoring and flow controls with the built-in simulators.
-
-**Chart** keeps a live history of pressure and flow; pressure uses a logarithmic
-axis. Hiding the panel leaves the engine and connected instruments running.
-The panel's live chart is separate from saved sequence results.
-
-Sequences and results
----------------------
-
-See :doc:`Vacuum System commands </_generated/sequence_commands/group-vacuum-system>`
-for monitoring pressure and controlling gauge channels and flow during a
-measurement.
-
-Python access and extension contracts are covered by :doc:`console_api`,
-:doc:`api/core` and :doc:`third_party_plugins`.
+See the `extension installation instructions and operator guide
+<https://github.com/gb119/stoner_measurement_extensions/tree/main/pressure>`_.

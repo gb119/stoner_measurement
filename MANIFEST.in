@@ -9,6 +9,7 @@ prune .agents
 prune codacy-reports
 prune conda-recipe
 prune docs
+prune extensions
 prune notes
 prune tests
 exclude .codacy.yaml .markdownlint.json AGENTS.md TODO.md

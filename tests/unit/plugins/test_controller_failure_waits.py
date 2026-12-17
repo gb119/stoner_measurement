@@ -11,7 +11,6 @@ from stoner_measurement.plugins.command import (
     SetPositionCommand,
     SetTemperatureCommand,
 )
-from stoner_measurement.plugins.command.pressure_set_flow import PressureSetFlowCommand
 from stoner_measurement.plugins.state_scan import (
     MagnetControllerScanPlugin,
     MotorControllerScanPlugin,
@@ -24,8 +23,7 @@ from stoner_measurement.plugins.state_sweep import (
 )
 
 
-@pytest.mark.parametrize("command_class", [SetFieldCommand, SetPositionCommand, SetTemperatureCommand,
-                                           PressureSetFlowCommand])
+@pytest.mark.parametrize("command_class", [SetFieldCommand, SetPositionCommand, SetTemperatureCommand])
 @pytest.mark.parametrize("status", ["error", "disconnected", "stopped"])
 @pytest.mark.parametrize("during_wait", [False, True])
 def test_commands_abort_failed_snapshot(command_class, status, during_wait, monkeypatch, qapp):

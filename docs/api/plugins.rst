@@ -72,9 +72,6 @@ State plugins
    stoner_measurement.plugins.state._magnet_controller_plugin.MagnetControllerPluginMixin
    stoner_measurement.plugins.state._motor_controller_plugin.MotorControllerPluginMixin
    stoner_measurement.plugins.state._temperature_controller_plugin.TemperatureControllerPluginMixin
-   stoner_measurement.plugins.state._xray_diffractometer_plugin.XrayDiffractometerPluginMixin
-   stoner_measurement.plugins.state._xray_diffractometer_plugin.add_xray_motion_mode_row
-   stoner_measurement.plugins.state._xray_diffractometer_plugin.normalise_xray_motion_mode
    stoner_measurement.plugins.state.base.StatePlugin
    stoner_measurement.plugins.state.output_selection.OutputSelectionTable
 
@@ -101,7 +98,6 @@ State scan plugins
    stoner_measurement.plugins.state_scan.motor_controller.MotorControllerScanPlugin
    stoner_measurement.plugins.state_scan.network_analyser.NetworkAnalyserPointScanPlugin
    stoner_measurement.plugins.state_scan.temperature_controller.TemperatureControllerScanPlugin
-   stoner_measurement.plugins.state_scan.xray_diffractometer.XrayDiffractometerScanPlugin
 
 State sweep plugins
 -------------------
@@ -126,7 +122,6 @@ Monitor plugins
    stoner_measurement.plugins.monitor.base.MonitorPlugin
    stoner_measurement.plugins.monitor.magnet_controller.MagneticFieldMonitorPlugin
    stoner_measurement.plugins.monitor.motor_controller.MotorAngleMonitorPlugin
-   stoner_measurement.plugins.monitor.pressure_controller.PressureMonitorPlugin
    stoner_measurement.plugins.monitor.temperature_controller.TemperatureMonitorPlugin
 
 Sequence plugins
@@ -199,9 +194,6 @@ Command plugins
    stoner_measurement.plugins.command.plot_markers.RemovePlotMarkersCommand
    stoner_measurement.plugins.command.plot_points.PlotPointsCommand
    stoner_measurement.plugins.command.plot_trace.PlotTraceCommand
-   stoner_measurement.plugins.command.pressure_gauge_channel.PressureGaugeChannelCommand
-   stoner_measurement.plugins.command.pressure_set_flow.PressureSetFlowCommand
-   stoner_measurement.plugins.command.read_diffractometer.ReadDiffractometerCommand
    stoner_measurement.plugins.command.read_electrometer.ReadElectrometerCommand
    stoner_measurement.plugins.command.read_multimeter.ReadMultimeterCommand
    stoner_measurement.plugins.command.reconfigure.ReconfigureCommand
@@ -212,7 +204,6 @@ Command plugins
    stoner_measurement.plugins.command.save.SaveCommand
    stoner_measurement.plugins.command.save.SavePayload
    stoner_measurement.plugins.command.save.TdiSaveWriter
-   stoner_measurement.plugins.command.set_diffractometer.SetDiffractometerCommand
    stoner_measurement.plugins.command.set_engine_state.SetEngineStateCommand
    stoner_measurement.plugins.command.set_field.SetFieldCommand
    stoner_measurement.plugins.command.set_position.SetPositionCommand

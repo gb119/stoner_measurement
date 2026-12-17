@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from stoner_measurement.config_utils import deep_merge, load_yaml_mapping
-from stoner_measurement.core.controller_providers import ControllerInstance
+from stoner_measurement.core.controller_providers import ControllerInstance, ControllerRegistry
+from stoner_measurement.core.externalised_controllers import EXTERNALISED_CONTROLLERS
 from stoner_measurement.resources import bundled_resource_path, save_user_yaml, user_config_file
 from stoner_measurement.ui.theme import DEFAULT_THEME
 
@@ -119,6 +120,24 @@ def set_controller_enabled(
     record = section.get("profiles", {}).get(profile_id, {}).get("instances", {}).get(instance_id)
     if isinstance(record, dict) and record.get("provider_id") == provider_id:
         record["enabled"] = enabled
+
+
+def configured_controller_instances(
+    config: Mapping[str, Any], registry: ControllerRegistry
+) -> tuple[ControllerInstance, ...]:
+    """Resolve profiles and the legacy defaults for installed extracted controllers."""
+    profile = controller_instances(config, include_disabled=True)
+    occupied_ids = {instance.instance_id for instance in profile}
+    configured_providers = {instance.provider_id for instance in profile}
+    legacy = (
+        ControllerInstance(instance_id, provider_id, provider.name)
+        for instance_id, (provider_id, _) in EXTERNALISED_CONTROLLERS.items()
+        if instance_id not in occupied_ids
+        and provider_id not in configured_providers
+        and (provider := registry.provider(provider_id)) is not None
+        and bool(config.get("features", {}).get(instance_id, True))
+    )
+    return (*[instance for instance in profile if instance.enabled], *legacy)
 
 
 def load_app_config() -> dict[str, Any]:

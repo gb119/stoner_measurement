@@ -78,11 +78,10 @@ Features**. A step can declare ``required_controller_providers`` as a set of
 provider IDs to show it in the launcher catalogue only when those providers
 have enabled profile instances.
 
-The launcher also uses providers for its built-in temperature, magnet, motor,
-pressure, and X-ray controls. Their instance IDs are ``temperature``,
-``magnetic_field``, ``motor_position``, ``pressure``, and ``xray``. Temperature
-keeps both controller sessions under the same instance. The established controller
-settings and Preferences feature switches still apply to these built-in instances.
+The built-in controller instance IDs are ``temperature``, ``magnetic_field``,
+and ``motor_position``. Temperature keeps both sessions under one instance.
+The optional :doc:`pressure_controllers` and :doc:`xray_diffractometer` use
+the established instance IDs ``pressure`` and ``xray``.
 
 .. code-block:: yaml
 
@@ -118,7 +117,11 @@ failed or incompatible instances. Steps, panels and displays borrow the
 service from the registry. Their cleanup releases only their own subscriptions
 and run-owned work.
 
-Set ``toolbar=True`` to expose the panel's Engines menu action on the toolbar.
+Set `toolbar=True` to expose the panel's Engines menu action on the toolbar.
+An optional ``toolbar_icon(size)`` returns a Qt icon for the panel action.
+Set ``background_panel=True`` when a panel has to record chart samples before
+it is first shown. The launcher creates it at startup and binds its
+``ChartTraceControls`` to the sequence engine.
 The optional ``status(service)`` callback returns a cached ``ControllerStatus``.
 Its ``can_connect`` and ``can_disconnect`` flags enable the corresponding
 actions. ``subscribe(service, report_status, report_activity)`` reports status

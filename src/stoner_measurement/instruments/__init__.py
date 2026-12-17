@@ -91,7 +91,6 @@ from stoner_measurement.instruments.eurotherm import (
     Eurotherm2000Series,
     Eurotherm3200Series,
 )
-from stoner_measurement.instruments.leybold import LeyboldCenterThree, LeyboldDisplayThree
 from stoner_measurement.instruments.lockin_amplifier import (
     LockInAmplifier,
     LockInAmplifierCapabilities,
@@ -111,11 +110,6 @@ from stoner_measurement.instruments.magnet_controller import (
     MagnetState,
     MagnetStatus,
 )
-from stoner_measurement.instruments.mass_flow_controller import (
-    MassFlowController,
-    MassFlowControllerCapabilities,
-)
-from stoner_measurement.instruments.mks import MKSPR4000BS, MKSPSR1A, MKSPSR4A
 from stoner_measurement.instruments.motor_controller import (
     Motor,
     MotorController,
@@ -139,20 +133,9 @@ from stoner_measurement.instruments.network_analyser import (
     SweepType,
     TraceFormat,
 )
-from stoner_measurement.instruments.pressure_controller import (
-    PressureControllerCapabilities,
-    PressureGaugeController,
-    PressureReading,
-    PressureRelayState,
-    PressureSetpoint,
-    PressureStatus,
-    PressureUnit,
-)
 from stoner_measurement.instruments.simulated import (
     SimulatedMagnetController,
-    SimulatedMassFlowController,
     SimulatedMotorController,
-    SimulatedPressureGaugeController,
     SimulatedTemperatureController,
 )
 from stoner_measurement.instruments.source_meter import (
@@ -180,13 +163,6 @@ from stoner_measurement.instruments.temperature_controller import (
     ZoneEntry,
 )
 from stoner_measurement.instruments.thorlabs import ThorlabsHDR50, ThorlabsKDC101KPRMTE
-from stoner_measurement.instruments.xray import (
-    DiffractometerMechanics,
-    LegacyXrayDiffractometer,
-    SimulatedXrayDiffractometer,
-    XraySnapshot,
-)
-from stoner_measurement.instruments.xray_diffractometer import XrayDiffractometer
 
 __all__ = [
     "AgilentE5062A",
@@ -203,7 +179,6 @@ __all__ = [
     "CurrentWaveform",
     "DigitalMultimeter",
     "DataEncoding",
-    "DiffractometerMechanics",
     "DmmCapabilities",
     "DmmFunction",
     "DmmTriggerSource",
@@ -218,9 +193,6 @@ __all__ = [
     "Eurotherm32h8",
     "InstrumentDriverManager",
     "InstrumentError",
-    "LeyboldCenterThree",
-    "LeyboldDisplayThree",
-    "LegacyXrayDiffractometer",
     "LockInAmplifier",
     "LockInAmplifierCapabilities",
     "LockInExpandFactor",
@@ -231,17 +203,12 @@ __all__ = [
     "LockInOutputChannel",
     "LockInReferenceSource",
     "LockInReserveMode",
-    "MassFlowController",
-    "MassFlowControllerCapabilities",
     "LoopStatus",
     "KepcoBOPGL",
     "MagnetController",
     "MagnetLimits",
     "MagnetState",
     "MagnetStatus",
-    "MKSPR4000BS",
-    "MKSPSR1A",
-    "MKSPSR4A",
     "Motor",
     "MotorController",
     "MotorStatus",
@@ -256,23 +223,13 @@ __all__ = [
     "NetworkAnalyserTriggerSource",
     "NetworkSweep",
     "NetworkTraceData",
-    "PressureControllerCapabilities",
-    "PressureGaugeController",
-    "PressureReading",
-    "PressureRelayState",
-    "PressureSetpoint",
-    "PressureStatus",
-    "PressureUnit",
     "PIDParameters",
     "PulsedSweepConfiguration",
     "RampState",
     "SensorStatus",
     "SourceMeter",
     "SimulatedMagnetController",
-    "SimulatedMassFlowController",
     "SimulatedMotorController",
-    "SimulatedPressureGaugeController",
-    "SimulatedXrayDiffractometer",
     "SimulatedTemperatureController",
     "SourceMeterCapabilities",
     "SourceMode",
@@ -289,6 +246,45 @@ __all__ = [
     "TriggerModelConfiguration",
     "TriggerSource",
     "ZoneEntry",
-    "XraySnapshot",
-    "XrayDiffractometer",
 ]
+
+
+_XRAY_EXPORTS = {
+    "DiffractometerMechanics": "instruments",
+    "LegacyXrayDiffractometer": "instruments",
+    "SimulatedXrayDiffractometer": "instruments",
+    "XrayDiffractometer": "instruments",
+    "XraySnapshot": "instruments",
+}
+
+
+_PRESSURE_EXPORTS = {
+    "LeyboldCenterThree": "stoner_measurement_pressure.instruments.leybold",
+    "LeyboldDisplayThree": "stoner_measurement_pressure.instruments.leybold",
+    "MassFlowController": "stoner_measurement_pressure.instruments.mass_flow",
+    "MassFlowControllerCapabilities": "stoner_measurement_pressure.instruments.mass_flow",
+    "MKSPR4000BS": "stoner_measurement_pressure.instruments.mks",
+    "MKSPSR1A": "stoner_measurement_pressure.instruments.mks",
+    "MKSPSR4A": "stoner_measurement_pressure.instruments.mks",
+    "PressureControllerCapabilities": "stoner_measurement_pressure.instruments.pressure",
+    "PressureGaugeController": "stoner_measurement_pressure.instruments.pressure",
+    "PressureReading": "stoner_measurement_pressure.instruments.pressure",
+    "PressureRelayState": "stoner_measurement_pressure.instruments.pressure",
+    "PressureSetpoint": "stoner_measurement_pressure.instruments.pressure",
+    "PressureStatus": "stoner_measurement_pressure.instruments.pressure",
+    "PressureUnit": "stoner_measurement_pressure.instruments.pressure",
+    "SimulatedMassFlowController": "stoner_measurement_pressure.instruments.simulated",
+    "SimulatedPressureGaugeController": "stoner_measurement_pressure.instruments.simulated",
+}
+
+
+def __getattr__(name: str):
+    if name in _PRESSURE_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import extension_compat_attr
+
+        return extension_compat_attr(_PRESSURE_EXPORTS[name], name)
+    if name in _XRAY_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import xray_compat_attr
+
+        return xray_compat_attr(_XRAY_EXPORTS[name], name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

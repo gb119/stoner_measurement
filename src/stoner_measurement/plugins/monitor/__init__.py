@@ -11,9 +11,6 @@ from stoner_measurement.plugins.monitor.magnet_controller import (
 from stoner_measurement.plugins.monitor.motor_controller import (
     MotorAngleMonitorPlugin,
 )
-from stoner_measurement.plugins.monitor.pressure_controller import (
-    PressureMonitorPlugin,
-)
 from stoner_measurement.plugins.monitor.temperature_controller import (
     TemperatureMonitorPlugin,
 )
@@ -22,6 +19,18 @@ __all__ = [
     "MonitorPlugin",
     "MagneticFieldMonitorPlugin",
     "MotorAngleMonitorPlugin",
-    "PressureMonitorPlugin",
     "TemperatureMonitorPlugin",
 ]
+
+
+_PRESSURE_EXPORTS = {
+    "PressureMonitorPlugin": "stoner_measurement_pressure.plugins.monitor",
+}
+
+
+def __getattr__(name: str):
+    if name in _PRESSURE_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import extension_compat_attr
+
+        return extension_compat_attr(_PRESSURE_EXPORTS[name], name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

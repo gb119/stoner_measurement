@@ -6,24 +6,52 @@ from typing import Any
 
 from qtpy.QtWidgets import QCheckBox, QFormLayout, QWidget
 
-from stoner_measurement.app_config import feature_enabled, load_app_config
+from stoner_measurement.app_config import controller_instances, feature_enabled, load_app_config
 from stoner_measurement.builtin_controllers import BUILTIN_CONTROLLERS
+from stoner_measurement.core.controller_providers import ControllerUnavailable
+from stoner_measurement.core.externalised_controllers import (
+    EXTERNALISED_CONTROLLERS,
+    extension_compat_attr,
+    missing_provider_message,
+)
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
 from stoner_measurement.motor_control.engine import MotorControllerEngine
 from stoner_measurement.plugins.command.base import CommandPlugin
-from stoner_measurement.pressure_control.engine import PressureControllerEngine
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.ui.widgets import WrappingLabel
-from stoner_measurement.xray_control.engine import XrayControllerEngine
 
 _CONTROLLER_OPTIONS = (
     ("Temperature", "temperature", "temperature", TemperatureControllerEngine),
     ("Magnet", "magnetic_field", "magnet", MagnetControllerEngine),
     ("Motor", "motor_position", "motor", MotorControllerEngine),
-    ("Pressure/power (placeholder)", "pressure", "pressure", PressureControllerEngine),
-    ("X-ray (placeholder)", "xray", "xray", XrayControllerEngine),
 )
-_SAVED_OPTIONS = (*(attribute for _, _, attribute, _ in _CONTROLLER_OPTIONS), "always_make_safe")
+_REMINDER_OPTIONS = {
+    "pressure": (
+        "Pressure/power (placeholder)",
+        "stoner_measurement_pressure.controller.engine",
+        "PressureControllerEngine",
+    ),
+    "xray": ("X-ray (placeholder)", "stoner_measurement_xray.controller.engine", "XrayControllerEngine"),
+}
+_SAVED_OPTIONS = (
+    *(attribute for _, _, attribute, _ in _CONTROLLER_OPTIONS),
+    *_REMINDER_OPTIONS,
+    "always_make_safe",
+)
+
+
+def _reminder_enabled(config: dict, instance_id: str) -> bool:
+    for instance in controller_instances(config, include_disabled=True):
+        if instance.instance_id == instance_id:
+            return _is_legacy_reminder_instance(instance) and instance.enabled
+    return feature_enabled(instance_id, config=config)
+
+
+def _is_legacy_reminder_instance(instance) -> bool:
+    return (
+        instance.instance_id in _REMINDER_OPTIONS
+        and instance.provider_id == EXTERNALISED_CONTROLLERS[instance.instance_id][0]
+    )
 
 
 class _MakeSafeOptions(QWidget):
@@ -39,6 +67,10 @@ class _MakeSafeOptions(QWidget):
         for label, feature, attribute, _engine in _CONTROLLER_OPTIONS:
             check = self._add_option(layout, plugin, label, attribute)
             self._controller_rows[feature] = (layout.labelForField(check), check)
+        self._reminder_rows = {
+            instance_id: self._add_option(layout, plugin, label, instance_id)
+            for instance_id, (label, _, _) in _REMINDER_OPTIONS.items()
+        }
         self._add_option(layout, plugin, "Always make safe", "always_make_safe")
         layout.addRow(
             WrappingLabel(
@@ -65,10 +97,25 @@ class _MakeSafeOptions(QWidget):
             label.setVisible(enabled)
             check.setVisible(enabled)
         registry = getattr(self._plugin.sequence_engine, "controller_registry", None)
+        reminder_ids = {
+            instance.instance_id
+            for instance in (registry.instances if registry is not None else ())
+            if _is_legacy_reminder_instance(instance)
+        }
+        for instance_id, check in self._reminder_rows.items():
+            visible = getattr(self._plugin, instance_id) or (
+                instance_id in reminder_ids and _reminder_enabled(config, instance_id)
+            )
+            self._layout.labelForField(check).setVisible(visible)
+            check.setVisible(visible)
         choices = {instance_id: instance_id for instance_id in self._plugin.controller_ids}
         if registry is not None:
             for instance in registry.instances:
-                if instance.instance_id not in BUILTIN_CONTROLLERS and registry.supports_make_safe(instance.instance_id):
+                if (
+                    instance.instance_id not in BUILTIN_CONTROLLERS
+                    and instance.instance_id not in reminder_ids
+                    and registry.supports_make_safe(instance.instance_id)
+                ):
                     choices[instance.instance_id] = registry.label(instance)
         for instance_id, check in self._provider_rows.items():
             visible = instance_id in choices
@@ -174,11 +221,29 @@ class MakeSafeCommand(CommandPlugin):
                     registry.make_safe(feature)
                 else:
                     engine.instance().make_safe()
+        dispatched = set()
+        for instance_id, (_, module, engine_name) in _REMINDER_OPTIONS.items():
+            if not getattr(self, instance_id) or not _reminder_enabled(config, instance_id):
+                continue
+            if registry is None:
+                extension_compat_attr(module, engine_name).instance().make_safe()
+            else:
+                provider_id, _ = EXTERNALISED_CONTROLLERS[instance_id]
+                if registry.provider(provider_id) is None:
+                    raise ControllerUnavailable(missing_provider_message(provider_id))
+                if not any(
+                    instance.instance_id == instance_id and _is_legacy_reminder_instance(instance)
+                    for instance in registry.instances
+                ):
+                    raise ControllerUnavailable(f"No {provider_id} controller is configured as {instance_id!r}.")
+                registry.make_safe(instance_id)
+                dispatched.add(instance_id)
         if self.controller_ids and registry is None:
             raise RuntimeError("No controller registry for the selected Make Safe instances.")
         if registry is not None:
             failures = []
-            for instance_id in sorted(self.controller_ids - BUILTIN_CONTROLLERS.keys()):
+            controller_ids = self.controller_ids - BUILTIN_CONTROLLERS.keys() - dispatched
+            for instance_id in sorted(controller_ids):
                 try:
                     registry.make_safe(instance_id)
                 except Exception as exc:

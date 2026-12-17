@@ -19,7 +19,8 @@ def _load(reference):
     return getattr(import_module(f"stoner_measurement.{module}"), name)
 
 
-def _status(engine, status=None):
+def controller_status(engine, status=None):
+    """Adapt a Qt controller's status to the launcher contract."""
     status = engine.status if status is None else status
     return ControllerStatus(
         status,
@@ -28,7 +29,8 @@ def _status(engine, status=None):
     )
 
 
-def _subscribe(engine, changed, activity, *, status, watch_connections):
+def subscribe_controller(engine, changed, activity, *, status=controller_status, watch_connections=False):
+    """Forward status and polling signals and return their unsubscribe callback."""
     def report(value):
         changed(status(engine, value))
 
@@ -50,7 +52,8 @@ def _subscribe(engine, changed, activity, *, status, watch_connections):
     return unsubscribe
 
 
-def _subscribe_notice(engine, callback):
+def subscribe_controller_notice(engine, callback):
+    """Forward Make Safe reminders and return their unsubscribe callback."""
     signal = engine.publisher.make_safe_unavailable
     signal.connect(callback)
     return partial(signal.disconnect, callback)
@@ -64,7 +67,7 @@ def builtin_provider(
     *,
     safe_state=False,
     notice=False,
-    status=_status,
+    status=controller_status,
     connect=None,
     disconnect=None,
     watch_connections=False,
@@ -78,8 +81,8 @@ def builtin_provider(
         toolbar=True,
         multiple_instances=False,
         status=status,
-        subscribe=partial(_subscribe, status=status, watch_connections=watch_connections),
-        subscribe_notice=_subscribe_notice if notice else None,
+        subscribe=partial(subscribe_controller, status=status, watch_connections=watch_connections),
+        subscribe_notice=subscribe_controller_notice if notice else None,
         is_safe=(lambda service: service.is_safe) if safe_state else None,
         connect=connect or (lambda service: service.connect_preferred_driver()),
         disconnect=disconnect or (lambda service: service.disconnect_instrument()),

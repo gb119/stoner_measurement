@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from threading import Thread, get_ident
+from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -29,8 +29,6 @@ class TestMainWindow:
             ("temperature", app._temp_panel),
             ("magnetic_field", app._magnet_panel),
             ("motor_position", app._motor_panel),
-            ("pressure", app._pressure_panel),
-            ("xray", app._xray_panel),
         ):
             operations[feature] = Mock()
             monkeypatch.setattr(panel._engine, "make_safe", operations[feature])
@@ -57,8 +55,6 @@ class TestMainWindow:
             (app._temp_panel, app._temperature_menu),
             (app._magnet_panel, app._magnet_menu),
             (app._motor_panel, app._motor_menu),
-            (app._pressure_panel, app._pressure_menu),
-            (app._xray_panel, app._xray_menu),
         ):
             tabs = panel._tabs
             control = next(tabs.widget(i) for i in range(tabs.count()) if tabs.tabText(i) == "Control")
@@ -144,28 +140,6 @@ class TestMainWindow:
         assert magnet_label.isHidden()
         assert command.magnet
 
-    def test_make_safe_placeholders_show_reminders_from_worker(self, managed_measurement_app, qtbot):
-        app = managed_measurement_app()
-
-        def run_placeholders():
-            app._pressure_panel._engine.make_safe()
-            app._xray_panel._engine.make_safe()
-
-        worker = Thread(target=run_placeholders)
-        worker.start()
-        qtbot.waitUntil(lambda: not worker.is_alive())
-        worker.join()
-
-        def reminders():
-            return [box for box in app.findChildren(QMessageBox) if box.windowTitle() == "Make Safe"]
-
-        qtbot.waitUntil(lambda: len(reminders()) == 2)
-        assert {box.text().split(" Make Safe")[0] for box in reminders()} == {"Pressure/power", "X-ray"}
-        for dialog in reminders():
-            assert not dialog.isModal()
-            assert dialog.isVisible()
-            dialog.close()
-
     def test_toolbar_activates_open_and_minimised_windows(
         self, managed_measurement_app, monkeypatch, qapp, qtbot
     ):
@@ -180,8 +154,6 @@ class TestMainWindow:
             (app._act_show_temp_panel, app._temp_panel),
             (app._act_show_magnet_panel, app._magnet_panel),
             (app._act_show_motor_panel, app._motor_panel),
-            (app._act_show_pressure_panel, app._pressure_panel),
-            (app._act_show_xray_panel, app._xray_panel),
         )
 
         for action, window in windows:

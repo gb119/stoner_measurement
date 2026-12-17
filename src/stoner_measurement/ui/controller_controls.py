@@ -18,7 +18,7 @@ from stoner_measurement.core.controller_providers import (
     ControllerUnavailable,
 )
 from stoner_measurement.ui.engine_status_indicators import EngineActivityIndicator
-from stoner_measurement.ui.widgets.make_safe_button import start_make_safe
+from stoner_measurement.ui.widgets.make_safe_button import MakeSafeButton, start_make_safe
 from stoner_measurement.ui.window_activation import show_window_in_front
 
 logger = logging.getLogger(__name__)
@@ -57,6 +57,8 @@ class ControllerControls(QObject):
         self.name = registry.label(instance)
         self._connection_label = connection_label or self.name
         self.open_action = QAction(icon or QIcon(), show_text or f"Show {self.name} Control", self)
+        self._menu: QMenu | None = None
+        self.refresh_provider_icon(32)
         self.open_action.setStatusTip(f"Open the {self.name.lower()} controller panel")
         self.open_action.triggered.connect(self._show_panel)
         self.stop_action = QAction(stop_text, self)
@@ -67,6 +69,7 @@ class ControllerControls(QObject):
         self.make_safe_action = QAction("Make Safe", self)
         self.make_safe_action.setStatusTip("Run the controller's Make Safe action")
         self.make_safe_action.triggered.connect(self._make_safe)
+        self._launcher_make_safe_action = self.make_safe_action
         self._status_changed.connect(self._update_status)
         self._activity.connect(self._blink)
         try:
@@ -138,13 +141,23 @@ class ControllerControls(QObject):
         return menu
 
     def share_make_safe_action(self, action: QAction) -> None:
-        """Use the action already shared with the built-in panel button."""
-        self.make_safe_action.deleteLater()
+        """Use the action shared with a control panel's Make Safe button."""
+        if action is self.make_safe_action:
+            return
+        if self._menu is not None:
+            if self.make_safe_action in self._menu.actions():
+                self._menu.insertAction(self.make_safe_action, action)
+                self._menu.removeAction(self.make_safe_action)
+            elif self.stop_action in self._menu.actions():
+                self._menu.insertAction(self.stop_action, action)
+            else:
+                self._menu.addAction(action)
         self.make_safe_action = action
 
     def add_menu(self, engines: QMenu, *, title: str = "") -> QMenu:
         """Add the actions supported by this controller in the Engines menu."""
         menu = engines.addMenu(self.open_action.icon(), title or self.name)
+        self._menu = menu
         if self.has_panel:
             menu.addAction(self.open_action)
         if self._supports("make_safe"):
@@ -157,6 +170,17 @@ class ControllerControls(QObject):
             menu.addAction(self.indicator.status_text.capitalize()).setEnabled(False)
         return menu
 
+    def refresh_provider_icon(self, size: int) -> None:
+        """Regenerate the provider's icon for the current toolbar size."""
+        if self._provider is not None and self._provider.toolbar_icon is not None:
+            try:
+                icon = self._provider.toolbar_icon(size)
+                self.open_action.setIcon(icon)
+                if self._menu is not None:
+                    self._menu.setIcon(icon)
+            except Exception:
+                logger.exception("Could not draw the %s controller icon", self._instance.instance_id)
+
     def get_panel(self) -> QWidget:
         """Construct the GUI view on demand, reusing it while it exists."""
         if self.panel is None:
@@ -166,6 +190,10 @@ class ControllerControls(QObject):
             panel = factory(self._service, self._registry.context)
             if not isinstance(panel, QWidget):
                 raise TypeError("A controller panel must be a QWidget.")
+            button = getattr(panel, "make_safe_button", None)
+            if isinstance(button, MakeSafeButton) and self._supports("make_safe"):
+                button.operation = partial(self._registry.make_safe, self._instance.instance_id)
+                self.share_make_safe_action(button.action)
             self.panel = panel
             panel.destroyed.connect(self._forget_panel)
         return self.panel
@@ -173,6 +201,8 @@ class ControllerControls(QObject):
     @Slot()
     def _forget_panel(self) -> None:
         self.panel = None
+        if not self._closed:
+            self.share_make_safe_action(self._launcher_make_safe_action)
 
     @Slot()
     def _show_panel(self) -> None:
@@ -203,9 +233,9 @@ class ControllerControls(QObject):
 
     @Slot()
     def _make_safe(self) -> None:
-        if self._closed or not self.make_safe_action.isEnabled():
+        if self._closed or not self._launcher_make_safe_action.isEnabled():
             return
-        self.make_safe_action.setEnabled(False)
+        self._launcher_make_safe_action.setEnabled(False)
         start_make_safe(
             partial(self._registry.make_safe, self._instance.instance_id), self._make_safe_finished
         )
@@ -213,7 +243,7 @@ class ControllerControls(QObject):
     @Slot(object)
     def _make_safe_finished(self, error: Exception | None) -> None:
         if not self._closed:
-            self.make_safe_action.setEnabled(True)
+            self._launcher_make_safe_action.setEnabled(True)
             if error is not None:
                 self._show_error("Make Safe", error)
 

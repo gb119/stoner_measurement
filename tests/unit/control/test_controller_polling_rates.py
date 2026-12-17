@@ -5,18 +5,15 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
 from stoner_measurement.core.controller_polling import ControllerTimer
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
 from stoner_measurement.motor_control.engine import MotorControllerEngine
-from stoner_measurement.pressure_control.engine import PressureControllerEngine
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.ui.magnet_panel import MagnetControlPanel
 from stoner_measurement.ui.motor_panel import MotorControlPanel
-from stoner_measurement.ui.pressure_panel import PressureControlPanel
 from stoner_measurement.ui.temperature_panel import TemperatureControlPanel
 
 
@@ -25,7 +22,6 @@ from stoner_measurement.ui.temperature_panel import TemperatureControlPanel
     [
         MagnetControllerEngine,
         MotorControllerEngine,
-        PressureControllerEngine,
         TemperatureControllerEngine,
     ],
 )
@@ -66,7 +62,6 @@ def test_engine_state_cache_records_monotonic_age(engine_type, qapp):
     [
         MagnetControlPanel,
         MotorControlPanel,
-        PressureControlPanel,
         TemperatureControlPanel,
     ],
 )
@@ -129,26 +124,6 @@ def test_slow_controller_poll_does_not_block_gui_or_queue_reads(qapp, qtbot, mon
         engine.shutdown()
 
 
-def test_flow_snapshot_does_not_poll_or_publish_gauge_data(qapp, monkeypatch):
-    engine = PressureControllerEngine()
-    snapshots = []
-    engine.publisher.state_updated.connect(snapshots.append)
-    monkeypatch.setattr(engine, "_mfc_driver", SimpleNamespace(
-        get_capabilities=lambda: SimpleNamespace(channel_count=1),
-        read_actual_value=lambda **kwargs: 2.5,
-        read_setpoint=lambda **kwargs: 2.5,
-        read_unit=lambda **kwargs: "sccm",
-    ))
-    monkeypatch.setattr(engine, "_read_pressure_values", lambda *_: pytest.fail("Gauge polled"))
-    try:
-        state = engine.read_flow_state()
-        assert state.flow_actual == {1: 2.5}
-        assert state.flow_setpoints == {1: 2.5}
-        assert not state.readings and not state.interlocks
-        assert not snapshots
-    finally:
-        engine._mfc_driver = None  # noqa: SLF001
-        engine.shutdown()
 
 
 @pytest.mark.parametrize("engine_type", [MotorControllerEngine, MagnetControllerEngine])
