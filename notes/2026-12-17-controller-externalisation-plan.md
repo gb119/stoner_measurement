@@ -117,6 +117,7 @@ from its own project.
 
 For the next migration, reuse the [compatibility record](../src/stoner_measurement/core/externalised_controllers.py),
 the provider's optional toolbar icon and the [installed-wheel CI checks](../.github/workflows/tests.yml).
+
 ## Extension collection
 
 The pressure migration establishes a separate
