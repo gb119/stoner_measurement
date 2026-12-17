@@ -134,3 +134,6 @@ Core CI checks the launcher against a core-only wheel and its test provider. Col
 source archive and Conda package, tests each installed extension and both together, builds their guides and
 retains the artifacts. Use the collection workflows' `core_ref` input to test coordinated core changes
 before publishing.
+
+The [release follow-ups](2026-12-17-release-follow-ups.md) track offline extension guides and the
+Conda-managed Windows Start menu shortcut.
