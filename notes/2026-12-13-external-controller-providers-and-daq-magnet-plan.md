@@ -234,6 +234,13 @@ command/point/trace suites as compatibility tests.
    operational controls. The equipment's independent protection and emergency-stop provisions remain part
    of rig commissioning.
    [NI post-stop AO behaviour](https://knowledge.ni.com/KnowledgeArticleDetails?id=kA00Z000000g05ZSAQ&l=en-US)
+   For a supply with separate current and voltage programming inputs, the optional fixed-voltage
+   channel uses the same device and timed AO task as the field demand. `Task.write` takes a row of
+   samples per channel. The controller starts the fixed row with the first generated field sample.
+   Commission retention of both outputs between tasks on the actual board. [NI shared AO clock](https://knowledge.ni.com/KnowledgeArticleDetails?id=kA00Z000000P8kmSAC) · [NI-DAQmx Python Task.write](https://nidaqmx-python.readthedocs.io/en/stable/task.html#nidaqmx.task.Task.write)
+   Idle and settling reads use a finite AI burst to average the field input before calibration.
+   The 100-point, 5 kHz default spans one 50 Hz mains cycle. Programming feedback uses the final
+   point in the burst, and waveform acquisition uses the AO clock. [NI finite task start](https://www.ni.com/docs/en-US/bundle/ni-daqmx/page/startfunction.html) · [NI-DAQmx Python Task.read](https://nidaqmx-python.readthedocs.io/en/stable/task.html#nidaqmx.task.Task.read)
 6. **Unipolar reversal.** Add after the baseline unless the first commissioned rig requires it. Then
    treat it as a dependency of that rig's commissioning, with the same simulation gate. Define a
    separate, serialized transition with approved switching conditions, verified supplies and hardware

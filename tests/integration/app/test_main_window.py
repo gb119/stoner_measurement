@@ -8,11 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QDialog, QFrame, QLabel, QMessageBox
+from qtpy.QtWidgets import QDialog, QLabel, QMessageBox
 
 from stoner_measurement import app as app_module
 from stoner_measurement.instruments.simulated import (
-    SimulatedMotorController,
     SimulatedTemperatureController,
 )
 from stoner_measurement.plugins.command import make_safe as make_safe_module
@@ -28,13 +27,12 @@ class TestMainWindow:
         for feature, panel in (
             ("temperature", app._temp_panel),
             ("magnetic_field", app._magnet_panel),
-            ("motor_position", app._motor_panel),
         ):
             operations[feature] = Mock()
             monkeypatch.setattr(panel._engine, "make_safe", operations[feature])
 
         action = next(action for action in app._engines_menu.actions() if action.text() == "Make All Safe")
-        for enabled in ({"temperature", "motor_position"}, set(operations)):
+        for enabled in ({"temperature"}, set(operations)):
             app._app_config["features"] = {feature: feature in enabled for feature in operations}
             app._apply_app_config()
             action.trigger()
@@ -54,7 +52,6 @@ class TestMainWindow:
         for panel, menu in (
             (app._temp_panel, app._temperature_menu),
             (app._magnet_panel, app._magnet_menu),
-            (app._motor_panel, app._motor_menu),
         ):
             tabs = panel._tabs
             control = next(tabs.widget(i) for i in range(tabs.count()) if tabs.tabText(i) == "Control")
@@ -72,28 +69,6 @@ class TestMainWindow:
                 qtbot.waitUntil(button.isEnabled)
             assert len(worker_threads) == 2
             assert all(worker != gui_thread for worker in worker_threads)
-
-    def test_motor_indicator_pulses_yellow_after_make_safe_and_resets(self, managed_measurement_app, qtbot):
-        app = managed_measurement_app()
-        panel = app._motor_panel
-        engine = panel._engine
-        engine.set_polling_rate(0)
-        engine.connect_instrument(SimulatedMotorController())
-        panel.make_safe_button.click()
-        qtbot.waitUntil(panel.make_safe_button.isEnabled)
-        engine.read_controller_state()
-        qtbot.waitUntil(lambda: not panel.make_safe_button.isEnabled())
-
-        indicator = app._engine_activity_status.motor_indicator
-        dot = indicator.findChild(QFrame, "motorEngineActivityDot")
-        assert colour("status_safe_poll") in dot.styleSheet()
-        assert "Make Safe complete" in indicator.toolTip()
-
-        engine.set_acceleration(5.0)
-        qtbot.waitUntil(panel.make_safe_button.isEnabled)
-        engine.read_controller_state()
-        assert colour("highlight") in dot.styleSheet()
-        assert "Make Safe complete" not in indicator.toolTip()
 
     def test_temperature_button_tracks_safe_state_without_polling(self, managed_measurement_app, qtbot):
         panel = managed_measurement_app()._temp_panel
@@ -157,7 +132,6 @@ class TestMainWindow:
             (app._act_show_data_manager, app._data_manager),
             (app._act_show_temp_panel, app._temp_panel),
             (app._act_show_magnet_panel, app._magnet_panel),
-            (app._act_show_motor_panel, app._motor_panel),
         )
 
         for action, window in windows:

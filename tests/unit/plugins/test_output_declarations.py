@@ -17,7 +17,6 @@ from stoner_measurement.core.plugin_outputs import (
 from stoner_measurement.core.trace_data import TraceData
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.monitor.magnet_controller import MagneticFieldMonitorPlugin
-from stoner_measurement.plugins.monitor.motor_controller import MotorAngleMonitorPlugin
 from stoner_measurement.plugins.monitor.temperature_controller import TemperatureMonitorPlugin
 from stoner_measurement.plugins.trace.base import TracePlugin
 from stoner_measurement.plugins.trace.keithley_2400 import Keithley2400SweepPlugin
@@ -308,7 +307,6 @@ def test_network_analyser_statistics_retain_the_reported_trace_identity(qapp):
     "plugin_class, flag, label, unit",
     [
         (MagneticFieldMonitorPlugin, "report_field", "Field", "T"),
-        (MotorAngleMonitorPlugin, "report_angle", "Angle", "deg"),
         (TemperatureMonitorPlugin, "report_setpoints", "Setpoint loop 1", "K"),
     ],
 )

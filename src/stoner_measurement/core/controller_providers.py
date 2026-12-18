@@ -53,12 +53,13 @@ class ControllerStatus:
 
 @dataclass(frozen=True)
 class ControllerConfiguration:
-    """Advertise an opt-in instance and its editor in Preferences."""
+    """Advertise an opt-in instance, optionally with an editor in Preferences."""
 
     instance_id: str
     default_settings: Mapping[str, Any]
-    edit: Callable[[str, Mapping[str, Any], QWidget], tuple[str, Mapping[str, Any]] | None]
+    edit: Callable[[str, Mapping[str, Any], QWidget], tuple[str, Mapping[str, Any]] | None] | None = None
     enablement: Callable[[Mapping[str, Any]], tuple[bool, str]] | None = None
+    fixed_label: bool = False
 
 
 @dataclass(frozen=True)
@@ -76,7 +77,7 @@ class ControllerProvider:
     name: str
     create_service: Callable[[Mapping[str, Any]], ControllerService]
     api_version: int = CONTROLLER_API_VERSION
-    create_panel: Callable[[Any, ControllerLookup], QWidget] | None = None
+    create_panel: Callable[[Any, ControllerContext], QWidget] | None = None
     toolbar: bool = False
     multiple_instances: bool = True
     status: Callable[[Any], ControllerStatus] | None = None
@@ -108,9 +109,10 @@ class ControllerInstance:
 
 @dataclass(frozen=True)
 class ControllerContext:
-    """A lookup view for a panel or display that borrows controller services."""
+    """A service lookup with optional settings persistence for a hosted panel."""
 
     _registry: ControllerRegistry
+    save_settings: Callable[[Mapping[str, Any]], None] | None = None
 
     def require[T](self, instance_id: str, service_type: type[T]) -> T:
         """Return a matching application-scoped service."""
@@ -163,6 +165,10 @@ class ControllerRegistry:
     def label(self, instance: ControllerInstance) -> str:
         """Return a display label that distinguishes instances of one provider."""
         provider = self.provider(instance.provider_id)
+        if provider is not None and provider.configuration is not None and provider.configuration.fixed_label:
+            if instance.instance_id == provider.configuration.instance_id:
+                return provider.name
+            return f"{provider.name} ({instance.instance_id})"
         if instance.label:
             return instance.label
         return f"{provider.name} ({instance.instance_id})" if provider else instance.instance_id
@@ -222,8 +228,9 @@ class ControllerRegistry:
                 raise ValueError("A configurable provider requires a valid default instance ID.")
             if not isinstance(configuration.default_settings, Mapping):
                 raise TypeError("Default controller settings must be a mapping.")
-            if not callable(configuration.edit) or (
-                configuration.enablement is not None and not callable(configuration.enablement)
+            if any(
+                callback is not None and not callable(callback)
+                for callback in (configuration.edit, configuration.enablement)
             ):
                 raise TypeError("Controller configuration callbacks must be callable.")
         for attribute in (

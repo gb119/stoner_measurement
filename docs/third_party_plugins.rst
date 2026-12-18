@@ -99,18 +99,22 @@ Features**. A step can declare ``required_controller_providers`` as a set of
 provider IDs to show it in the launcher catalogue only when those providers
 have enabled profile instances.
 
-A provider can offer an opt-in controller and a **Configure…** button by
+A provider can offer an opt-in controller by
 setting ``configuration`` to a
 :class:`~stoner_measurement.core.controller_providers.ControllerConfiguration`.
-Specify the default ``instance_id`` and ``default_settings``. Its editor
+Specify the default ``instance_id`` and ``default_settings``. To add a
+**Configure…** button in Preferences, provide an editor. The callback
 ``edit(label, settings, parent)`` runs on the GUI thread and returns the new
 label and settings, or ``None`` when cancelled. An optional
 ``enablement(settings)`` callback returns whether the instance can be enabled
 and its checkbox tooltip. Preferences saves the instance when the user
-configures or enables it. Restart Stoner to apply the profile.
+configures or enables it. Restart Stoner to apply enablement changes. Use
+``fixed_label=True`` to derive the launcher label from the provider name and
+default instance ID.
 
-The built-in controller instance IDs are ``temperature``, ``magnetic_field``,
-and ``motor_position``. Temperature keeps both sessions under one instance.
+The built-in controller instance IDs are ``temperature`` and ``magnetic_field``.
+Temperature keeps both sessions under one instance. The optional
+:doc:`motor_controllers` extension uses ``motor_position``.
 The optional :doc:`pressure_controllers`, :doc:`xray_diffractometer` and
 :doc:`daq_magnet` use the established instance IDs ``pressure``, ``xray`` and
 ``daq_magnet``.
@@ -137,7 +141,11 @@ service and calls ``shutdown()`` after closing controller panels and the
 measurement display. Implement shutdown to release partial connections and
 stop any service workers. The optional ``create_panel(service, context)`` runs
 on the GUI thread. Opening and closing the panel leaves the service running.
-Release panel subscriptions on close and recreate them on reopening.
+When a panel edits its own configuration, ``context.save_settings(settings)``
+persists settings for the panel's instance in the active profile. The callback
+is available for profile-backed panels in the launcher. Call it on the GUI
+thread after validating the edits. The panel and service manage when those
+settings take effect.
 
 Steps resolve an instance with
 ``self.sequence_engine.require_controller(instance_id, MyService)``. A display

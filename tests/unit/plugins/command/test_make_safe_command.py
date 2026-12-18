@@ -9,7 +9,6 @@ import pytest
 from qtpy.QtWidgets import QCheckBox, QLabel
 
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
-from stoner_measurement.motor_control.engine import MotorControllerEngine
 from stoner_measurement.plugins.command.make_safe import MakeSafeCommand
 from stoner_measurement.plugins.trace.dummy import DummyPlugin
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
@@ -20,6 +19,7 @@ def feature_config(monkeypatch):
     """Keep the feature selections independent of the local Preferences file."""
     features = {}
     monkeypatch.setattr("stoner_measurement.plugins.command.make_safe.load_app_config", lambda: {"features": features})
+    monkeypatch.setattr("stoner_measurement.plugins.command.make_safe.find_spec", lambda _: object())
     return features
 
 
@@ -67,10 +67,14 @@ def test_execute_calls_each_selected_enabled_engine_once(monkeypatch, qapp, feat
     for name, engine in (
         ("temperature", TemperatureControllerEngine),
         ("magnet", MagnetControllerEngine),
-        ("motor", MotorControllerEngine),
     ):
         factories[name] = Mock(return_value=SimpleNamespace(make_safe=getattr(calls, name)))
         monkeypatch.setattr(engine, "instance", factories[name])
+    factories["motor"] = Mock(return_value=SimpleNamespace(make_safe=calls.motor))
+    monkeypatch.setattr(
+        "stoner_measurement.plugins.command.make_safe.extension_compat_attr",
+        lambda *_: SimpleNamespace(instance=factories["motor"]),
+    )
 
     command = MakeSafeCommand()
     command.temperature = False

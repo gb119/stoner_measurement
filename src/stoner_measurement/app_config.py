@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -174,6 +175,19 @@ def configured_controller_instances(
         and bool(config.get("features", {}).get(instance_id, True))
     )
     return (*[instance for instance in profile if instance.enabled], *legacy)
+
+
+def save_controller_settings(
+    profile_id: str, instance: ControllerInstance, settings: Mapping[str, Any]
+) -> None:
+    """Persist a running panel's settings to its original profile and instance."""
+    config = load_app_config()
+    for current in controller_instances(config, include_disabled=True):
+        if current.instance_id == instance.instance_id and current.provider_id == instance.provider_id:
+            set_controller_instance(config, profile_id, replace(current, settings=settings))
+            save_app_config(config)
+            return
+    raise ValueError("The controller is no longer in the active profile.")
 
 
 def load_app_config() -> dict[str, Any]:

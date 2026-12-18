@@ -3,6 +3,7 @@
 from importlib import import_module
 
 EXTERNALISED_CONTROLLERS = {
+    "motor_position": ("stoner_measurement.motor", "stoner-measurement-motor"),
     "pressure": ("stoner_measurement.pressure", "stoner-measurement-pressure"),
     "xray": ("stoner_measurement.xray", "stoner-measurement-xray"),
 }
@@ -52,3 +53,8 @@ def xray_compat_attr(module: str, name: str):
 def daq_magnet_compat_attr(module: str, name: str):
     """Resolve a historical DAQ magnet import only when requested."""
     return extension_compat_attr(f"stoner_measurement_daq_magnet.{module}", name)
+
+
+def motor_compat_attr(module: str, name: str):
+    """Resolve a historical motor controller import only when requested."""
+    return extension_compat_attr(f"stoner_measurement_motor.{module}", name)

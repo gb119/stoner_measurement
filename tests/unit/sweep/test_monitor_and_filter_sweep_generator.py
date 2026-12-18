@@ -13,7 +13,6 @@ from stoner_measurement.core.serializer import sequence_from_json, sequence_to_j
 from stoner_measurement.core.validation import ValidationError
 from stoner_measurement.plugins.state_sweep import (
     MagnetControllerSweepPlugin,
-    MotorControllerSweepPlugin,
     SweepTimePlugin,
     TemperatureControllerSweepPlugin,
 )
@@ -172,7 +171,7 @@ def test_identical_start_and_termination_reject_sweep(qapp, termination):
 
 @pytest.mark.parametrize(
     "sweep_class",
-    [SweepTimePlugin, TemperatureControllerSweepPlugin, MagnetControllerSweepPlugin, MotorControllerSweepPlugin],
+    [SweepTimePlugin, TemperatureControllerSweepPlugin, MagnetControllerSweepPlugin],
 )
 def test_configure_rejects_matching_conditions_without_accessing_hardware(qapp, sweep_class):
     sweep = sweep_class()

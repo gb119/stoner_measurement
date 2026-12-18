@@ -312,13 +312,17 @@ class SettingsDialog(QDialog):
         checkbox = QCheckBox(self)
         checkbox.setChecked(instance.enabled)
         self._provider_checkboxes[instance.instance_id] = (instance.provider_id, checkbox)
-        configure = QPushButton("Configure…", self)
-        configure.clicked.connect(partial(self._configure_controller, instance.instance_id, configuration))
-        row = QHBoxLayout()
-        row.addWidget(checkbox)
-        row.addWidget(configure)
-        row.addStretch(1)
-        form.addRow(self._controller_registry.label(instance), row)
+        label = self._controller_registry.label(instance)
+        if configuration.edit is None:
+            form.addRow(label, checkbox)
+        else:
+            configure = QPushButton("Configure…", self)
+            configure.clicked.connect(partial(self._configure_controller, instance.instance_id, configuration))
+            row = QHBoxLayout()
+            row.addWidget(checkbox)
+            row.addWidget(configure)
+            row.addStretch(1)
+            form.addRow(label, row)
         self._update_controller_checkbox(instance, configuration)
 
     def _update_controller_checkbox(self, instance, configuration: ControllerConfiguration):
@@ -333,8 +337,11 @@ class SettingsDialog(QDialog):
 
     def _configure_controller(self, instance_id, configuration: ControllerConfiguration):
         instance = self._editable_controllers[instance_id]
+        edit = configuration.edit
+        if edit is None:
+            return
         try:
-            updated = configuration.edit(instance.label, instance.settings, self)
+            updated = edit(instance.label, instance.settings, self)
         except Exception as error:  # A provider editor can fail independently of Preferences.
             QMessageBox.warning(self, "Controller Configuration", str(error))
             return

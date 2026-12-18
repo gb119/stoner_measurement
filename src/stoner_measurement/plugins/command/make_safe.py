@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from importlib.util import find_spec
 from typing import Any
 
 from qtpy.QtWidgets import QCheckBox, QFormLayout, QWidget
@@ -15,7 +16,6 @@ from stoner_measurement.core.externalised_controllers import (
     missing_provider_message,
 )
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
-from stoner_measurement.motor_control.engine import MotorControllerEngine
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.ui.widgets import WrappingLabel
@@ -23,8 +23,8 @@ from stoner_measurement.ui.widgets import WrappingLabel
 _CONTROLLER_OPTIONS = (
     ("Temperature", "temperature", "temperature", TemperatureControllerEngine),
     ("Magnet", "magnetic_field", "magnet", MagnetControllerEngine),
-    ("Motor", "motor_position", "motor", MotorControllerEngine),
 )
+_MOTOR_PROVIDER_ID = EXTERNALISED_CONTROLLERS["motor_position"][0]
 _REMINDER_OPTIONS = {
     "pressure": (
         "Pressure/power (placeholder)",
@@ -35,9 +35,21 @@ _REMINDER_OPTIONS = {
 }
 _SAVED_OPTIONS = (
     *(attribute for _, _, attribute, _ in _CONTROLLER_OPTIONS),
+    "motor",
     *_REMINDER_OPTIONS,
     "always_make_safe",
 )
+
+
+def _motor_instance(registry):
+    return next(
+        (instance for instance in registry.instances if instance.provider_id == _MOTOR_PROVIDER_ID),
+        None,
+    ) if registry is not None else None
+
+
+def _standalone_motor_enabled(config):
+    return feature_enabled("motor_position", config=config) and find_spec("stoner_measurement_motor") is not None
 
 
 def _reminder_enabled(config: dict, instance_id: str) -> bool:
@@ -67,6 +79,7 @@ class _MakeSafeOptions(QWidget):
         for label, feature, attribute, _engine in _CONTROLLER_OPTIONS:
             check = self._add_option(layout, plugin, label, attribute)
             self._controller_rows[feature] = (layout.labelForField(check), check)
+        self._motor_check = self._add_option(layout, plugin, "Motor", "motor")
         self._reminder_rows = {
             instance_id: self._add_option(layout, plugin, label, instance_id)
             for instance_id, (label, _, _) in _REMINDER_OPTIONS.items()
@@ -97,6 +110,12 @@ class _MakeSafeOptions(QWidget):
             label.setVisible(enabled)
             check.setVisible(enabled)
         registry = getattr(self._plugin.sequence_engine, "controller_registry", None)
+        motor_visible = (
+            _motor_instance(registry) is not None
+            if registry is not None else _standalone_motor_enabled(config)
+        )
+        self._layout.labelForField(self._motor_check).setVisible(motor_visible)
+        self._motor_check.setVisible(motor_visible)
         reminder_ids = {
             instance.instance_id
             for instance in (registry.instances if registry is not None else ())
@@ -113,6 +132,7 @@ class _MakeSafeOptions(QWidget):
             for instance in registry.instances:
                 if (
                     instance.instance_id not in BUILTIN_CONTROLLERS
+                    and instance.provider_id != _MOTOR_PROVIDER_ID
                     and instance.instance_id not in reminder_ids
                     and registry.supports_make_safe(instance.instance_id)
                 ):
@@ -222,6 +242,13 @@ class MakeSafeCommand(CommandPlugin):
                 else:
                     engine.instance().make_safe()
         dispatched = set()
+        if self.motor:
+            if motor := _motor_instance(registry):
+                registry.make_safe(motor.instance_id)
+                dispatched.add(motor.instance_id)
+            elif registry is None and _standalone_motor_enabled(config):
+                engine = extension_compat_attr("stoner_measurement_motor.controller", "MotorControllerEngine")
+                engine.instance().make_safe()
         for instance_id, (_, module, engine_name) in _REMINDER_OPTIONS.items():
             if not getattr(self, instance_id) or not _reminder_enabled(config, instance_id):
                 continue

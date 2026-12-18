@@ -14,9 +14,6 @@ from stoner_measurement.plugins.state_scan.keithley_2400 import (
 from stoner_measurement.plugins.state_scan.magnet_controller import (
     MagnetControllerScanPlugin,
 )
-from stoner_measurement.plugins.state_scan.motor_controller import (
-    MotorControllerScanPlugin,
-)
 from stoner_measurement.plugins.state_scan.network_analyser import (
     NetworkAnalyserPointScanPlugin,
 )
@@ -30,7 +27,6 @@ __all__ = [
     "Keithley2400PointScanPlugin",
     "Keithley6221PointScanPlugin",
     "MagnetControllerScanPlugin",
-    "MotorControllerScanPlugin",
     "NetworkAnalyserPointScanPlugin",
     "StateScanPlugin",
     "TemperatureControllerScanPlugin",
@@ -42,7 +38,16 @@ _XRAY_EXPORTS = {
 }
 
 
+_MOTOR_EXPORTS = {
+    "MotorControllerScanPlugin": "plugins.scan",
+}
+
+
 def __getattr__(name: str):
+    if name in _MOTOR_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import motor_compat_attr
+
+        return motor_compat_attr(_MOTOR_EXPORTS[name], name)
     if name in _XRAY_EXPORTS:
         from stoner_measurement.core.externalised_controllers import xray_compat_attr
 

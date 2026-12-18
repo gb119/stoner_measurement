@@ -2,20 +2,14 @@
 
 from __future__ import annotations
 
-import threading
-import time
 from types import SimpleNamespace
 
 import pytest
-from qtpy.QtCore import QObject, Signal
-from qtpy.QtWidgets import QComboBox, QLineEdit
+from qtpy.QtWidgets import QLineEdit
 
-from stoner_measurement.core.controller_polling import ControllerUpdates
-from stoner_measurement.instruments.motor_controller import MotorMoveDirection
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.command import (
     SetFieldCommand,
-    SetPositionCommand,
     SetTemperatureCommand,
 )
 from stoner_measurement.ui.widgets import SISpinBox, TimeIntervalSpinBox
@@ -41,11 +35,6 @@ class _StateEngine:
 
     def ramp_to_field(self, value):
         self.calls.append(("field", value))
-
-    def move_to_angle(self, value, *, direction):
-        self.calls.append(("position", value, direction))
-
-
 
 def _install_engine(monkeypatch, module: str, class_name: str, fake) -> None:
     replacement = type("_Singleton", (), {"instance": staticmethod(lambda: fake)})
@@ -190,32 +179,6 @@ def test_field_false_wait_expression_takes_one_fresh_snapshot(monkeypatch, qapp,
     assert command.output_value("At Target") == 0.0
 
 
-def test_position_passes_configured_direction(monkeypatch, qapp, engine):
-    state = SimpleNamespace(
-        reading=SimpleNamespace(angle=45.0, angular_rate=0.0),
-        target_angle=45.0, at_target=True, stable=True,
-    )
-    fake = _StateEngine([state])
-    _install_engine(
-        monkeypatch,
-        "stoner_measurement.plugins.command.set_position",
-        "MotorControllerEngine",
-        fake,
-    )
-    command = SetPositionCommand()
-    command.direction = MotorMoveDirection.COUNTERCLOCKWISE
-    command.setpoint_expr = "45"
-    engine.add_plugin("set_position", command)
-
-    command.execute()
-
-    assert fake.calls == [("position", 45.0, MotorMoveDirection.COUNTERCLOCKWISE)]
-    assert command.output_value("Position") == 45.0
-    assert command.output_value("Stable") == 1.0
-
-
-
-
 def test_common_and_specific_configuration_widgets(qapp):
     temperature = SetTemperatureCommand()
     temperature_widget = temperature.config_widget()
@@ -233,17 +196,12 @@ def test_common_and_specific_configuration_widgets(qapp):
     timeout.setValue("timeout_for_target")
     assert temperature.settle_timeout_minutes == "timeout_for_target"
 
-    position = SetPositionCommand()
-    position_widget = position.config_widget()
-    direction = position_widget.findChild(QComboBox, "move_direction")
-    assert direction.currentData() is MotorMoveDirection.SHORTEST
 
 
 @pytest.mark.parametrize(
     ("command", "attribute", "value"),
     [
         (SetTemperatureCommand(), "control_loop", 3),
-        (SetPositionCommand(), "direction", MotorMoveDirection.CLOCKWISE),
     ],
 )
 def test_specific_settings_round_trip(qapp, command, attribute, value):
@@ -279,39 +237,6 @@ def test_reported_values_reference_final_snapshot(qapp):
     assert values["set_field:Stable"] == "set_field.output_value('Stable')"
 
 
-
-
-def test_position_wait_wakes_on_published_state_without_extra_read(qapp, engine, monkeypatch):
-    pending = SimpleNamespace(reading=SimpleNamespace(angle=0.0, angular_rate=0.0),
-                              target_angle=45.0, at_target=False, stable=False)
-    reached = SimpleNamespace(reading=SimpleNamespace(angle=45.0, angular_rate=0.0),
-                              target_angle=45.0, at_target=True, stable=True)
-    fake = _StateEngine([pending])
-    class Publisher(QObject):
-        state_updated = Signal(object)
-
-    publisher = Publisher()
-    fake._state_updates = ControllerUpdates(publisher)
-    command = SetPositionCommand()
-    command.setpoint_expr = "45"
-    engine.add_plugin("set_position", command)
-    monkeypatch.setattr(command, "_ensure_engine", lambda: fake)
-
-    def publish():
-        time.sleep(0.05)
-        fake.states = [reached]
-        publisher.state_updated.emit(reached)
-
-    worker = threading.Thread(target=publish)
-    worker.start()
-    started = time.monotonic()
-    try:
-        command.execute()
-    finally:
-        worker.join()
-    assert time.monotonic() - started < 0.4
-    assert fake.index == 1
-    assert command.output_value("At Target") == 1.0
 
 
 if __name__ == "__main__":

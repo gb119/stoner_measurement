@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from functools import partial
+from typing import Any
 
 from qtpy.QtCore import QObject, Signal, Slot  # type: ignore[attr-defined]
 from qtpy.QtGui import QAction, QIcon
@@ -42,11 +44,13 @@ class ControllerControls(QObject):
         show_text: str = "",
         stop_text: str = "Stop Engine",
         connection_label: str = "",
+        save_settings: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> None:
         super().__init__(window)
         self._window = window
         self._registry = registry
         self._instance = instance
+        self._panel_context = replace(registry.context, save_settings=save_settings)
         self._provider = registry.provider(instance.provider_id)
         self.indicator = indicator
         self.panel: QWidget | None = None
@@ -187,7 +191,7 @@ class ControllerControls(QObject):
             factory = self._provider.create_panel if self._provider is not None else None
             if self._closed or self._service is None or factory is None:
                 raise ControllerUnavailable(f"No control panel for {self._instance.instance_id!r}.")
-            panel = factory(self._service, self._registry.context)
+            panel = factory(self._service, self._panel_context)
             if not isinstance(panel, QWidget):
                 raise TypeError("A controller panel must be a QWidget.")
             button = getattr(panel, "make_safe_button", None)

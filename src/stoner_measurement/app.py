@@ -35,10 +35,12 @@ from qtpy.QtWidgets import (
 from stoner_measurement.app_config import (
     configured_controller_instances,
     console_font_size_setting,
+    controller_instances,
     default_data_directory,
     editor_font_size_setting,
     font_size_setting,
     load_app_config,
+    save_controller_settings,
     theme_setting,
     toolbar_icon_size_setting,
 )
@@ -51,7 +53,6 @@ from stoner_measurement.builtin_controllers import (
 from stoner_measurement.core.controller_providers import ControllerRegistry
 from stoner_measurement.core.plugin_manager import PluginManager
 from stoner_measurement.core.sequence_engine import ScriptFailure, SequenceEngine
-from stoner_measurement.motor_control.provider import MOTOR_INSTANCE_ID
 from stoner_measurement.qt_compat import pyqtSlot
 from stoner_measurement.resources import (
     find_predefined_sequence,
@@ -68,7 +69,6 @@ from stoner_measurement.ui.icons import (
     make_generate_icon,
     make_log_icon,
     make_magnet_icon,
-    make_motor_icon,
     make_pause_icon,
     make_run_icon,
     make_stop_icon,
@@ -97,7 +97,6 @@ _RECENT_FILE_LIMIT = 10
 _BUILTIN_UI = {
     TEMPERATURE_INSTANCE_ID: ("temperature", "temp", "&Temperature", make_temperature_icon),
     MAGNET_INSTANCE_ID: ("magnet", "magnet", "&Magnet", make_magnet_icon),
-    MOTOR_INSTANCE_ID: ("motor", "motor", "&Motor", make_motor_icon),
 }
 
 # Backward-compatible status-bar colour constants retained for tests and
@@ -323,12 +322,25 @@ class MeasurementApp(QMainWindow):
         """Compose built-in and external controller UI from the same registry."""
         self._provider_controls = {}
         self._feature_ui = {}
+        profile = self._app_config.get("controller_profiles")
+        profile_id = profile.get("active") if isinstance(profile, dict) else None
+        profile_instances = {
+            (item.instance_id, item.provider_id) for item in controller_instances(self._app_config)
+        }
         for instance in self._controllers.instances:
             instance_id = instance.instance_id
             builtin = _BUILTIN_UI.get(instance_id)
             if builtin is None:
                 indicator = self._engine_activity_status.add_indicator(self._controllers.label(instance))
-                controls = ControllerControls(self, self._controllers, instance, indicator)
+                is_profile_instance = (instance_id, instance.provider_id) in profile_instances
+                save_settings = (
+                    partial(save_controller_settings, profile_id, instance)
+                    if isinstance(profile_id, str) and is_profile_instance
+                    else None
+                )
+                controls = ControllerControls(
+                    self, self._controllers, instance, indicator, save_settings=save_settings
+                )
                 provider = self._controllers.provider(instance.provider_id)
                 if provider is not None and provider.background_panel:
                     self._initialise_controller_panel(controls, instance_id)
@@ -2343,9 +2355,9 @@ class MeasurementApp(QMainWindow):
         except Exception:
             logger.exception("Failed while shutting down the sequence engine.")
 
-        for instance_id, controls in self._provider_controls.items():
+        for controls in self._provider_controls.values():
             try:
-                if instance_id in self._feature_ui and controls.panel is not None:
+                if hasattr(controls.panel, "_allow_exit_close"):
                     controls.panel._allow_exit_close = True  # noqa: SLF001
                 controls.close()
             except Exception:

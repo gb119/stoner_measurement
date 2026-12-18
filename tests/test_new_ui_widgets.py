@@ -443,17 +443,14 @@ class TestEngineActivityStatusWidget:
         widget = EngineActivityStatusWidget()
         assert widget.temperature_indicator is not None
         assert widget.magnet_indicator is not None
-        assert widget.motor_indicator is not None
 
     def test_status_updates_change_indicator_state(self, qapp):
         widget = EngineActivityStatusWidget()
         widget.set_temperature_status("connected")
         widget.set_magnet_status("error")
-        widget.set_motor_status("disconnected")
 
         assert widget.temperature_indicator.status_text == "connected"
         assert widget.magnet_indicator.status_text == "error"
-        assert widget.motor_indicator.status_text == "disconnected"
 
     def test_poll_blink_temporarily_uses_highlight_colour(self, qapp):
         from qtpy.QtWidgets import QFrame
@@ -519,7 +516,7 @@ class TestMeasurementApp:
 
         assert app._toolbar.iconSize() == QSize(48, 48)
         assert app._act_run.icon().actualSize(QSize(48, 48)) == QSize(48, 48)
-        assert app._act_show_motor_panel.icon().actualSize(QSize(48, 48)) == QSize(48, 48)
+        assert app._act_show_magnet_panel.icon().actualSize(QSize(48, 48)) == QSize(48, 48)
         app._engine.shutdown()
 
     def test_shutdown_closes_main_window(self, qapp, monkeypatch):
@@ -556,10 +553,9 @@ class TestMeasurementApp:
                     app._act_show_data_manager,
                 ],
             ]
-            assert groups[3][:3] == [
+            assert groups[3][:2] == [
                 app._act_show_temp_panel,
                 app._act_show_magnet_panel,
-                app._act_show_motor_panel,
             ]
             assert "width: 3px" in app._toolbar.styleSheet()
             assert colour("border_subtle") in app._toolbar.styleSheet()
@@ -577,26 +573,22 @@ class TestMeasurementApp:
             widget = app._engine_activity_status
             assert widget.temperature_indicator.status_text in {"disconnected", "stopped"}
             assert widget.magnet_indicator.status_text in {"disconnected", "stopped"}
-            assert widget.motor_indicator.status_text in {"disconnected", "stopped"}
         finally:
             app._engine.shutdown()
 
     def test_controller_status_signals_update_status_bar_indicators(self, qapp):
         from stoner_measurement.magnet_control.types import MagnetEngineStatus
-        from stoner_measurement.motor_control.types import MotorEngineStatus
         from stoner_measurement.temperature_control.types import EngineStatus
 
         app = MeasurementApp()
         try:
             app._temp_panel._engine.publisher.engine_status_changed.emit(EngineStatus.CONNECTED)
             app._magnet_panel._engine.publisher.engine_status_changed.emit(MagnetEngineStatus.ERROR)
-            app._motor_panel._engine.publisher.engine_status_changed.emit(MotorEngineStatus.POLLING)
             qapp.processEvents()
 
             widget = app._engine_activity_status
             assert widget.temperature_indicator.status_text == "connected"
             assert widget.magnet_indicator.status_text == "error"
-            assert widget.motor_indicator.status_text == "polling"
         finally:
             app._engine.shutdown()
 
@@ -640,28 +632,6 @@ class TestMeasurementApp:
             menu.actions()[0].trigger()
             wait_temperature_tasks(app._temp_panel._engine)
             assert calls == ["connect"]
-        finally:
-            app._engine.shutdown()
-
-    def test_engine_indicator_disconnect_action_calls_disconnect_instrument(
-        self, qapp, monkeypatch
-    ):
-        from stoner_measurement.motor_control.types import MotorEngineStatus
-
-        app = MeasurementApp()
-        calls: list[str] = []
-        try:
-            monkeypatch.setattr(
-                app._motor_panel._engine,  # noqa: SLF001
-                "disconnect_instrument",
-                lambda: calls.append("disconnect"),
-            )
-            app._motor_panel._engine.publisher.engine_status_changed.emit(MotorEngineStatus.POLLING)
-            menu = app._provider_controls["motor_position"]._connection_menu()
-
-            menu.actions()[1].trigger()
-
-            assert calls == ["disconnect"]
         finally:
             app._engine.shutdown()
 

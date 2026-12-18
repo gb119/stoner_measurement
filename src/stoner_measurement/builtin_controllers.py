@@ -4,7 +4,6 @@ from functools import partial
 
 from stoner_measurement.core.builtin_controller_adapter import builtin_provider
 from stoner_measurement.core.controller_providers import ControllerInstance, ControllerStatus
-from stoner_measurement.motor_control.provider import MOTOR_INSTANCE_ID, MOTOR_PROVIDER
 
 TEMPERATURE_INSTANCE_ID = "temperature"
 MAGNET_INSTANCE_ID = "magnetic_field"
@@ -73,7 +72,6 @@ MAGNET_PROVIDER = builtin_provider(
 BUILTIN_CONTROLLERS = {
     TEMPERATURE_INSTANCE_ID: TEMPERATURE_PROVIDER,
     MAGNET_INSTANCE_ID: MAGNET_PROVIDER,
-    MOTOR_INSTANCE_ID: MOTOR_PROVIDER,
 }
 BUILTIN_INSTANCES = tuple(
     ControllerInstance(key, provider.provider_id, provider.name)

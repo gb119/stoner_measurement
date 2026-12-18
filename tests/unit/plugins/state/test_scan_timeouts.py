@@ -74,7 +74,7 @@ def test_wait_uses_configured_timeout_and_continues_on_expiry(qapp, monkeypatch)
 
 @pytest.mark.parametrize(
     "scan_class",
-    [state_scan.MotorControllerScanPlugin, state_scan.MagnetControllerScanPlugin,
+    [state_scan.MagnetControllerScanPlugin,
      state_scan.TemperatureControllerScanPlugin],
 )
 def test_controller_scan_adds_transition_estimate_to_stability_timeout(qapp, monkeypatch, scan_class):
@@ -105,9 +105,7 @@ def test_controller_scan_adds_transition_estimate_to_stability_timeout(qapp, mon
     assert plugin.timed_out
     assert errors == ["Timeout after 11.0s waiting for state to reach 3.0"]
     assert events[0] == 3.0
-    if isinstance(plugin, state_scan.MotorControllerScanPlugin):
-        assert events[1] == (3.0, {"direction": plugin.direction})
-    elif isinstance(plugin, state_scan.TemperatureControllerScanPlugin):
+    if isinstance(plugin, state_scan.TemperatureControllerScanPlugin):
         assert events[1] == (3.0, {"loop": plugin.control_loop})
     else:
         assert events[1] == (3.0, {})

@@ -123,14 +123,12 @@ class EngineActivityStatusWidget(QWidget):
         self.setObjectName("engineActivityStatusWidget")
         self.temperature_indicator = EngineActivityIndicator("Temp", self)
         self.magnet_indicator = EngineActivityIndicator("Magnet", self)
-        self.motor_indicator = EngineActivityIndicator("Motor", self)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 0, 2, 0)
         layout.setSpacing(8)
         layout.addWidget(self.temperature_indicator)
         layout.addWidget(self.magnet_indicator)
-        layout.addWidget(self.motor_indicator)
 
     def add_indicator(self, label: str) -> EngineActivityIndicator:
         """Append an indicator for a configured controller provider."""
@@ -146,10 +144,6 @@ class EngineActivityStatusWidget(QWidget):
         """Update the magnet engine indicator."""
         self.magnet_indicator.set_status(status)
 
-    def set_motor_status(self, status: object) -> None:
-        """Update the motor engine indicator."""
-        self.motor_indicator.set_status(status)
-
     def blink_temperature(self) -> None:
         """Pulse the temperature engine indicator."""
         self.temperature_indicator.blink()
@@ -157,10 +151,6 @@ class EngineActivityStatusWidget(QWidget):
     def blink_magnet(self) -> None:
         """Pulse the magnet engine indicator."""
         self.magnet_indicator.blink()
-
-    def blink_motor(self) -> None:
-        """Pulse the motor engine indicator."""
-        self.motor_indicator.blink()
 
 
 def _normalise_status(status: object) -> str:

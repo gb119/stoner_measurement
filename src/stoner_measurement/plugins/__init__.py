@@ -59,7 +59,6 @@ from stoner_measurement.plugins.command import (
 from stoner_measurement.plugins.monitor import (
     MagneticFieldMonitorPlugin,
     MonitorPlugin,
-    MotorAngleMonitorPlugin,
     TemperatureMonitorPlugin,
 )
 from stoner_measurement.plugins.sequence import (
@@ -73,13 +72,11 @@ from stoner_measurement.plugins.state_control import StateControlPlugin
 from stoner_measurement.plugins.state_scan import (
     CounterPlugin,
     MagnetControllerScanPlugin,
-    MotorControllerScanPlugin,
     StateScanPlugin,
     TemperatureControllerScanPlugin,
 )
 from stoner_measurement.plugins.state_sweep import (
     MagnetControllerSweepPlugin,
-    MotorControllerSweepPlugin,
     StateSweepPlugin,
     SweepTimePlugin,
     TemperatureControllerSweepPlugin,
@@ -98,7 +95,6 @@ __all__ = [
     "IfCommand",
     "MonitorPlugin",
     "MagneticFieldMonitorPlugin",
-    "MotorAngleMonitorPlugin",
     "PlotTraceCommand",
     "SaveCommand",
     "RunParallelPlugin",
@@ -108,11 +104,9 @@ __all__ = [
     "StatePlugin",
     "StateScanPlugin",
     "MagnetControllerScanPlugin",
-    "MotorControllerScanPlugin",
     "TemperatureControllerScanPlugin",
     "StateSweepPlugin",
     "MagnetControllerSweepPlugin",
-    "MotorControllerSweepPlugin",
     "SweepTimePlugin",
     "TemperatureControllerSweepPlugin",
     "TemperatureMonitorPlugin",
@@ -129,7 +123,18 @@ _XRAY_EXPORTS = {
 }
 
 
+_MOTOR_EXPORTS = {
+    "MotorAngleMonitorPlugin": "plugins.monitor",
+    "MotorControllerScanPlugin": "plugins.scan",
+    "MotorControllerSweepPlugin": "plugins.sweep",
+}
+
+
 def __getattr__(name: str):
+    if name in _MOTOR_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import motor_compat_attr
+
+        return motor_compat_attr(_MOTOR_EXPORTS[name], name)
     if name in _XRAY_EXPORTS:
         from stoner_measurement.core.externalised_controllers import xray_compat_attr
 

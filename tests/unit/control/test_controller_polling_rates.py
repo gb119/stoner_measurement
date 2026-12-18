@@ -10,10 +10,8 @@ import pytest
 
 from stoner_measurement.core.controller_polling import ControllerTimer
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
-from stoner_measurement.motor_control.engine import MotorControllerEngine
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.ui.magnet_panel import MagnetControlPanel
-from stoner_measurement.ui.motor_panel import MotorControlPanel
 from stoner_measurement.ui.temperature_panel import TemperatureControlPanel
 
 
@@ -21,7 +19,6 @@ from stoner_measurement.ui.temperature_panel import TemperatureControlPanel
     "engine_type",
     [
         MagnetControllerEngine,
-        MotorControllerEngine,
         TemperatureControllerEngine,
     ],
 )
@@ -45,7 +42,7 @@ def test_engine_polling_rate_api_clamps_converts_and_disables(engine_type, qapp)
 
 @pytest.mark.parametrize(
     "engine_type",
-    [MagnetControllerEngine, MotorControllerEngine, TemperatureControllerEngine],
+    [MagnetControllerEngine, TemperatureControllerEngine],
 )
 def test_engine_state_cache_records_monotonic_age(engine_type, qapp):
     engine = engine_type()
@@ -61,7 +58,6 @@ def test_engine_state_cache_records_monotonic_age(engine_type, qapp):
     "panel_type",
     [
         MagnetControlPanel,
-        MotorControlPanel,
         TemperatureControlPanel,
     ],
 )
@@ -92,41 +88,7 @@ def test_worker_timer_requests_run_and_latest_stop_wins(qapp, qtbot):
     timer.stop()
 
 
-def test_slow_controller_poll_does_not_block_gui_or_queue_reads(qapp, qtbot, monkeypatch):
-    engine = MotorControllerEngine()
-    entered = threading.Event()
-    release = threading.Event()
-    finished = threading.Event()
-    calls = []
-
-    def read():
-        calls.append(True)
-        entered.set()
-        release.wait(2)
-        finished.set()
-
-    monkeypatch.setattr(engine, "read_controller_state", read)
-    try:
-        engine._poll()  # noqa: SLF001
-        assert entered.wait(1)
-        heartbeat = []
-        timer = ControllerTimer()
-        timer.timeout.connect(lambda: heartbeat.append(True))
-        timer.start(10)
-        for _ in range(20):
-            engine._poll()  # noqa: SLF001
-        qtbot.waitUntil(lambda: bool(heartbeat), timeout=500)
-        assert len(calls) == 1
-        timer.stop()
-    finally:
-        release.set()
-        assert finished.wait(1)
-        engine.shutdown()
-
-
-
-
-@pytest.mark.parametrize("engine_type", [MotorControllerEngine, MagnetControllerEngine])
+@pytest.mark.parametrize("engine_type", [MagnetControllerEngine])
 def test_failed_poll_invalidates_previous_completion(engine_type, qapp, monkeypatch):
     engine = engine_type()
     engine._latest_state = replace(  # noqa: SLF001
@@ -146,21 +108,6 @@ def test_failed_poll_invalidates_previous_completion(engine_type, qapp, monkeypa
         assert engine.state_cache_age_seconds == float("inf")
     finally:
         engine._driver = None  # noqa: SLF001
-        engine.shutdown()
-
-
-def test_first_singleton_created_by_worker_moves_to_gui_owner(qapp, monkeypatch):
-    monkeypatch.setattr(MotorControllerEngine, "_singleton", None)
-    engines = []
-    worker = threading.Thread(target=lambda: engines.append(MotorControllerEngine.instance()))
-    worker.start()
-    worker.join(2)
-    assert not worker.is_alive()
-    engine = engines[0]
-    try:
-        assert engine.thread() == qapp.thread()
-        assert engine._timer.thread() == qapp.thread()  # noqa: SLF001
-    finally:
         engine.shutdown()
 
 

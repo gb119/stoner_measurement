@@ -21,10 +21,10 @@ def test_builtin_command_exports_resolve_without_pressure():
         assert getattr(command, name) is not None
 
 
-@pytest.mark.parametrize("feature", ["xray", "pressure"])
+@pytest.mark.parametrize(("feature", "provider"), [("xray", "xray"), ("pressure", "pressure"), ("motor_position", "motor")])
 @pytest.mark.parametrize("enabled", [True, False])
-def test_explicit_profile_overrides_the_legacy_feature(feature, enabled):
-    provider_id = f"stoner_measurement.{feature}"
+def test_explicit_profile_overrides_the_legacy_feature(feature, provider, enabled):
+    provider_id = f"stoner_measurement.{provider}"
     provider = ControllerProvider(provider_id, feature, lambda _settings: None)
     registry = ControllerRegistry((provider,))
     config = {
@@ -59,21 +59,27 @@ def test_explicit_profile_overrides_the_legacy_feature(feature, enabled):
         "daq_magnet", "daq_set_field", "plugins.daq_magnet",
         "plugins", "DaqSetFieldCommand",
     ),
+    (
+        "motor", "set_position", "plugins.command.set_position",
+        "plugins.set_position", "SetPositionCommand",
+    ),
 ])
 def test_core_only_startup_and_legacy_sequence_installation_hint(
     managed_measurement_app, managed_qt_widget, feature, entry, old_module, new_module, class_name
 ):
     provider_id = f"stoner_measurement.{feature}"
+    instance_id = "motor_position" if feature == "motor" else feature
     package = f"stoner_measurement_{feature}"
     if find_spec(package) is not None:
         pytest.skip("Requires an installation without this extension")
 
     app = managed_measurement_app()
     assert app.controller_registry.provider(provider_id) is None
-    assert feature not in app._provider_controls
+    assert instance_id not in app._provider_controls
     assert app._plugin_manager.get(entry) is None
     dialog = managed_qt_widget(SettingsDialog(parent=app))
-    assert feature not in dialog._provider_checkboxes
+    assert instance_id not in dialog._provider_checkboxes
+    assert instance_id not in dialog._feature_checkboxes
     distribution = f"stoner-measurement-{feature.replace('_', '-')}"
     for module in (
         f"stoner_measurement.{old_module}",
@@ -83,9 +89,9 @@ def test_core_only_startup_and_legacy_sequence_installation_hint(
             BasePlugin.from_json({"class": f"{module}:{class_name}"})
 
     registry = ControllerRegistry()
-    registry.start((ControllerInstance(feature, provider_id),))
+    registry.start((ControllerInstance(instance_id, provider_id),))
     with pytest.raises(ControllerUnavailable, match=f"Install or repair {distribution}"):
-        registry.require(feature, object)
+        registry.require(instance_id, object)
 
 
 if __name__ == "__main__":

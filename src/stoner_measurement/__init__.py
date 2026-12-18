@@ -13,14 +13,6 @@ from stoner_measurement.magnet_control import (
     MagnetReading,
     MagnetStabilityConfig,
 )
-from stoner_measurement.motor_control import (
-    MotorControllerEngine,
-    MotorEngineState,
-    MotorEngineStatus,
-    MotorPublisher,
-    MotorReading,
-    MotorStabilityConfig,
-)
 from stoner_measurement.temperature_control import (
     EngineStatus,
     LoopSettings,
@@ -48,12 +40,6 @@ __all__ = [
     "MagnetPublisher",
     "MagnetReading",
     "MagnetStabilityConfig",
-    "MotorControllerEngine",
-    "MotorEngineState",
-    "MotorEngineStatus",
-    "MotorPublisher",
-    "MotorReading",
-    "MotorStabilityConfig",
     "StabilityConfig",
     "TemperatureChannelReading",
     "TemperatureControllerEngine",
@@ -73,7 +59,21 @@ _PRESSURE_EXPORTS = {
 }
 
 
+_MOTOR_EXPORTS = {
+    "MotorControllerEngine": "controller",
+    "MotorEngineState": "controller",
+    "MotorEngineStatus": "controller",
+    "MotorPublisher": "controller",
+    "MotorReading": "controller",
+    "MotorStabilityConfig": "controller",
+}
+
+
 def __getattr__(name: str):
+    if name in _MOTOR_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import motor_compat_attr
+
+        return motor_compat_attr(_MOTOR_EXPORTS[name], name)
     if name in _PRESSURE_EXPORTS:
         from stoner_measurement.core.externalised_controllers import extension_compat_attr
 

@@ -13,22 +13,14 @@ from stoner_measurement.builtin_controllers import (
     MAGNET_INSTANCE_ID,
     TEMPERATURE_INSTANCE_ID,
 )
-from stoner_measurement.instruments.simulated import SimulatedMotorController
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
-from stoner_measurement.motor_control.engine import MotorControllerEngine
-from stoner_measurement.motor_control.provider import MOTOR_INSTANCE_ID
-from stoner_measurement.motor_control.types import MotorEngineStatus
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.command.make_safe import MakeSafeCommand
-from stoner_measurement.plugins.command.set_position import SetPositionCommand
 from stoner_measurement.plugins.monitor.magnet_controller import MagneticFieldMonitorPlugin
-from stoner_measurement.plugins.monitor.motor_controller import MotorAngleMonitorPlugin
 from stoner_measurement.plugins.monitor.temperature_controller import TemperatureMonitorPlugin
-from stoner_measurement.plugins.state_scan.motor_controller import MotorControllerScanPlugin
 from stoner_measurement.plugins.state_scan.temperature_controller import (
     TemperatureControllerScanPlugin,
 )
-from stoner_measurement.plugins.state_sweep.motor_controller import MotorControllerSweepPlugin
 from stoner_measurement.temperature_control.engine import TemperatureControllerEngine
 from stoner_measurement.ui.settings_dialog import SettingsDialog
 
@@ -61,31 +53,6 @@ def fake_extension(monkeypatch):
     import fake_controller
 
     return fake_controller
-
-
-def test_motor_commands_scan_sweep_and_monitor_share_the_panel_service(managed_measurement_app):
-    app = managed_measurement_app()
-    motor = app._engine.require_controller(MOTOR_INSTANCE_ID, MotorControllerEngine)
-    motor.set_polling_rate(0)
-    motor.connect_instrument(SimulatedMotorController())
-
-    assert app._motor_panel._engine is motor
-    assert MotorControllerEngine.instance() is motor
-    for plugin in (
-        MotorControllerScanPlugin(),
-        MotorControllerSweepPlugin(),
-        MotorAngleMonitorPlugin(),
-    ):
-        plugin.sequence_engine = app._engine
-        assert plugin._engine() is motor
-    command = SetPositionCommand()
-    command.sequence_engine = app._engine
-    assert command._ensure_engine() is motor
-
-    app._act_stop_motor_engine.trigger()
-    assert motor.status is MotorEngineStatus.STOPPED
-    assert MotorControllerEngine.instance() is motor
-    assert app._engine.require_controller(MOTOR_INSTANCE_ID, MotorControllerEngine) is motor
 
 
 def test_existing_controllers_share_the_registered_service_and_stop_in_place(

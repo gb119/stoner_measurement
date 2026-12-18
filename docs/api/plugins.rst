@@ -70,7 +70,6 @@ State plugins
    :nosignatures:
 
    stoner_measurement.plugins.state._magnet_controller_plugin.MagnetControllerPluginMixin
-   stoner_measurement.plugins.state._motor_controller_plugin.MotorControllerPluginMixin
    stoner_measurement.plugins.state._temperature_controller_plugin.TemperatureControllerPluginMixin
    stoner_measurement.plugins.state.base.StatePlugin
    stoner_measurement.plugins.state.output_selection.OutputSelectionTable
@@ -95,7 +94,6 @@ State scan plugins
    stoner_measurement.plugins.state_scan.keithley_2400.TerminalMode
    stoner_measurement.plugins.state_scan.keithley_2400.TriggerRouting
    stoner_measurement.plugins.state_scan.magnet_controller.MagnetControllerScanPlugin
-   stoner_measurement.plugins.state_scan.motor_controller.MotorControllerScanPlugin
    stoner_measurement.plugins.state_scan.network_analyser.NetworkAnalyserPointScanPlugin
    stoner_measurement.plugins.state_scan.temperature_controller.TemperatureControllerScanPlugin
 
@@ -108,7 +106,6 @@ State sweep plugins
 
    stoner_measurement.plugins.state_sweep.base.StateSweepPlugin
    stoner_measurement.plugins.state_sweep.magnet_controller.MagnetControllerSweepPlugin
-   stoner_measurement.plugins.state_sweep.motor_controller.MotorControllerSweepPlugin
    stoner_measurement.plugins.state_sweep.sweep_time.SweepTimePlugin
    stoner_measurement.plugins.state_sweep.temperature_controller.TemperatureControllerSweepPlugin
 
@@ -121,7 +118,6 @@ Monitor plugins
 
    stoner_measurement.plugins.monitor.base.MonitorPlugin
    stoner_measurement.plugins.monitor.magnet_controller.MagneticFieldMonitorPlugin
-   stoner_measurement.plugins.monitor.motor_controller.MotorAngleMonitorPlugin
    stoner_measurement.plugins.monitor.temperature_controller.TemperatureMonitorPlugin
 
 Sequence plugins
@@ -206,7 +202,6 @@ Command plugins
    stoner_measurement.plugins.command.save.TdiSaveWriter
    stoner_measurement.plugins.command.set_engine_state.SetEngineStateCommand
    stoner_measurement.plugins.command.set_field.SetFieldCommand
-   stoner_measurement.plugins.command.set_position.SetPositionCommand
    stoner_measurement.plugins.command.set_temperature.SetTemperatureCommand
    stoner_measurement.plugins.command.status.StatusCommand
    stoner_measurement.plugins.command.wait.WaitCommand

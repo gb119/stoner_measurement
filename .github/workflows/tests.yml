@@ -129,7 +129,7 @@ jobs:
           for module in (stoner_measurement, fake_controller):
               if not Path(module.__file__).resolve().is_relative_to(target):
                   raise RuntimeError(f"Expected a wheel install for {module.__name__}.")
-          extensions = ("xray", "pressure", "daq_magnet")
+          extensions = ("xray", "pressure", "daq_magnet", "motor")
           if any(find_spec(f"stoner_measurement_{name}") is not None for name in extensions):
               raise RuntimeError("The core-only check unexpectedly has an optional controller installed.")
           entries = importlib.metadata.entry_points(group="stoner_measurement.controller_providers")

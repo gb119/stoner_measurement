@@ -2419,3 +2419,13 @@ enough evidence to remove distinct branch, error-path, or lifecycle contracts.
 
 [ips120-device-clear]: https://www.jlab.org/div_dept/physics_division/dsg/technical_documentation/HDice/Manuals_and_Specifications/Oxford%20IPS120-10.pdf#page=33
 [ips120-x-command]: https://www.jlab.org/div_dept/physics_division/dsg/technical_documentation/HDice/Manuals_and_Specifications/Oxford%20IPS120-10.pdf#page=39
+
+## 2026-12-18 Motor controller extension
+
+- Moved the motor engine, Kinesis connection, panel and monitor suites to the
+  extensions repository. Motor-specific cases in shared suites now run beside
+  the extension, while the other controller cases still run in core.
+- The extension integration tests exercise the installed provider, legacy
+  sequence paths, the toolbar, Make Safe and profile selection.
+- The 112 motor tests passed against the installed wheels with Python 3.14 and
+  offscreen PyQt5.

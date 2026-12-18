@@ -8,22 +8,19 @@ from stoner_measurement.core.controller_polling import raise_for_controller_fail
 from stoner_measurement.magnet_control.engine import MagnetControllerEngine
 from stoner_measurement.plugins.command import (
     SetFieldCommand,
-    SetPositionCommand,
     SetTemperatureCommand,
 )
 from stoner_measurement.plugins.state_scan import (
     MagnetControllerScanPlugin,
-    MotorControllerScanPlugin,
     TemperatureControllerScanPlugin,
 )
 from stoner_measurement.plugins.state_sweep import (
     MagnetControllerSweepPlugin,
-    MotorControllerSweepPlugin,
     TemperatureControllerSweepPlugin,
 )
 
 
-@pytest.mark.parametrize("command_class", [SetFieldCommand, SetPositionCommand, SetTemperatureCommand])
+@pytest.mark.parametrize("command_class", [SetFieldCommand, SetTemperatureCommand])
 @pytest.mark.parametrize("status", ["error", "disconnected", "stopped"])
 @pytest.mark.parametrize("during_wait", [False, True])
 def test_commands_abort_failed_snapshot(command_class, status, during_wait, monkeypatch, qapp):
@@ -46,8 +43,7 @@ def test_commands_abort_failed_snapshot(command_class, status, during_wait, monk
 
 
 @pytest.mark.parametrize("plugin_class", [TemperatureControllerScanPlugin, MagnetControllerScanPlugin,
-                                         MotorControllerScanPlugin, TemperatureControllerSweepPlugin,
-                                         MagnetControllerSweepPlugin, MotorControllerSweepPlugin])
+                                         TemperatureControllerSweepPlugin, MagnetControllerSweepPlugin])
 def test_scans_and_sweeps_abort_before_accepting_target(plugin_class, monkeypatch, qapp):
     controller = SimpleNamespace(
         connected_driver=None, get_limits=lambda: None,
@@ -58,7 +54,7 @@ def test_scans_and_sweeps_abort_before_accepting_target(plugin_class, monkeypatc
     monkeypatch.setattr(plugin, "set_state", lambda value: None)
     monkeypatch.setattr(plugin, "is_at_target", lambda: True)
     with pytest.raises(RuntimeError, match="is error"):
-        if isinstance(plugin, (TemperatureControllerScanPlugin, MagnetControllerScanPlugin, MotorControllerScanPlugin)):
+        if isinstance(plugin, (TemperatureControllerScanPlugin, MagnetControllerScanPlugin)):
             plugin.ramp_to(1)
         else:
             next(plugin)
