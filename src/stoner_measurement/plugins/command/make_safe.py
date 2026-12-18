@@ -249,22 +249,7 @@ class MakeSafeCommand(CommandPlugin):
             elif registry is None and _standalone_motor_enabled(config):
                 engine = extension_compat_attr("stoner_measurement_motor.controller", "MotorControllerEngine")
                 engine.instance().make_safe()
-        for instance_id, (_, module, engine_name) in _REMINDER_OPTIONS.items():
-            if not getattr(self, instance_id) or not _reminder_enabled(config, instance_id):
-                continue
-            if registry is None:
-                extension_compat_attr(module, engine_name).instance().make_safe()
-            else:
-                provider_id, _ = EXTERNALISED_CONTROLLERS[instance_id]
-                if registry.provider(provider_id) is None:
-                    raise ControllerUnavailable(missing_provider_message(provider_id))
-                if not any(
-                    instance.instance_id == instance_id and _is_legacy_reminder_instance(instance)
-                    for instance in registry.instances
-                ):
-                    raise ControllerUnavailable(f"No {provider_id} controller is configured as {instance_id!r}.")
-                registry.make_safe(instance_id)
-                dispatched.add(instance_id)
+        dispatched.update(self._make_safe_reminders(config, registry))
         if self.controller_ids and registry is None:
             raise RuntimeError("No controller registry for the selected Make Safe instances.")
         if registry is not None:
@@ -278,6 +263,26 @@ class MakeSafeCommand(CommandPlugin):
                     failures.append(exc)
             if failures:
                 raise ExceptionGroup("One or more controllers could not make safe", failures)
+
+    def _make_safe_reminders(self, config: dict, registry) -> set[str]:
+        dispatched = set()
+        for instance_id, (_, module, engine_name) in _REMINDER_OPTIONS.items():
+            if not getattr(self, instance_id) or not _reminder_enabled(config, instance_id):
+                continue
+            if registry is None:
+                extension_compat_attr(module, engine_name).instance().make_safe()
+                continue
+            provider_id, _ = EXTERNALISED_CONTROLLERS[instance_id]
+            if registry.provider(provider_id) is None:
+                raise ControllerUnavailable(missing_provider_message(provider_id))
+            if not any(
+                instance.instance_id == instance_id and _is_legacy_reminder_instance(instance)
+                for instance in registry.instances
+            ):
+                raise ControllerUnavailable(f"No {provider_id} controller is configured as {instance_id!r}.")
+            registry.make_safe(instance_id)
+            dispatched.add(instance_id)
+        return dispatched
 
     def generate_finally_code(self, indent: int) -> list[str]:
         if not self.always_make_safe:
