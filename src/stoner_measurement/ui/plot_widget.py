@@ -861,8 +861,6 @@ class PlotWidget(QWidget):
         # Colour cycle for auto-assignment
         self._colour_cycle = cycle(_TRACE_COLOURS)
 
-        # ViewBox registry: axis_name → ViewBox for backwards compatibility.
-        self._view_boxes: dict[str, pg.ViewBox] = {}
         # Pair registry: (x_axis, y_axis) → ViewBox.
         self._pair_view_boxes: dict[tuple[str, str], pg.ViewBox] = {}
         # AxisItem registry: axis_name → AxisItem
@@ -1019,8 +1017,6 @@ class PlotWidget(QWidget):
         # of view until a named axis replaces them.
         plot_item.hideAxis("top")
         plot_item.hideAxis("right")
-        self._view_boxes["left"] = plot_item.vb
-        self._view_boxes["bottom"] = plot_item.vb
         self._pair_view_boxes[("bottom", "left")] = plot_item.vb
         self._axis_items["left"] = plot_item.getAxis("left")
         self._axis_items["bottom"] = plot_item.getAxis("bottom")
@@ -1173,7 +1169,10 @@ class PlotWidget(QWidget):
             index = 0 if self._axis_orientations[name] == "x" else 1
             if not item.mouse_active or (axis is not None and axis != index):
                 continue
-            view_box = self._view_boxes[name]
+            # The linked view supplies the displayed ticks. An empty companion
+            # view can have an unrelated range even though it shares this axis.
+            view_box = item.linkedView()
+            view_box.updateMatrix()
             previous = view_box.state["mouseEnabled"][:]
             try:
                 view_box.setMouseEnabled(x=index == 0, y=index == 1)
@@ -1284,12 +1283,7 @@ class PlotWidget(QWidget):
     def _axis_value_at_scene_position(self, axis_name: str, scene_pos: QPointF) -> float:
         """Map one scene coordinate into the raw units of *axis_name*."""
         orientation = self._axis_orientations[axis_name]
-        index = 0 if orientation == "x" else 1
-        pair = next(
-            (axes for axes in self._pair_view_boxes if axes[index] == axis_name),
-            ("bottom", "left"),
-        )
-        point = self._pair_view_boxes[pair].mapSceneToView(scene_pos)
+        point = self._axis_items[axis_name].linkedView().mapSceneToView(scene_pos)
         mapped = point.x() if orientation == "x" else point.y()
         return float(self._inverse_axis_values(axis_name, [mapped])[0])
 
@@ -2173,8 +2167,9 @@ class PlotWidget(QWidget):
             view_box.enableAutoRange(enable=False)
 
         for index, name in enumerate((x_axis, y_axis)):
-            if name in self._view_boxes:
-                limits = self._view_boxes[name].viewRange()[index]
+            linked_view = self._axis_items[name].linkedView()
+            if linked_view is not None:
+                limits = linked_view.viewRange()[index]
                 view_box.setRange(
                     **{"xRange" if index == 0 else "yRange": limits},
                     padding=0,
@@ -2182,10 +2177,11 @@ class PlotWidget(QWidget):
                 )
         self._pair_view_boxes[(x_axis, y_axis)] = view_box
         self._sync_view_box_geometry()
-        if x_axis != "bottom":
-            self._axis_items[x_axis].linkToView(view_box)
-        if y_axis != "left":
-            self._axis_items[y_axis].linkToView(view_box)
+        for name in (x_axis, y_axis):
+            if name not in {"bottom", "left"}:
+                axis_item = self._axis_items[name]
+                axis_item.linkToView(view_box)
+                axis_item.linkedViewChanged(view_box)
         view_box.setLogMode("x", self._axis_scale.get(x_axis) == "log")
         view_box.setLogMode("y", self._axis_scale.get(y_axis) == "log")
         return view_box
@@ -2906,23 +2902,8 @@ class PlotWidget(QWidget):
         """Return the currently visible range for an axis."""
         if name not in self._axis_items:
             raise KeyError(f"Unknown axis: {name!r}")
-        orientation = self._axis_orientations[name]
-        if orientation == "x":
-            linked_y = "left"
-            for x_axis, y_axis in self._pair_view_boxes:
-                if x_axis == name:
-                    linked_y = y_axis
-                    break
-            view_box = self._pair_view_boxes.get((name, linked_y), self._plot_item.vb)
-            minimum, maximum = view_box.viewRange()[0]
-        else:
-            linked_x = "bottom"
-            for x_axis, y_axis in self._pair_view_boxes:
-                if y_axis == name:
-                    linked_x = x_axis
-                    break
-            view_box = self._pair_view_boxes.get((linked_x, name), self._plot_item.vb)
-            minimum, maximum = view_box.viewRange()[1]
+        index = 0 if self._axis_orientations[name] == "x" else 1
+        minimum, maximum = self._axis_items[name].linkedView().viewRange()[index]
         raw = self._inverse_axis_values(name, [minimum, maximum])
         return float(raw[0]), float(raw[1])
 
@@ -3086,9 +3067,13 @@ class PlotWidget(QWidget):
         for view_box in targets:
             if min_auto and max_auto:
                 view_box.enableAutoRange(axis=axis_constant, enable=True)
+            elif not (min_auto or max_auto):
+                mapped_range = self._mapped_axis_values(name, [minimum, maximum])
+                view_box.setRange(**{f"{orientation}Range": tuple(mapped_range)}, padding=0.0)
             else:
                 view_box.enableAutoRange(axis=axis_constant, enable=True)
-                view_box.autoRange()
+                # Respect fixed bounds on the other axis of this view.
+                view_box.updateAutoRange()
                 mapped_autorange_minimum, mapped_autorange_maximum = (
                     view_box.viewRange()[0] if orientation == "x" else view_box.viewRange()[1]
                 )
@@ -3180,16 +3165,26 @@ class PlotWidget(QWidget):
                 continue
             if name not in key:
                 continue
+            other_name = key[1] if key[0] == name else key[0]
+            other_axis = self._axis_items[other_name]
+            self._pair_view_boxes.pop(key)
+            if other_axis.linkedView() is view_box:
+                replacement = next(
+                    candidate
+                    for pair, candidate in reversed(self._pair_view_boxes.items())
+                    if other_name in pair
+                )
+                other_axis.linkToView(replacement)
+                other_axis.linkedViewChanged(replacement)
             self._plot_item.scene().removeItem(view_box)
-            self._pair_view_boxes.pop(key, None)
 
         axis_item = self._axis_items.pop(name)
+        axis_item.unlinkFromView()
         self._plot_item.layout.removeItem(axis_item)
         axis_item.hide()
         self._axis_visible.pop(name, None)
         self._unregister_axis_side(name, orientation)
         self._axis_orientations.pop(name, None)
-        self._view_boxes.pop(name, None)
         self._axis_log_scale.pop(name, None)
         self._axis_scale.pop(name, None)
         self._axis_scale_parameter.pop(name, None)
@@ -3248,7 +3243,7 @@ class PlotWidget(QWidget):
         self._axis_auto_range[name] = (True, True)
         self._axis_manual_range[name] = self._axis_range("left")
         self._axis_grid[name] = False
-        self._view_boxes[name] = self._create_pair_view_box("bottom", name)
+        self._create_pair_view_box("bottom", name)
         self._layout_additional_axes()
         self._reapply_manual_axis_ranges()
         self._update_grid_state()
@@ -3339,7 +3334,7 @@ class PlotWidget(QWidget):
         self._axis_auto_range[name] = (True, True)
         self._axis_manual_range[name] = self._axis_range("bottom")
         self._axis_grid[name] = False
-        self._view_boxes[name] = self._create_pair_view_box(name, "left")
+        self._create_pair_view_box(name, "left")
         self._layout_additional_axes()
         self._reapply_manual_axis_ranges()
         self._update_grid_state()

@@ -43,9 +43,10 @@ def wheel(plot):
     QApplication.processEvents()
 
 
-def drag(plot, qtbot, button):
+def drag(plot, qtbot, button, *, axis_name=None, check_frame=None):
     viewport = plot.pg_widget.viewport()
-    start = plot.pg_widget.mapFromScene(plot._plot_item.vb.sceneBoundingRect().center())
+    item = plot._axis_items[axis_name] if axis_name else plot._plot_item.vb
+    start = plot.pg_widget.mapFromScene(item.mapToScene(item.rect().center()))
     qtbot.mousePress(viewport, button, pos=start)
     for offset in (QPoint(20, 15), QPoint(60, 40)):
         pos = start + offset
@@ -58,6 +59,9 @@ def drag(plot, qtbot, button):
             Qt.KeyboardModifier.NoModifier,
         )
         QApplication.sendEvent(viewport, event)
+        if check_frame is not None:
+            QApplication.processEvents()
+            check_frame()
     qtbot.mouseRelease(viewport, button, pos=start + QPoint(60, 40))
     QApplication.processEvents()
 
@@ -152,6 +156,32 @@ def test_mixed_trace_pair_tracks_selected_ranges_once(plot):
     view = plot._pair_view_boxes[("frequency", "temperature")]
     assert view.viewRange()[0] == pytest.approx(plot._axis_range("frequency"))
     assert view.viewRange()[1] == pytest.approx(plot._axis_range("temperature"))
+
+
+@pytest.mark.parametrize("button", [Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton])
+@pytest.mark.parametrize("axis_name", [None, "frequency", "temperature"])
+def test_drag_keeps_autoranged_secondary_trace_in_view(plot, qtbot, button, axis_name):
+    plot.set_trace("mixed", [1200, 1500, 1800], [2700, 3000, 3300])
+    plot.assign_trace_axes("mixed", x_axis="frequency", y_axis="temperature")
+    for name in plot.axis_names:
+        plot.set_axis_mouse_active(name, name in {"frequency", "temperature"})
+    plot.reset_all_view_ranges()
+    QApplication.processEvents()
+
+    view = plot._pair_view_boxes[("frequency", "temperature")]
+    original = view.viewRange()
+    selected = {None: (0, 1), "frequency": (0,), "temperature": (1,)}[axis_name]
+
+    def check_frame():
+        for index, (limits, sample) in enumerate(zip(view.viewRange(), (1500, 3000))):
+            assert limits[0] < sample < limits[1]
+            if index in selected:
+                assert limits != pytest.approx(original[index])
+            else:
+                assert limits == pytest.approx(original[index])
+
+    drag(plot, qtbot, button, axis_name=axis_name, check_frame=check_frame)
+    check_frame()
 
 
 if __name__ == "__main__":

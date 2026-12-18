@@ -26,6 +26,8 @@ def test_removing_one_axis_reassigns_traces_and_removes_anchored_markers(managed
     assert "temperature" not in widget._axis_items
     assert widget._data_markers == []
     np.testing.assert_array_equal(widget.y_data("signal"), [2])
+    widget.set_axis_range("field", 0, 2)
+    assert widget._axis_items["field"].range == [0, 2]
     assert not {"bottom", "left"} & {action.text() for action in menu.actions()}
     next(
         action
