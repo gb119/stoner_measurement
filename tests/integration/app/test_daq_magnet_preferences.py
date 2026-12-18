@@ -28,7 +28,7 @@ def test_bundled_feature_enables_simulator_and_launcher_controls(
     )
     monkeypatch.setattr(
         "stoner_measurement.ui.settings_dialog.save_app_config",
-        lambda settings: config.update(settings),
+        config.update,
     )
     first = managed_measurement_app()
     assert "daq_magnet" not in first._provider_controls
