@@ -87,7 +87,6 @@ __all__ = [
     "RemovePlotMarkersCommand",
     "SaveCommand",
     "SetFieldCommand",
-    "SetFlowCommand",
     "SetPositionCommand",
     "SetTemperatureCommand",
     "StatusCommand",
@@ -105,6 +104,7 @@ _XRAY_EXPORTS = {
 _PRESSURE_EXPORTS = {
     "PressureGaugeChannelCommand": "stoner_measurement_pressure.plugins.gauge_channel",
     "PressureSetFlowCommand": "stoner_measurement_pressure.plugins.set_flow",
+    "SetFlowCommand": "stoner_measurement_pressure.plugins.set_flow",
 }
 
 

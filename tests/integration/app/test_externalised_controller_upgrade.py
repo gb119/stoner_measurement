@@ -11,8 +11,14 @@ from stoner_measurement.core.controller_providers import (
     ControllerRegistry,
     ControllerUnavailable,
 )
+from stoner_measurement.plugins import command
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.ui.settings_dialog import SettingsDialog
+
+
+def test_builtin_command_exports_resolve_without_pressure():
+    for name in command.__all__:
+        assert getattr(command, name) is not None
 
 
 @pytest.mark.parametrize("feature", ["xray", "pressure"])
@@ -44,6 +50,10 @@ def test_explicit_profile_overrides_the_legacy_feature(feature, enabled):
     (
         "pressure", "pressure_monitor", "plugins.monitor.pressure_controller",
         "plugins.monitor", "PressureMonitorPlugin",
+    ),
+    (
+        "pressure", "pressure_set_flow", "plugins.command",
+        "plugins.set_flow", "SetFlowCommand",
     ),
     (
         "daq_magnet", "daq_set_field", "plugins.daq_magnet",

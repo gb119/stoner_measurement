@@ -89,7 +89,7 @@ def test_controller_scan_adds_transition_estimate_to_stability_timeout(qapp, mon
     controller = SimpleNamespace(estimate_transition_seconds=estimate)
     monkeypatch.setattr(plugin, "_engine", lambda: controller)
     monkeypatch.setattr(scan_class, "limits", property(lambda _: (-100.0, 100.0)))
-    monkeypatch.setattr(plugin, "set_state", lambda value: events.append(value))
+    monkeypatch.setattr(plugin, "set_state", events.append)
     monkeypatch.setattr(plugin, "is_at_target", lambda: False)
     monkeypatch.setattr(plugin, "get_state", lambda: 2.0)
     times = iter((0.0, 0.0, 7.0, 7.0, 12.0))
