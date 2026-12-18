@@ -32,7 +32,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Create CI environment file
         shell: pwsh
@@ -43,7 +43,7 @@ jobs:
             Set-Content ci-environment.yml
 
       - name: Set up Miniconda
-        uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167
+        uses: conda-incubator/setup-miniconda@be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb # v4.1.0
         with:
           auto-update-conda: true
           activate-environment: stoner_measurement
@@ -145,7 +145,7 @@ jobs:
           PY
 
       - name: Upload coverage data
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         if: success()
         with:
           name: coverage-data-${{ matrix.qt-backend }}-${{ matrix.python-version }}
@@ -161,10 +161,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -173,25 +173,25 @@ jobs:
           python -m pip install coverage
 
       - name: Download PyQt5 Python 3.12 coverage
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: coverage-data-pyqt5-3.12
           path: coverage-pyqt5-312
 
       - name: Download PyQt5 Python 3.14 coverage
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: coverage-data-pyqt5-3.14
           path: coverage-pyqt5-314
 
       - name: Download PyQt6 Python 3.12 coverage
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: coverage-data-pyqt6-3.12
           path: coverage-pyqt6-312
 
       - name: Download PyQt6 Python 3.14 coverage
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: coverage-data-pyqt6-3.14
           path: coverage-pyqt6-314
@@ -212,7 +212,7 @@ jobs:
           coverage report
 
       - name: Upload merged coverage report
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: coverage-report-combined
           path: coverage.xml
