@@ -49,6 +49,27 @@ Editable installs expose source edits, but an already running process retains
 its imported classes. Discovery failures are logged and isolated from other
 entry points.
 
+Offline extension guides
+------------------------
+
+To list a guide under **Help > Extension Guides**, install it alongside your
+extension and register it in ``pyproject.toml``.
+
+.. code-block:: toml
+
+   [project.entry-points."stoner_measurement.user_guides"]
+   "my_lab.microscope" = "my_measurement_extras:GUIDE_TITLE"
+
+Use a stable, namespaced entry-point name. The value points to a non-empty
+string, such as ``GUIDE_TITLE = "Microscope Control"``, in a lightweight
+package. Bundle a self-contained UTF-8 ``guide.html`` in that same package.
+Embed any styles and images the guide needs offline. Stoner Measurement
+caches the file locally and opens it in the default browser.
+
+Guide discovery imports that package to read the title. Keep its imports
+independent of controller and driver setup. The menu includes the guide
+regardless of whether the user has configured or enabled the controller.
+
 .. _controller-provider-api:
 
 Controller providers
@@ -78,10 +99,21 @@ Features**. A step can declare ``required_controller_providers`` as a set of
 provider IDs to show it in the launcher catalogue only when those providers
 have enabled profile instances.
 
+A provider can offer an opt-in controller and a **Configure…** button by
+setting ``configuration`` to a
+:class:`~stoner_measurement.core.controller_providers.ControllerConfiguration`.
+Specify the default ``instance_id`` and ``default_settings``. Its editor
+``edit(label, settings, parent)`` runs on the GUI thread and returns the new
+label and settings, or ``None`` when cancelled. An optional
+``enablement(settings)`` callback returns whether the instance can be enabled
+and its checkbox tooltip. Preferences saves the instance when the user
+configures or enables it. Restart Stoner to apply the profile.
+
 The built-in controller instance IDs are ``temperature``, ``magnetic_field``,
 and ``motor_position``. Temperature keeps both sessions under one instance.
-The optional :doc:`pressure_controllers` and :doc:`xray_diffractometer` use
-the established instance IDs ``pressure`` and ``xray``.
+The optional :doc:`pressure_controllers`, :doc:`xray_diffractometer` and
+:doc:`daq_magnet` use the established instance IDs ``pressure``, ``xray`` and
+``daq_magnet``.
 
 .. code-block:: yaml
 

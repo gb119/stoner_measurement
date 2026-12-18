@@ -1,5 +1,14 @@
 # Testing Restructure Plan
 
+## 2026-12-18 DAQ magnet extension
+
+- Moved DAQ magnet backend, calibration, Preferences and sequence tests to the
+  [DAQ magnet project](https://github.com/gb119/stoner_measurement_extensions/tree/main/daq_magnet).
+  The simulator still exercises scan, sweep, capture timing and incremental save through generated
+  scripts. The core suite checks startup and legacy sequence loading with the extension absent.
+- All 16 tests passed against the installed DAQ magnet wheel on both PyQt5 and PyQt6. The
+  Preferences checks also passed with the pressure and X-ray wheels present in the same install.
+
 ## 2026-12-17 Pressure and mass-flow extension
 
 - Moved the pressure-only driver, protocol, contract, service, panel and plugin tests into the

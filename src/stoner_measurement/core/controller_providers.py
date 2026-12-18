@@ -52,6 +52,16 @@ class ControllerStatus:
 
 
 @dataclass(frozen=True)
+class ControllerConfiguration:
+    """Advertise an opt-in instance and its editor in Preferences."""
+
+    instance_id: str
+    default_settings: Mapping[str, Any]
+    edit: Callable[[str, Mapping[str, Any], QWidget], tuple[str, Mapping[str, Any]] | None]
+    enablement: Callable[[Mapping[str, Any]], tuple[bool, str]] | None = None
+
+
+@dataclass(frozen=True)
 class ControllerProvider:
     """Versioned descriptor exported by a controller provider entry point.
 
@@ -82,6 +92,7 @@ class ControllerProvider:
     subscribe_notice: Callable[[Any, Callable[[str], None]], Callable[[], None]] | None = None
     toolbar_icon: Callable[[int], QIcon] | None = None
     background_panel: bool = False
+    configuration: ControllerConfiguration | None = None
 
 
 @dataclass(frozen=True)
@@ -140,6 +151,11 @@ class ControllerRegistry:
         """Return the configured instances, including unavailable instances."""
         return tuple(self._instances.values())
 
+    @property
+    def providers(self) -> tuple[ControllerProvider, ...]:
+        """Return discovered providers, including those without instances."""
+        return tuple(self._providers.values())
+
     def provider(self, provider_id: str) -> ControllerProvider | None:
         """Look up a discovered descriptor without accessing any hardware."""
         return self._providers.get(provider_id)
@@ -196,6 +212,20 @@ class ControllerRegistry:
             raise ValueError(f"Unsupported controller API version {descriptor.api_version!r}.")
         if not callable(descriptor.create_service):
             raise TypeError("A controller provider requires a service factory.")
+        configuration = descriptor.configuration
+        if configuration is not None:
+            if not isinstance(configuration, ControllerConfiguration):
+                raise TypeError("Expected a ControllerConfiguration descriptor.")
+            if not isinstance(configuration.instance_id, str) or not _ID.fullmatch(
+                configuration.instance_id
+            ):
+                raise ValueError("A configurable provider requires a valid default instance ID.")
+            if not isinstance(configuration.default_settings, Mapping):
+                raise TypeError("Default controller settings must be a mapping.")
+            if not callable(configuration.edit) or (
+                configuration.enablement is not None and not callable(configuration.enablement)
+            ):
+                raise TypeError("Controller configuration callbacks must be callable.")
         for attribute in (
             "create_panel",
             "status",

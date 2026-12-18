@@ -35,6 +35,9 @@ class MenuWindow(QMainWindow):
     def _build_file_menu(self, _file_menu):
         """File actions are covered by the application integration tests."""
 
+    def _add_extension_guide_menu(self, _help_menu):
+        """Extension guides are covered by the Help menu integration tests."""
+
     def __getattr__(self, name):
         if name.startswith("_act_"):
             action = QAction(name, self)

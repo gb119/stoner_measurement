@@ -40,6 +40,23 @@ An editable installation is useful when working from a checkout; a distributed
 wheel can instead be installed with ``python -m pip install <wheel-path>`` in
 an environment that already has the chosen Qt binding.
 
+Install the Conda package
+-------------------------
+
+Create a named environment with a build from the Stoner Measurement Conda
+channel. This example selects PyQt5.
+
+.. code-block:: powershell
+
+   conda create -n stoner_measurement -c phygbu -c conda-forge "stoner_measurement=*=pyqt5_*"
+
+Use ``"stoner_measurement=*=pyqt6_*"`` to select PyQt6. On Windows, Conda
+with menuinst 2 creates **Stoner Measurement (stoner_measurement)** in the
+Start menu if shortcuts are enabled. The shortcut runs the copy installed in
+that environment. Conda updates the shortcut on upgrade and removes it when
+you uninstall the package. Launch with
+``conda run -n stoner_measurement stoner-measurement`` if shortcuts are disabled.
+
 Use a supplied Conda environment
 ---------------------------------
 
@@ -64,6 +81,13 @@ or ``conda install --use-local "stoner_measurement=*=pyqt6_*"``.
 The PyQt5 package includes ``pylablib`` for the Thorlabs KDC101/KPRMTE driver.
 Use that package on rigs that require this driver. The PyQt6 package leaves
 ``pylablib`` optional because its Conda package depends on PyQt5.
+
+Windows shortcut for a checkout
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An editable or pip installation does not create a Conda-managed shortcut. For a
+checkout installed into the ``stoner_measurement`` environment, see
+:ref:`checkout-start-menu-shortcut` for the PowerShell installer.
 
 First launch
 -------------

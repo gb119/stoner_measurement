@@ -124,7 +124,7 @@ def set_controller_enabled(
 
 def set_controller_instance(
     config: dict, profile_id: str | None, instance: ControllerInstance
-) -> None:
+) -> str:
     """Save an instance to the active profile, creating a first profile if needed."""
     section = config.get("controller_profiles")
     if not section and profile_id is None:
@@ -133,7 +133,7 @@ def set_controller_instance(
         config["controller_profiles"] = section
     if (
         not isinstance(section, dict) or section.get("version") != 1
-        or section.get("active") != profile_id
+        or not isinstance(profile_id, str) or section.get("active") != profile_id
     ):
         raise ValueError("The active controller profile has changed or is invalid.")
     profiles = section.get("profiles")
@@ -155,6 +155,7 @@ def set_controller_instance(
         "enabled": instance.enabled,
         "settings": dict(instance.settings),
     }
+    return profile_id
 
 
 def configured_controller_instances(

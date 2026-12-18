@@ -8,6 +8,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from os.path import abspath
 from pathlib import Path
 from traceback import format_exception_only
@@ -50,7 +51,6 @@ from stoner_measurement.builtin_controllers import (
 from stoner_measurement.core.controller_providers import ControllerRegistry
 from stoner_measurement.core.plugin_manager import PluginManager
 from stoner_measurement.core.sequence_engine import ScriptFailure, SequenceEngine
-from stoner_measurement.daq_magnet_control.provider import DAQ_MAGNET_PROVIDER
 from stoner_measurement.motor_control.provider import MOTOR_INSTANCE_ID
 from stoner_measurement.qt_compat import pyqtSlot
 from stoner_measurement.resources import (
@@ -86,7 +86,7 @@ from stoner_measurement.ui.theme import (
     theme_name,
 )
 from stoner_measurement.ui.value_watch import ValueWatchWindow
-from stoner_measurement.user_guide import open_user_guide
+from stoner_measurement.user_guide import ExtensionGuide, discover_extension_guides, open_user_guide
 
 logger = logging.getLogger(__name__)
 
@@ -193,7 +193,7 @@ class MeasurementApp(QMainWindow):
 
         # Core objects ---------------------------------------------------------
         self._plugin_manager = PluginManager()
-        self._controllers = ControllerRegistry(bundled=(*BUILTIN_CONTROLLERS.values(), DAQ_MAGNET_PROVIDER))
+        self._controllers = ControllerRegistry(bundled=tuple(BUILTIN_CONTROLLERS.values()))
         self._engine = SequenceEngine(parent=self, controller_registry=self._controllers)
         self._app_config = load_app_config()
         self._controllers.discover()
@@ -899,8 +899,19 @@ class MeasurementApp(QMainWindow):
         # Help menu
         help_menu = menu_bar.addMenu("&Help")
         help_menu.addAction(self._act_user_guide)
+        self._add_extension_guide_menu(help_menu)
         help_menu.addSeparator()
         help_menu.addAction(self._act_about)
+
+    def _add_extension_guide_menu(self, help_menu: QMenu) -> None:
+        """List guides from installed extensions independently of engine settings."""
+        guides = discover_extension_guides()
+        if not guides:
+            return
+        extension_menu = help_menu.addMenu("Extension &Guides")
+        for guide in guides:
+            action = extension_menu.addAction(guide.title)
+            action.triggered.connect(partial(self._on_extension_guide, guide))
 
     # ------------------------------------------------------------------
     # Toolbar
@@ -2146,6 +2157,13 @@ class MeasurementApp(QMainWindow):
             open_user_guide()
         except OSError as exc:
             QMessageBox.warning(self, "User Guide", str(exc))
+
+    def _on_extension_guide(self, guide: ExtensionGuide) -> None:
+        """Open a packaged extension guide in the default browser."""
+        try:
+            guide.open()
+        except OSError as exc:
+            QMessageBox.warning(self, guide.title, str(exc))
 
     def _on_about(self) -> None:
         """Display the About dialogue."""

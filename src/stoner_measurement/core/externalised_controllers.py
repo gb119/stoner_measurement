@@ -6,7 +6,10 @@ EXTERNALISED_CONTROLLERS = {
     "pressure": ("stoner_measurement.pressure", "stoner-measurement-pressure"),
     "xray": ("stoner_measurement.xray", "stoner-measurement-xray"),
 }
-EXTENSION_DISTRIBUTIONS = dict(EXTERNALISED_CONTROLLERS.values())
+EXTENSION_DISTRIBUTIONS = {
+    **dict(EXTERNALISED_CONTROLLERS.values()),
+    "stoner_measurement.daq_magnet": "stoner-measurement-daq-magnet",
+}
 _EXTENSION_MODULES = {
     name.replace("-", "_"): name for name in EXTENSION_DISTRIBUTIONS.values()
 }
@@ -44,3 +47,8 @@ def extension_compat_attr(module: str, name: str):
 def xray_compat_attr(module: str, name: str):
     """Resolve a historical X-ray import only when the caller requests it."""
     return extension_compat_attr(f"stoner_measurement_xray.{module}", name)
+
+
+def daq_magnet_compat_attr(module: str, name: str):
+    """Resolve a historical DAQ magnet import only when requested."""
+    return extension_compat_attr(f"stoner_measurement_daq_magnet.{module}", name)

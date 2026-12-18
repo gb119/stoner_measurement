@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stoner_measurement"
-version = "0.10.0rc1"
+version = "0.10.0rc2"
 description = "A Python/Qt (PyQt5/PyQt6 via qtpy) application for running scientific measurements"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -75,10 +75,6 @@ stoner-measurement-round-dial-demo = "stoner_measurement.round_dial_demo:main"
 counter = "stoner_measurement.plugins.state_scan.counter:CounterPlugin"
 daqmx_point_scan = "stoner_measurement.plugins.state_scan.daqmx:DaqmxPointScanPlugin"
 daqmx_set = "stoner_measurement.plugins.command.daqmx_set:DaqmxSetCommand"
-daq_set_field = "stoner_measurement.plugins.daq_magnet:DaqSetFieldCommand"
-daq_field_scan = "stoner_measurement.plugins.daq_magnet:DaqFieldScanPlugin"
-daq_field_sweep = "stoner_measurement.plugins.daq_magnet:DaqFieldSweepPlugin"
-daq_field_monitor = "stoner_measurement.plugins.daq_magnet:DaqFieldMonitorPlugin"
 magnet_controller_scan = "stoner_measurement.plugins.state_scan.magnet_controller:MagnetControllerScanPlugin"
 k2400_point_scan = "stoner_measurement.plugins.state_scan.keithley_2400:Keithley2400PointScanPlugin"
 k6221_point_scan = "stoner_measurement.plugins.state_scan.k6221_2182a:Keithley6221PointScanPlugin"
@@ -143,7 +139,6 @@ read_multimeter = "stoner_measurement.plugins.command.read_multimeter:ReadMultim
 "stoner_measurement.temperature" = "stoner_measurement.builtin_controllers:TEMPERATURE_PROVIDER"
 "stoner_measurement.magnet" = "stoner_measurement.builtin_controllers:MAGNET_PROVIDER"
 "stoner_measurement.motor" = "stoner_measurement.motor_control.provider:MOTOR_PROVIDER"
-"stoner_measurement.daq_magnet" = "stoner_measurement.daq_magnet_control.provider:DAQ_MAGNET_PROVIDER"
 
 [project.entry-points."stoner_measurement.plot_displays"]
 cartesian = "stoner_measurement.ui.plotting.cartesian:CartesianDisplayFactory"

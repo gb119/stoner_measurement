@@ -1,1 +1,1 @@
-"""Shared controller service for configured single-axis NI-DAQmx magnets."""
+"""Compatibility namespace for the DAQ magnet extension."""

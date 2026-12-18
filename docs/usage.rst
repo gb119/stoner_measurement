@@ -14,6 +14,9 @@ On Windows, release packages include an offline manual. Choose
 The bundled guide works without an internet connection; links to external
 documentation still require internet access.
 
+Use **Help > Extension Guides** for offline guides bundled with installed
+extensions. You can read a guide before configuring or enabling its controller.
+
 After installation, launch the application from the command line:
 
 .. code-block:: bash
@@ -26,6 +29,8 @@ Or from Python:
 
     from stoner_measurement.main import main
     main()
+
+.. _checkout-start-menu-shortcut:
 
 Windows Start menu shortcut from a repository checkout
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -12,6 +12,7 @@ from stoner_measurement.core.controller_providers import (
     ControllerUnavailable,
 )
 from stoner_measurement.plugins.base_plugin import BasePlugin
+from stoner_measurement.ui.settings_dialog import SettingsDialog
 
 
 @pytest.mark.parametrize("feature", ["xray", "pressure"])
@@ -44,9 +45,13 @@ def test_explicit_profile_overrides_the_legacy_feature(feature, enabled):
         "pressure", "pressure_monitor", "plugins.monitor.pressure_controller",
         "plugins.monitor", "PressureMonitorPlugin",
     ),
+    (
+        "daq_magnet", "daq_set_field", "plugins.daq_magnet",
+        "plugins", "DaqSetFieldCommand",
+    ),
 ])
 def test_core_only_startup_and_legacy_sequence_installation_hint(
-    managed_measurement_app, feature, entry, old_module, new_module, class_name
+    managed_measurement_app, managed_qt_widget, feature, entry, old_module, new_module, class_name
 ):
     provider_id = f"stoner_measurement.{feature}"
     package = f"stoner_measurement_{feature}"
@@ -57,16 +62,19 @@ def test_core_only_startup_and_legacy_sequence_installation_hint(
     assert app.controller_registry.provider(provider_id) is None
     assert feature not in app._provider_controls
     assert app._plugin_manager.get(entry) is None
+    dialog = managed_qt_widget(SettingsDialog(parent=app))
+    assert feature not in dialog._provider_checkboxes
+    distribution = f"stoner-measurement-{feature.replace('_', '-')}"
     for module in (
         f"stoner_measurement.{old_module}",
         f"{package}.{new_module}",
     ):
-        with pytest.raises(ModuleNotFoundError, match=f"Install stoner-measurement-{feature}"):
+        with pytest.raises(ModuleNotFoundError, match=f"Install {distribution}"):
             BasePlugin.from_json({"class": f"{module}:{class_name}"})
 
     registry = ControllerRegistry()
     registry.start((ControllerInstance(feature, provider_id),))
-    with pytest.raises(ControllerUnavailable, match=f"Install or repair stoner-measurement-{feature}"):
+    with pytest.raises(ControllerUnavailable, match=f"Install or repair {distribution}"):
         registry.require(feature, object)
 
 

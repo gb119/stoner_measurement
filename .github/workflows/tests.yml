@@ -129,15 +129,18 @@ jobs:
           for module in (stoner_measurement, fake_controller):
               if not Path(module.__file__).resolve().is_relative_to(target):
                   raise RuntimeError(f"Expected a wheel install for {module.__name__}.")
-          if any(find_spec(name) is not None for name in ("stoner_measurement_xray", "stoner_measurement_pressure")):
+          extensions = ("xray", "pressure", "daq_magnet")
+          if any(find_spec(f"stoner_measurement_{name}") is not None for name in extensions):
               raise RuntimeError("The core-only check unexpectedly has an optional controller installed.")
           entries = importlib.metadata.entry_points(group="stoner_measurement.controller_providers")
-          if not {"fake_controller.device", "stoner_measurement.daq_magnet"} <= {entry.name for entry in entries}:
-              raise RuntimeError("Installed controller entry points are incomplete.")
+          provider_ids = {entry.name for entry in entries}
+          if "fake_controller.device" not in provider_ids:
+              raise RuntimeError("The fake controller entry point is missing.")
+          if provider_ids.intersection(f"stoner_measurement.{name}" for name in extensions):
+              raise RuntimeError("The core wheel advertises an optional controller provider.")
           raise SystemExit(pytest.main([
               "tests/integration/app/test_external_controller_provider.py",
               "tests/integration/app/test_externalised_controller_upgrade.py",
-              "tests/integration/plugin_workflows/test_daq_magnet_workflow.py",
           ]))
           PY
 

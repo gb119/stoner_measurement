@@ -1,6 +1,6 @@
-{% set version = "0.10.0rc1" %}
+{% set version = "0.10.0rc2" %}
 {% set python_min = "3.13" %}
-{% set build_number = 0 %}
+{% set build_number = 1 %}
 {% set qt_package = {"pyqt5": "pyqt >=5.15,<6", "pyqt6": "pyqt6 >=6.7"}[qt_backend] %}
 {% set qt_binding = {"pyqt5": "PyQt5", "pyqt6": "PyQt6"}[qt_backend] %}
 {% set other_qt_binding = "PyQt6" if qt_backend == "pyqt5" else "PyQt5" %}
@@ -19,7 +19,9 @@ build:
   # Preserve the PyQt5 default for installations that use the Kinesis driver.
   track_features:  # [qt_backend == "pyqt6"]
     - stoner_measurement_pyqt6  # [qt_backend == "pyqt6"]
-  script: {{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation
+  script:
+    - '"{{ PYTHON }}" -m pip install . -vv --no-deps --no-build-isolation'
+    - '"{{ PYTHON }}" "{{ RECIPE_DIR }}/install_menu.py"'
   entry_points:
     - stoner-measurement = stoner_measurement.main:main
     - stoner-measurement-install-menu = stoner_measurement.desktop_integration:main
@@ -89,6 +91,11 @@ test:
       python -c "from importlib.resources import files;
       p = files('stoner_measurement').joinpath('help', 'stoner_measurement.chm');
       assert p.read_bytes()[:4] == b'ITSF', 'Missing or invalid packaged CHM'"
+    - >-
+      python -c "from pathlib import Path; from sys import prefix;
+      menu = Path(prefix) / 'Menu';
+      assert (menu / 'stoner_measurement.json').is_file();
+      assert (menu / 'StonerLogo2.ico').is_file()"
 
 about:
   home: https://github.com/gb119/stoner_measurement

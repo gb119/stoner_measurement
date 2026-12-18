@@ -80,6 +80,7 @@ jobs:
       - name: Build and test the Conda package
         env:
           QT_BACKEND: ${{ matrix.qt_backend }}
+          CONDA_SHORTCUTS: "false"
         run: >-
           conda build conda-recipe
           --variants "{qt_backend: [$QT_BACKEND]}"

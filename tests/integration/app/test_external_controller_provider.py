@@ -21,7 +21,6 @@ from stoner_measurement.motor_control.types import MotorEngineStatus
 from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.plugins.command.make_safe import MakeSafeCommand
 from stoner_measurement.plugins.command.set_position import SetPositionCommand
-from stoner_measurement.plugins.daq_magnet import DaqFieldSweepPlugin
 from stoner_measurement.plugins.monitor.magnet_controller import MagneticFieldMonitorPlugin
 from stoner_measurement.plugins.monitor.motor_controller import MotorAngleMonitorPlugin
 from stoner_measurement.plugins.monitor.temperature_controller import TemperatureMonitorPlugin
@@ -264,7 +263,8 @@ def test_features_only_lists_configured_registered_providers(
     monkeypatch.setattr("stoner_measurement.ui.settings_dialog.save_app_config", saved.append)
     app = managed_measurement_app()
     dialog = managed_qt_widget(SettingsDialog(parent=app))
-    assert set(dialog._provider_checkboxes) == {"known", "daq_magnet"}
+    assert "known" in dialog._provider_checkboxes
+    assert "missing" not in dialog._provider_checkboxes
     _, checkbox = dialog._provider_checkboxes["known"]
     assert not checkbox.isChecked()
     checkbox.setChecked(True)
@@ -276,47 +276,3 @@ def test_features_only_lists_configured_registered_providers(
         "settings": {"keep": 42},
     }
     assert all(instance.instance_id != "known" for instance in app.controller_registry.instances)
-
-
-def test_external_capture_can_use_field_timing_during_a_sweep(
-    fake_extension, managed_measurement_app, monkeypatch, qtbot
-):
-    instances = {
-        fake_extension.INSTANCE_ID: {
-            "provider_id": fake_extension.PROVIDER.provider_id,
-            "settings": {"value": 42},
-        },
-        "daq_magnet": {
-            "provider_id": "stoner_measurement.daq_magnet",
-            "settings": {"device": "ExposureSimulation"},
-        },
-    }
-    config = {
-        "controller_profiles": {
-            "version": 1,
-            "active": "test",
-            "profiles": {"test": {"instances": instances}},
-        }
-    }
-    monkeypatch.setattr("stoner_measurement.app.load_app_config", lambda: config)
-    app = managed_measurement_app()
-    engine = app._engine
-    capture = app._plugin_manager.get("fake_controller_capture")
-    assert isinstance(capture, fake_extension.CaptureFakeFrame)
-    sweep = DaqFieldSweepPlugin()
-    sweep.sweep_generator.segments = [(0.04, 0.13, True)]
-    sweep.sweep_generator.poll_seconds = 0.04
-    engine.add_plugin("sweep", sweep)
-    script = engine.generate_sequence_code(
-        [("sweep", ["capture"])], {"sweep": sweep, "capture": capture}
-    )
-    failures, completions = [], []
-    engine.script_failed.connect(failures.append)
-    engine.script_finished.connect(lambda: completions.append(True))
-    engine.run_script(script)
-    qtbot.waitUntil(lambda: bool(completions or failures), timeout=6000)
-    assert not failures, failures[0].traceback_text if failures else ""
-    assert len(capture.frames) >= 2
-    assert len({frame["run_id"] for frame in capture.frames}) == 1
-    assert all(frame["field_operation"] == sweep.operation.operation_id for frame in capture.frames)
-    assert all(frame["field_time"] <= frame["exposure_time"] for frame in capture.frames)

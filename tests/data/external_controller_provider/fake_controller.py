@@ -1,12 +1,8 @@
 """A hardware-free controller, command and display shipped outside Stoner."""
 
-from time import monotonic
-
 from qtpy.QtWidgets import QWidget
 
 from stoner_measurement.core.controller_providers import ControllerProvider, ControllerStatus
-from stoner_measurement.core.run_operations import current_run
-from stoner_measurement.daq_magnet_control.engine import DaqMagnetService
 from stoner_measurement.plugins.command.base import CommandPlugin
 from stoner_measurement.ui.plot_widget import PlotWidget
 from stoner_measurement.ui.plotting.cartesian import CartesianDisplayFactory
@@ -83,43 +79,6 @@ class ReadFakeController(CommandPlugin):
     def execute(self):
         self.service = self.sequence_engine.require_controller(INSTANCE_ID, FakeController)
         self.value = self.service.value
-
-
-class CaptureFakeFrame(CommandPlugin):
-    """Exercise the field and capture handover without a camera SDK."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.frames = []
-
-    @property
-    def name(self):
-        return "Capture fake frame"
-
-    def execute(self):
-        engine = self.sequence_engine
-        camera = engine.require_controller(INSTANCE_ID, FakeController)
-        magnet = engine.require_controller("daq_magnet", DaqMagnetService)
-        sample = magnet.state.sample
-        captured = monotonic()
-        if sample is None:
-            raise RuntimeError("The simulated exposure has no field observation.")
-        age = captured - sample.monotonic_time
-        if not 0 <= age <= magnet.profile.max_sample_age:
-            raise RuntimeError(
-                f"The field observation was {age:.6f} s old at the simulated exposure."
-            )
-        self.frames.append(
-            {
-                "frame": len(self.frames),
-                "roi": camera.value,
-                "run_id": current_run().run_id,
-                "field_operation": sample.operation_id,
-                "exposure_time": captured,
-                "field_time": sample.monotonic_time,
-                "field_T": sample.field,
-            }
-        )
 
 
 class FakeDisplay(CartesianPlotBridge):

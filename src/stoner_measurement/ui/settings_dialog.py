@@ -55,12 +55,8 @@ from stoner_measurement.app_config import (
     theme_setting,
     toolbar_icon_size_setting,
 )
-from stoner_measurement.core.controller_providers import ControllerInstance
+from stoner_measurement.core.controller_providers import ControllerConfiguration, ControllerInstance
 from stoner_measurement.core.externalised_controllers import EXTERNALISED_CONTROLLERS
-from stoner_measurement.daq_magnet_control.provider import (
-    DAQ_MAGNET_PROVIDER_ID,
-    DEFAULT_DAQ_MAGNET_INSTANCE,
-)
 from stoner_measurement.resources import (
     install_predefined_sequence,
     install_toolbar_icon,
@@ -112,8 +108,8 @@ class SettingsDialog(QDialog):
         self._available_plugins = dict(available_plugins or {})
         self._feature_checkboxes: dict[str, QCheckBox] = {}
         self._provider_checkboxes: dict[str, tuple[str, QCheckBox]] = {}
-        self._daq_magnets: dict[str, ControllerInstance] = {}
-        self._edited_daq_magnets: set[str] = set()
+        self._editable_controllers: dict[str, ControllerInstance] = {}
+        self._edited_controllers: set[str] = set()
         self._controller_registry = getattr(parent, "controller_registry", None)
         app_config = load_app_config()
 
@@ -272,25 +268,11 @@ class SettingsDialog(QDialog):
         layout.addLayout(form)
         profiles = app_config.get("controller_profiles")
         self._profile_id = profiles.get("active") if isinstance(profiles, dict) else None
-        if registry is None or registry.provider(DAQ_MAGNET_PROVIDER_ID) is not None:
-            magnets = [
-                instance for instance in instances if instance.provider_id == DAQ_MAGNET_PROVIDER_ID
-            ]
-            if not magnets:
-                instance_id = DEFAULT_DAQ_MAGNET_INSTANCE
-                suffix = 2
-                while instance_id in profile_ids:
-                    instance_id = f"{DEFAULT_DAQ_MAGNET_INSTANCE}_{suffix}"
-                    suffix += 1
-                magnets.append(ControllerInstance(
-                    instance_id, DAQ_MAGNET_PROVIDER_ID, "DAQ magnet", {"backend": "simulated"}, False
-                ))
-            for instance in magnets:
-                self._add_daq_magnet_row(tab, form, instance)
         if registry is not None:
+            self._add_configurable_providers(form, instances)
             for instance in instances:
                 if (
-                    instance.instance_id in self._daq_magnets
+                    instance.instance_id in self._editable_controllers
                     or registry.provider(instance.provider_id) is None
                     or instance.instance_id in self._feature_checkboxes
                 ):
@@ -305,45 +287,63 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
         return tab
 
-    def _add_daq_magnet_row(self, tab, form, instance):
-        self._daq_magnets[instance.instance_id] = instance
-        checkbox = QCheckBox(f"Enable {instance.label or 'DAQ magnet'}", tab)
+    def _add_configurable_providers(self, form, instances):
+        occupied = {*self._feature_checkboxes, *(item.instance_id for item in instances)}
+        for provider in self._controller_registry.providers:
+            configuration = provider.configuration
+            if configuration is None:
+                continue
+            configured = [item for item in instances if item.provider_id == provider.provider_id]
+            if not configured:
+                base = instance_id = configuration.instance_id
+                suffix = 2
+                while instance_id in occupied:
+                    instance_id = f"{base}_{suffix}"
+                    suffix += 1
+                occupied.add(instance_id)
+                configured = [ControllerInstance(
+                    instance_id, provider.provider_id, provider.name, configuration.default_settings, False
+                )]
+            for instance in configured:
+                self._add_controller_editor(form, instance, configuration)
+
+    def _add_controller_editor(self, form, instance, configuration):
+        self._editable_controllers[instance.instance_id] = instance
+        checkbox = QCheckBox(self)
         checkbox.setChecked(instance.enabled)
         self._provider_checkboxes[instance.instance_id] = (instance.provider_id, checkbox)
-        configure = QPushButton("Configure…", tab)
-        configure.clicked.connect(partial(self._configure_daq_magnet, instance.instance_id))
+        configure = QPushButton("Configure…", self)
+        configure.clicked.connect(partial(self._configure_controller, instance.instance_id, configuration))
         row = QHBoxLayout()
         row.addWidget(checkbox)
         row.addWidget(configure)
         row.addStretch(1)
-        form.addRow("DAQ magnet:", row)
-        self._update_daq_checkbox(instance)
+        form.addRow(self._controller_registry.label(instance), row)
+        self._update_controller_checkbox(instance, configuration)
 
-    def _update_daq_checkbox(self, instance):
+    def _update_controller_checkbox(self, instance, configuration: ControllerConfiguration):
         _, checkbox = self._provider_checkboxes[instance.instance_id]
-        simulated = instance.settings.get("backend", "simulated") == "simulated"
-        allowed = simulated or instance.settings.get("commissioned") is True
-        checkbox.setText(f"Enable {instance.label or 'DAQ magnet'}")
+        enabled = configuration.enablement
+        allowed, tooltip = enabled(instance.settings) if enabled is not None else (True, "")
+        checkbox.setText(f"Enable {self._controller_registry.label(instance)}")
         checkbox.setEnabled(allowed)
-        checkbox.setToolTip(
-            "Uses the simulator." if simulated else
-            "Confirm the hardware profile is commissioned in Configure before enabling."
-            if not allowed else "Uses the configured NI-DAQmx channels."
-        )
+        checkbox.setToolTip(tooltip)
         if not allowed:
             checkbox.setChecked(False)
 
-    def _configure_daq_magnet(self, instance_id):
-        from stoner_measurement.ui.daq_magnet_settings import DaqMagnetSettingsDialog
-
-        instance = self._daq_magnets[instance_id]
-        dialog = DaqMagnetSettingsDialog(instance.label, instance.settings, parent=self)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            instance = replace(instance, label=dialog.label, settings=dialog.settings)
-            self._daq_magnets[instance_id] = instance
-            self._edited_daq_magnets.add(instance_id)
-            self._update_daq_checkbox(instance)
-        dialog.deleteLater()
+    def _configure_controller(self, instance_id, configuration: ControllerConfiguration):
+        instance = self._editable_controllers[instance_id]
+        try:
+            updated = configuration.edit(instance.label, instance.settings, self)
+        except Exception as error:  # A provider editor can fail independently of Preferences.
+            QMessageBox.warning(self, "Controller Configuration", str(error))
+            return
+        if updated is not None:
+            label, settings = updated
+            instance = replace(instance, label=label, settings=settings)
+            self._editable_controllers[instance_id] = instance
+            self._edited_controllers.add(instance_id)
+            self._update_controller_checkbox(instance, configuration)
 
     def _build_toolbar_tab(self, app_config: dict) -> QWidget:
         tab = QWidget(self)
@@ -991,11 +991,12 @@ class SettingsDialog(QDialog):
         if self._profile_id is not None:
             for instance_id, (provider_id, checkbox) in self._provider_checkboxes.items():
                 set_controller_enabled(config, self._profile_id, instance_id, provider_id, checkbox.isChecked())
-        for instance_id, instance in self._daq_magnets.items():
+        profile_id = self._profile_id
+        for instance_id, instance in self._editable_controllers.items():
             _, checkbox = self._provider_checkboxes[instance_id]
-            if instance_id in self._edited_daq_magnets or (checkbox.isChecked() and not instance.enabled):
-                set_controller_instance(
-                    config, self._profile_id, replace(instance, enabled=checkbox.isChecked())
+            if instance_id in self._edited_controllers or (checkbox.isChecked() and not instance.enabled):
+                profile_id = set_controller_instance(
+                    config, profile_id, replace(instance, enabled=checkbox.isChecked())
                 )
         save_app_config(config)
         self.controller_configuration_changed = (
