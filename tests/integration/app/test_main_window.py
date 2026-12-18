@@ -119,8 +119,12 @@ class TestMainWindow:
         monkeypatch.setattr(app_module, "load_app_config", lambda: app_config)
         monkeypatch.setattr(make_safe_module, "load_app_config", lambda: app_config)
         monkeypatch.setattr(QMessageBox, "information", Mock())
-        dialog = SimpleNamespace(exec=lambda: QDialog.DialogCode.Accepted, toolbar_saved=False,
-                                 plugin_catalogue_saved=False)
+        dialog = SimpleNamespace(
+            exec=lambda: QDialog.DialogCode.Accepted,
+            toolbar_saved=False,
+            plugin_catalogue_saved=False,
+            controller_configuration_changed=False,
+        )
         monkeypatch.setattr(app_module, "SettingsDialog", lambda **_kwargs: dialog)
 
         command = make_safe_module.MakeSafeCommand()

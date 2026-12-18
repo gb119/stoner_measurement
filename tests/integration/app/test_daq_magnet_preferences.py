@@ -39,6 +39,7 @@ def test_bundled_feature_enables_simulator_and_launcher_controls(
     assert not checked.isChecked()
     checked.setChecked(True)
     preferences.accept()
+    assert preferences.controller_configuration_changed
     [saved] = controller_instances(config)
     assert saved.settings["backend"] == "simulated"
     first.shutdown()
