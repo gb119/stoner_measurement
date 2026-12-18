@@ -2228,12 +2228,16 @@ class MeasurementApp(QMainWindow):
                 editor_font_size_setting(config=self._app_config) != previous_editor_font_size
                 or console_font_size_setting(config=self._app_config) != previous_console_font_size
             )
+            restart_reasons = []
             if new_theme != previous_theme or specialist_font_changed:
+                restart_reasons.append("Theme and code editor/console font changes")
+            if dlg.controller_configuration_changed:
+                restart_reasons.append("Controller profile changes")
+            if restart_reasons:
                 QMessageBox.information(
                     self,
                     "Restart Required",
-                    "Theme and code editor/console font changes will take effect "
-                    "after restarting Stoner Measurement.",
+                    f"{' and '.join(restart_reasons)} will take effect after restarting Stoner Measurement.",
                 )
 
     def _on_show_log(self) -> None:

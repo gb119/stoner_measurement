@@ -180,6 +180,7 @@ class DaqMagnetService:
             NidaqmxMagnetBackend if profile.backend == "nidaqmx" else SimulatedMagnetBackend
         )
         self._backend = backend if backend is not None else backend_type(profile)
+        self._resolve_profile = profile.needs_resolution
         self._reservations = reservations
         self._lease = None
         self._state = DaqMagnetState()
@@ -261,6 +262,8 @@ class DaqMagnetService:
             raise RuntimeError("Recover and verify the existing DAQ output before reconnecting.")
         self._publish(connection="connecting", message="")
         try:
+            if self._resolve_profile:
+                self.profile = self._backend.resolve_profile()
             self._lease = self._reservations.acquire(
                 f"DAQ magnet {self.profile.output}", magnet_resources(self.profile)
             )
@@ -378,10 +381,6 @@ class DaqMagnetService:
         recipe = tuple(recipe)
         if not recipe or not 0 < settle_timeout < np.inf:
             raise ValueError("A field recipe and finite positive settling timeout are required.")
-        for segment in recipe:
-            self.profile.command_voltage(segment.target)
-            if not 0 < segment.rate <= self.profile.maximum_rate:
-                raise ValueError("Requested field slew rate exceeds the profile limits.")
         operation = FieldOperation(run.run_id if run is not None else owner, run)
         with self._lock:
             if self._closed or self.state.connection != "connected":
@@ -390,6 +389,10 @@ class DaqMagnetService:
                 )
             if self._active is not None:
                 raise RuntimeError(f"The DAQ field is owned by {self._active.owner}.")
+            for segment in recipe:
+                self.profile.command_voltage(segment.target)
+                if not 0 < segment.rate <= self.profile.maximum_rate:
+                    raise ValueError("Requested field slew rate exceeds the profile limits.")
             if run is not None:
                 run.register(operation, pausable=False)
             self._active = operation
@@ -438,7 +441,7 @@ class DaqMagnetService:
             field = profile.field.value(values[profile.field])
             source = "measured"
         else:
-            field = current * profile.tesla_per_amp
+            field = profile.field_from_current(current)
             source = "coil-current estimate"
         low, high = profile.field_limits
         if not low - profile.settle_tolerance <= field <= high + profile.settle_tolerance:

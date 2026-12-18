@@ -8,6 +8,8 @@ from math import ceil, isfinite
 
 import numpy as np
 
+from stoner_measurement.instruments.daq_magnet_scale import MagnetScale
+
 
 def _range(value, name: str) -> tuple[float, float]:
     low, high = (float(item) for item in value)
@@ -31,6 +33,37 @@ def _level(settings: Mapping, name: str) -> bool:
 
 
 @dataclass(frozen=True)
+class VoltageSource:
+    """Select a physical channel, global channel or channel in a saved task."""
+
+    name: str
+    global_channel: str = ""
+    task: str = ""
+    task_channel: str = ""
+    scale: str = ""
+
+    @classmethod
+    def from_settings(cls, settings: str | Mapping, family: str) -> VoltageSource:
+        """Parse the legacy channel string or a named DAQmx resource."""
+        if isinstance(settings, str):
+            settings = {"channel": settings}
+        physical = str(settings.get("channel", "")).strip()
+        global_channel = str(settings.get("global_channel", "")).strip()
+        task = str(settings.get("task", "")).strip()
+        task_channel = str(settings.get("task_channel", "")).strip()
+        scale = str(settings.get("scale", "")).strip()
+        if sum(map(bool, (physical, global_channel, task))) != 1 or (task_channel and not task):
+            raise ValueError("Select exactly one physical channel, global channel or NI MAX task.")
+        name = _channel(physical, family) if physical else global_channel or task_channel or task
+        return cls(name, global_channel, task, task_channel, scale)
+
+    @property
+    def needs_resolution(self) -> bool:
+        """Return whether connection must consult NI MAX metadata."""
+        return bool(self.global_channel or self.task or self.scale)
+
+
+@dataclass(frozen=True)
 class AnalogueInput:
     """A DAQ voltage channel and its engineering-units conversion."""
 
@@ -38,20 +71,35 @@ class AnalogueInput:
     gain: float = 1.0
     offset: float = 0.0
     limits: tuple[float, float] = (-10.0, 10.0)
-    terminal: str = "DEFAULT"
+    terminal: str | None = "DEFAULT"
+    source: VoltageSource | None = None
+    scale: MagnetScale | None = None
 
     @classmethod
     def from_settings(cls, settings: Mapping) -> AnalogueInput:
+        source = VoltageSource.from_settings(settings, "ai")
+        default_terminal = None if source.task or source.global_channel else "DEFAULT"
+        terminal = settings.get("terminal", default_terminal)
         item = cls(
-            _channel(settings["channel"], "ai"),
+            source.name,
             float(settings.get("gain", 1.0)),
             float(settings.get("offset", 0.0)),
             _range(settings.get("limits", (-10.0, 10.0)), "AI voltage range"),
-            str(settings.get("terminal", "DEFAULT")).upper(),
+            str(terminal).upper() if terminal is not None else default_terminal,
+            source,
         )
         if not isfinite(item.gain) or item.gain == 0.0 or not isfinite(item.offset):
             raise ValueError("Input calibration requires finite coefficients and nonzero gain.")
-        if item.terminal not in {"DEFAULT", "RSE", "NRSE", "DIFFERENTIAL", "PSEUDODIFFERENTIAL"}:
+        if item.terminal not in {
+            None,
+            "DEFAULT",
+            "RSE",
+            "NRSE",
+            "DIFF",
+            "PSEUDO_DIFF",
+            "DIFFERENTIAL",
+            "PSEUDODIFFERENTIAL",
+        }:
             raise ValueError(f"Unknown AI terminal configuration {item.terminal!r}.")
         return item
 
@@ -59,7 +107,7 @@ class AnalogueInput:
         """Return the calibrated value, rejecting saturated or invalid samples."""
         if not self.limits[0] < volts < self.limits[1]:
             raise ValueError(f"Input {self.channel} returned an invalid or saturated value.")
-        value = self.offset + self.gain * volts
+        value = self.scale.value(volts) if self.scale else self.offset + self.gain * volts
         if not isfinite(value):
             raise ValueError(f"Input {self.channel} returned a non-finite calibrated value.")
         return value
@@ -158,6 +206,12 @@ class MagnetProfile:
     sample_clock: str
     max_samples: int
     reversal: Reversal | None
+    output_source: VoltageSource | None = None
+    output_scale: MagnetScale | None = None
+    supply_field_scale_name: str = ""
+    supply_field_scale: MagnetScale | None = None
+    has_voltage_calibration: bool = True
+    has_field_calibration: bool = True
 
     @classmethod
     def from_settings(cls, settings: Mapping) -> MagnetProfile:
@@ -173,9 +227,6 @@ class MagnetProfile:
                 "output_limits",
                 "field_limits",
                 "command_kind",
-                "units_per_tesla",
-                "volts_per_unit",
-                "voltage_offset",
                 "maximum_rate",
                 "sample_rate",
                 "settle_tolerance",
@@ -196,9 +247,11 @@ class MagnetProfile:
         voltage = settings.get("voltage")
         current_scale = settings.get("tesla_per_amp")
         reversal = settings.get("reversal")
+        output = VoltageSource.from_settings(settings.get("output", f"{device}/ao0"), "ao")
+        supply_field_scale = str(settings.get("supply_field_scale", "")).strip()
         profile = cls(
             str(backend),
-            _channel(settings.get("output", f"{device}/ao0"), "ao"),
+            output.name,
             AnalogueInput.from_settings(settings.get("feedback", {"channel": f"{device}/ai0"})),
             AnalogueInput.from_settings(field) if field is not None else None,
             AnalogueInput.from_settings(current) if current is not None else None,
@@ -221,8 +274,15 @@ class MagnetProfile:
             str(settings.get("sample_clock", "")),
             int(settings.get("max_samples", 100_000)),
             Reversal.from_settings(reversal) if reversal is not None else None,
+            output_source=output,
+            supply_field_scale_name=supply_field_scale,
+            has_voltage_calibration=backend == "simulated"
+            or {"volts_per_unit", "voltage_offset"} <= settings.keys(),
+            has_field_calibration=backend == "simulated" or "units_per_tesla" in settings,
         )
-        profile.validate()
+        if backend == "simulated" and profile.needs_resolution:
+            raise ValueError("Named DAQmx resources and scales require the nidaqmx backend.")
+        profile.validate(allow_unresolved=True)
         return profile
 
     @property
@@ -234,7 +294,25 @@ class MagnetProfile:
             if item is not None
         )
 
-    def validate(self) -> None:
+    @property
+    def needs_resolution(self) -> bool:
+        """Return whether named DAQmx resources need resolving on connect."""
+        return bool(
+            (self.output_source and self.output_source.needs_resolution)
+            or self.supply_field_scale_name
+            or any(item.source and item.source.needs_resolution for item in self.inputs)
+        )
+
+    @property
+    def _supply_unit(self) -> str:
+        return "A" if self.command_kind == "current" else "V"
+
+    @property
+    def _command_field_scale(self) -> MagnetScale | None:
+        scale = self.supply_field_scale
+        return scale if scale and scale.input_unit == self._supply_unit else None
+
+    def validate(self, *, allow_unresolved: bool = False) -> None:
         """Check the profile and endpoint conversions before creating DAQ tasks."""
         if self.command_kind not in {"current", "voltage"} or not self.calibration.strip():
             raise ValueError("Supply programming mode and calibration revision are required.")
@@ -251,39 +329,129 @@ class MagnetProfile:
             or not 2 <= self.max_samples <= 1_000_000
         ):
             raise ValueError("Invalid DAQ rate, settling parameters or buffer size.")
-        scaling = self.units_per_tesla * self.volts_per_unit
-        if not isfinite(scaling) or scaling == 0.0 or not isfinite(self.voltage_offset):
-            raise ValueError("The output calibration must be finite and invertible.")
         if self.field is None and (
-            self.current is None or not self.tesla_per_amp or not isfinite(self.tesla_per_amp)
+            self.current is None
+            or not (
+                self.supply_field_scale_name
+                or self.supply_field_scale
+                or (self.tesla_per_amp and isfinite(self.tesla_per_amp))
+            )
         ):
             raise ValueError("Field AI or a calibrated current-derived field estimate is required.")
+        if self.reversal and (
+            self.current is None or not self.field_limits[0] <= 0 <= self.field_limits[1]
+        ):
+            raise ValueError("Unipolar reversal requires measured coil current and a zero field.")
+        if allow_unresolved and self.needs_resolution:
+            return
         if len({item.channel.casefold() for item in self.inputs}) != len(self.inputs):
             raise ValueError("DAQ magnet input channels must be distinct.")
-        if self.reversal is not None and (
-            self.current is None
-            or scaling <= 0
-            or not self.field_limits[0] <= 0 <= self.field_limits[1]
-        ):
-            raise ValueError(
-                "Unipolar reversal requires verified coil current, zero field and positive output scaling."
-            )
+        if self.output.casefold() in {item.channel.casefold() for item in self.inputs}:
+            raise ValueError("Programming output and analogue inputs must use distinct channels.")
+        self._validate_calibration()
+        if self.reversal and self.command_voltage(
+            max(self.field_limits, key=abs)
+        ) <= self.command_voltage(0.0):
+            raise ValueError("Unipolar reversal requires positive output scaling.")
         for value in (*self.field_limits, self.safe_field):
             self.command_voltage(value)
+
+    def _validate_calibration(self) -> None:
+        if self.output_scale:
+            if self.output_scale.input_unit != "V" or self.output_scale.output_unit not in {
+                "T",
+                self._supply_unit,
+            }:
+                raise ValueError(
+                    f"The NI output scale must map DAQ volts to T or {self._supply_unit}."
+                )
+            self.output_scale.validate_inverse(self.output_limits)
+        elif not (
+            self.has_voltage_calibration
+            and self.volts_per_unit
+            and isfinite(self.volts_per_unit)
+            and isfinite(self.voltage_offset)
+        ):
+            raise ValueError("Set volts_per_unit and voltage_offset or select an NI output scale.")
+
+        if not self.output_scale or self.output_scale.output_unit != "T":
+            if self._command_field_scale:
+                self._command_field_scale.validate_inverse(self._programming_limits())
+            elif not (
+                self.has_field_calibration
+                and self.units_per_tesla
+                and isfinite(self.units_per_tesla)
+            ):
+                raise ValueError(
+                    "Set units_per_tesla or select a compatible NI supply field scale."
+                )
+        if self.field is None:
+            current_scale = self.supply_field_scale
+            if self.current is None or (
+                not (current_scale and current_scale.input_unit == "A")
+                and not (self.tesla_per_amp and isfinite(self.tesla_per_amp))
+            ):
+                raise ValueError(
+                    "Field AI or a calibrated current-derived field estimate is required."
+                )
+
+    def _programming_limits(self) -> tuple[float, float]:
+        scale = self.output_scale
+        if scale:
+            low, high = scale.bounds(self.output_limits)
+            ends = (scale.value(low), scale.value(high))
+        else:
+            low, high = self.output_limits
+            ends = (
+                (low - self.voltage_offset) / self.volts_per_unit,
+                (high - self.voltage_offset) / self.volts_per_unit,
+            )
+        return min(ends), max(ends)
+
+    def field_from_current(self, current: float) -> float:
+        """Estimate field from calibrated current in amps."""
+        scale = self.supply_field_scale
+        if scale and scale.input_unit == "A":
+            return scale.value(current)
+        return current * self.tesla_per_amp
 
     def command_voltage(self, field: float) -> float:
         """Convert a signed demand to a checked DAQ output voltage."""
         if not self.field_limits[0] <= field <= self.field_limits[1]:
             raise ValueError(f"Field demand {field:g} T is outside configured limits.")
         demand = abs(field) if self.reversal else field
-        volts = self.voltage_offset + demand * self.units_per_tesla * self.volts_per_unit
-        if not self.output_limits[0] <= volts <= self.output_limits[1]:
+        scale = self.output_scale
+        if scale and scale.output_unit == "T":
+            return scale.inverse(demand, self.output_limits)
+        field_scale = self._command_field_scale
+        supply = (
+            field_scale.inverse(demand, self._programming_limits())
+            if field_scale
+            else demand * self.units_per_tesla
+        )
+        volts = (
+            scale.inverse(supply, self.output_limits)
+            if scale
+            else self.voltage_offset + supply * self.volts_per_unit
+        )
+        if not isfinite(volts) or not self.output_limits[0] <= volts <= self.output_limits[1]:
             raise ValueError("Field demand exceeds the analogue programming range.")
         return volts
 
     def demand_from_voltage(self, voltage: float, polarity: int) -> float:
         """Determine initial commanded field from independently measured AO feedback."""
-        field = (voltage - self.voltage_offset) / (self.units_per_tesla * self.volts_per_unit)
+        output = self.output_scale
+        programmed = (
+            output.value(voltage)
+            if output
+            else (voltage - self.voltage_offset) / self.volts_per_unit
+        )
+        if output and output.output_unit == "T":
+            field = programmed
+        elif self._command_field_scale:
+            field = self._command_field_scale.value(programmed)
+        else:
+            field = programmed / self.units_per_tesla
         if self.reversal:
             field = polarity * max(0.0, field)
         clipped = float(np.clip(field, *self.field_limits))

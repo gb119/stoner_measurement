@@ -122,6 +122,41 @@ def set_controller_enabled(
         record["enabled"] = enabled
 
 
+def set_controller_instance(
+    config: dict, profile_id: str | None, instance: ControllerInstance
+) -> None:
+    """Save an instance to the active profile, creating a first profile if needed."""
+    section = config.get("controller_profiles")
+    if not section and profile_id is None:
+        profile_id = "default"
+        section = {"version": 1, "active": profile_id, "profiles": {profile_id: {}}}
+        config["controller_profiles"] = section
+    if (
+        not isinstance(section, dict) or section.get("version") != 1
+        or section.get("active") != profile_id
+    ):
+        raise ValueError("The active controller profile has changed or is invalid.")
+    profiles = section.get("profiles")
+    profile = profiles.get(profile_id) if isinstance(profiles, dict) else None
+    if not isinstance(profile, dict):
+        raise ValueError("The active controller profile is unavailable.")
+    records = profile.setdefault("instances", {})
+    if not isinstance(records, dict):
+        raise ValueError("The active controller profile has an invalid instance list.")
+    previous = records.get(instance.instance_id)
+    if previous is not None and (
+        not isinstance(previous, dict) or previous.get("provider_id") != instance.provider_id
+    ):
+        raise ValueError(f"Controller ID {instance.instance_id!r} is already in use.")
+    records[instance.instance_id] = {
+        **(previous or {}),
+        "provider_id": instance.provider_id,
+        "label": instance.label,
+        "enabled": instance.enabled,
+        "settings": dict(instance.settings),
+    }
+
+
 def configured_controller_instances(
     config: Mapping[str, Any], registry: ControllerRegistry
 ) -> tuple[ControllerInstance, ...]:

@@ -6,31 +6,16 @@ Its panel, steps and displays borrow the same service. Closing the panel
 leaves it running. **Stop Ramp** requests an operation stop. **Make Safe**
 ramps to the configured safe field and checks the readback.
 
-Try the simulator
------------------
+Enable the controller
+---------------------
 
-Add this profile to the user's ``application.yaml`` and restart Stoner. The
-virtual device allocates no NI tasks.
+Open **Preferences → Features** and select **Enable DAQ magnet**. The bundled
+feature is available on a fresh installation. It uses the simulator until you
+configure a hardware profile. Save Preferences and restart Stoner. Open the
+**DAQ magnet** panel from **Engines** or its toolbar button. The simulator
+allocates no NI tasks.
 
-.. code-block:: yaml
-
-   controller_profiles:
-     version: 1
-     active: simulated_transport
-     profiles:
-       simulated_transport:
-         instances:
-           daq_magnet:
-             provider_id: stoner_measurement.daq_magnet
-             label: Transport magnet
-             enabled: true
-             settings:
-               backend: simulated
-               device: TransportSimulation
-
-Enable or disable configured instances of registered providers in
-**Preferences → Features**. Profile changes apply after restart. Select the
-instance in each step's settings. **DAQ Set Field** can wait for settling.
+Select the instance in each step's settings. **DAQ Set Field** can wait for settling.
 **DAQ Field Scan** starts children only after a fresh settled reading. Its
 explicit skip option records recoverable timeouts under ``skipped_points``.
 **DAQ Field Monitor** returns NaN for stale or missing readings.
@@ -55,20 +40,40 @@ timing.
 Hardware profile and commissioning
 ----------------------------------
 
-For ``backend: nidaqmx``, configure a physical ``output`` channel, a calibrated
-``feedback`` input observing programming voltage, and a calibrated ``field``
-input. A calibrated ``current`` input and ``tesla_per_amp`` can supply a labelled
-field estimate. Each input accepts ``channel``, ``gain``, ``offset``, ``limits``
-in pre-scaled volts, and ``terminal``. Optional ``current`` and ``voltage``
-inputs report supply telemetry in A and V.
+Choose **Configure…** on the DAQ magnet row in **Preferences → Features** and
+select **NI-DAQmx**. The editor discovers physical channels, global virtual
+channels, saved NI MAX tasks and scales. Use **Refresh NI MAX** after making
+changes in MAX.
 
-Set ``command_kind`` (``current`` or ``voltage``), ``units_per_tesla``,
-``volts_per_unit`` and ``voltage_offset``. Supply ``field_limits``,
-``output_limits``, ``maximum_rate``, ``sample_rate``, ``settle_tolerance``,
-``settle_dwell``, ``max_sample_age``, ``feedback_tolerance``, ``safe_field``
-and a ``calibration`` revision. ``sample_clock`` optionally names a verified
-AO clock route to field AI. Enable ``commissioned: true`` after verifying
-the physical setup.
+In **Channels**, select the programming output and a separate programming
+voltage readback. Select a field input for a Hall sensor or other magnetometer.
+The optional supply current and voltage inputs report telemetry in A and V.
+A calibrated current readback can supply a labelled field estimate using either
+the **NI MAX supply-to-field scale** in **Limits** or the manual coil-current
+conversion.
+
+For each analogue signal, choose a physical channel, a global virtual channel,
+or an individual voltage channel from a MAX saved task. Stoner reads the MAX
+channel definition and any attached scale. It creates its own finite, clocked
+tasks using the configured voltage limits and timing. Set an explicit scale to
+override the attached scale. Select the terminal configuration for a physical
+AI or inherit it from a MAX channel.
+
+Use a volt-to-tesla scale for the field sensor, a volt-to-amp scale for current
+readback, and volt-to-volt scales for voltage readbacks. The programming output
+scale can map DAQ volts directly to tesla, or to amperes or volts according to
+the selected **Supply programming mode**. For the latter case, **Limits** also
+provides the supply-to-field calibration. Stoner reads linear, range, table,
+and polynomial NI scales and validates that output conversions are invertible
+over the configured range. It retains raw voltage values for limit checks and
+verifies the held output in volts. Existing manual linear calibrations remain
+available. Use an identity manual gain and offset with a named AI scale.
+
+Enter the field limits, safe field, ramp and sample rates, and settling and
+feedback limits for the rig. The optional **AI sample clock** selects a verified
+clock route. Set the calibration revision and confirm commissioning on the
+**General** tab after verifying the physical setup. You can save the settings
+while commissioning is pending and enable the feature after confirmation.
 
 On Stop, the worker aborts the task and verifies the resulting held voltage.
 An uncertain output blocks further moves until **Verify Output** succeeds.
@@ -78,11 +83,11 @@ and time to confirmed output separately. Stopped AO behaviour depends on the
 device. See the `NI stopped-task behaviour note
 <https://knowledge.ni.com/KnowledgeArticleDetails?id=kA00Z000000g05ZSAQ&l=en-US>`_.
 
-The optional ``reversal`` mapping requires position feedback, hardware
-permission and calibrated coil current. Specify ``output``, ``permission``,
-``position``, ``positive_level``, ``permission_level``, ``positive_feedback``,
-``max_switch_current`` and ``settle_seconds``. For separate pulse directions,
-also specify ``negative_output`` and ``pulse_seconds``. The service checks
+The **Reversal** tab configures an optional reversing unit using physical
+digital lines. It requires position feedback, hardware permission and calibrated
+coil current. Set the switching current and confirmation timeout. For separate
+pulse directions, also select the negative output and set the pulse duration.
+The service checks
 zero programming output, field, current and permission before switching.
 Bench-test the reversing unit and its interlocks before enabling it.
 

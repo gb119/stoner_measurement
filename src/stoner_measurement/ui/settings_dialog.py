@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -49,10 +51,16 @@ from stoner_measurement.app_config import (
     save_app_config,
     set_app_config_value,
     set_controller_enabled,
+    set_controller_instance,
     theme_setting,
     toolbar_icon_size_setting,
 )
+from stoner_measurement.core.controller_providers import ControllerInstance
 from stoner_measurement.core.externalised_controllers import EXTERNALISED_CONTROLLERS
+from stoner_measurement.daq_magnet_control.provider import (
+    DAQ_MAGNET_PROVIDER_ID,
+    DEFAULT_DAQ_MAGNET_INSTANCE,
+)
 from stoner_measurement.resources import (
     install_predefined_sequence,
     install_toolbar_icon,
@@ -98,11 +106,14 @@ class SettingsDialog(QDialog):
 
         self.toolbar_saved = False
         self.plugin_catalogue_saved = False
+        self.controller_configuration_changed = False
         self._toolbar_cfg = load_toolbar_config()
         self._plugin_catalogue_cfg = load_plugin_catalogue_config()
         self._available_plugins = dict(available_plugins or {})
         self._feature_checkboxes: dict[str, QCheckBox] = {}
         self._provider_checkboxes: dict[str, tuple[str, QCheckBox]] = {}
+        self._daq_magnets: dict[str, ControllerInstance] = {}
+        self._edited_daq_magnets: set[str] = set()
         self._controller_registry = getattr(parent, "controller_registry", None)
         app_config = load_app_config()
 
@@ -136,7 +147,11 @@ class SettingsDialog(QDialog):
         if not self._confirm_list_changes():
             return
         if result == QDialog.DialogCode.Accepted:
-            self._save_app_settings()
+            try:
+                self._save_app_settings()
+            except (OSError, ValueError) as error:
+                QMessageBox.warning(self, "Unable to save Preferences", str(error))
+                return
         super().done(result)
 
     def _confirm_list_changes(self) -> bool:
@@ -257,9 +272,28 @@ class SettingsDialog(QDialog):
         layout.addLayout(form)
         profiles = app_config.get("controller_profiles")
         self._profile_id = profiles.get("active") if isinstance(profiles, dict) else None
+        if registry is None or registry.provider(DAQ_MAGNET_PROVIDER_ID) is not None:
+            magnets = [
+                instance for instance in instances if instance.provider_id == DAQ_MAGNET_PROVIDER_ID
+            ]
+            if not magnets:
+                instance_id = DEFAULT_DAQ_MAGNET_INSTANCE
+                suffix = 2
+                while instance_id in profile_ids:
+                    instance_id = f"{DEFAULT_DAQ_MAGNET_INSTANCE}_{suffix}"
+                    suffix += 1
+                magnets.append(ControllerInstance(
+                    instance_id, DAQ_MAGNET_PROVIDER_ID, "DAQ magnet", {"backend": "simulated"}, False
+                ))
+            for instance in magnets:
+                self._add_daq_magnet_row(tab, form, instance)
         if registry is not None:
             for instance in instances:
-                if registry.provider(instance.provider_id) is None or instance.instance_id in self._feature_checkboxes:
+                if (
+                    instance.instance_id in self._daq_magnets
+                    or registry.provider(instance.provider_id) is None
+                    or instance.instance_id in self._feature_checkboxes
+                ):
                     continue
                 label = registry.label(instance)
                 checkbox = QCheckBox(f"Enable {label}", tab)
@@ -270,6 +304,46 @@ class SettingsDialog(QDialog):
             layout.addWidget(QLabel("Controller profile changes take effect when Stoner restarts.", tab))
         layout.addStretch(1)
         return tab
+
+    def _add_daq_magnet_row(self, tab, form, instance):
+        self._daq_magnets[instance.instance_id] = instance
+        checkbox = QCheckBox(f"Enable {instance.label or 'DAQ magnet'}", tab)
+        checkbox.setChecked(instance.enabled)
+        self._provider_checkboxes[instance.instance_id] = (instance.provider_id, checkbox)
+        configure = QPushButton("Configure…", tab)
+        configure.clicked.connect(partial(self._configure_daq_magnet, instance.instance_id))
+        row = QHBoxLayout()
+        row.addWidget(checkbox)
+        row.addWidget(configure)
+        row.addStretch(1)
+        form.addRow("DAQ magnet:", row)
+        self._update_daq_checkbox(instance)
+
+    def _update_daq_checkbox(self, instance):
+        _, checkbox = self._provider_checkboxes[instance.instance_id]
+        simulated = instance.settings.get("backend", "simulated") == "simulated"
+        allowed = simulated or instance.settings.get("commissioned") is True
+        checkbox.setText(f"Enable {instance.label or 'DAQ magnet'}")
+        checkbox.setEnabled(allowed)
+        checkbox.setToolTip(
+            "Uses the simulator." if simulated else
+            "Confirm the hardware profile is commissioned in Configure before enabling."
+            if not allowed else "Uses the configured NI-DAQmx channels."
+        )
+        if not allowed:
+            checkbox.setChecked(False)
+
+    def _configure_daq_magnet(self, instance_id):
+        from stoner_measurement.ui.daq_magnet_settings import DaqMagnetSettingsDialog
+
+        instance = self._daq_magnets[instance_id]
+        dialog = DaqMagnetSettingsDialog(instance.label, instance.settings, parent=self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            instance = replace(instance, label=dialog.label, settings=dialog.settings)
+            self._daq_magnets[instance_id] = instance
+            self._edited_daq_magnets.add(instance_id)
+            self._update_daq_checkbox(instance)
+        dialog.deleteLater()
 
     def _build_toolbar_tab(self, app_config: dict) -> QWidget:
         tab = QWidget(self)
@@ -897,6 +971,7 @@ class SettingsDialog(QDialog):
     def _save_app_settings(self) -> None:
         """Write the current field values to the user application config."""
         config = load_app_config()
+        previous_controllers = controller_instances(config, include_disabled=True)
         set_app_config_value(config, KEY_DEFAULT_DATA_DIR, self._data_dir_edit.text().strip())
         set_app_config_value(config, KEY_RIG, self._rig_edit.text().strip())
         set_app_config_value(config, KEY_THEME, self._theme_combo.currentText().strip().lower())
@@ -916,4 +991,13 @@ class SettingsDialog(QDialog):
         if self._profile_id is not None:
             for instance_id, (provider_id, checkbox) in self._provider_checkboxes.items():
                 set_controller_enabled(config, self._profile_id, instance_id, provider_id, checkbox.isChecked())
+        for instance_id, instance in self._daq_magnets.items():
+            _, checkbox = self._provider_checkboxes[instance_id]
+            if instance_id in self._edited_daq_magnets or (checkbox.isChecked() and not instance.enabled):
+                set_controller_instance(
+                    config, self._profile_id, replace(instance, enabled=checkbox.isChecked())
+                )
         save_app_config(config)
+        self.controller_configuration_changed = (
+            controller_instances(config, include_disabled=True) != previous_controllers
+        )

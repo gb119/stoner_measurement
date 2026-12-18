@@ -264,7 +264,7 @@ def test_features_only_lists_configured_registered_providers(
     monkeypatch.setattr("stoner_measurement.ui.settings_dialog.save_app_config", saved.append)
     app = managed_measurement_app()
     dialog = managed_qt_widget(SettingsDialog(parent=app))
-    assert set(dialog._provider_checkboxes) == {"known"}
+    assert set(dialog._provider_checkboxes) == {"known", "daq_magnet"}
     _, checkbox = dialog._provider_checkboxes["known"]
     assert not checkbox.isChecked()
     checkbox.setChecked(True)

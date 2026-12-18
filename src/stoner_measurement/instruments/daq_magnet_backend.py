@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import ExitStack
+from dataclasses import replace
 from threading import Event
 from time import monotonic
 from typing import Protocol
@@ -11,12 +12,16 @@ from typing import Protocol
 import numpy as np
 
 from stoner_measurement.core.run_operations import RunCancelled
-from stoner_measurement.instruments.daq_magnet_profile import MagnetProfile, Reversal
+from stoner_measurement.instruments.daq_magnet_profile import AnalogueInput, MagnetProfile, Reversal
+from stoner_measurement.instruments.daq_magnet_scale import MagnetScale
 from stoner_measurement.instruments.daq_reservations import DaqResource
 
 
 class DaqMagnetBackend(Protocol):
     """All methods run on the owning magnet worker."""
+
+    def resolve_profile(self) -> MagnetProfile:
+        """Resolve named DAQmx resources before the worker reserves hardware."""
 
     def open(self) -> None:
         """Open the backend's channels."""
@@ -70,6 +75,10 @@ class SimulatedMagnetBackend:
     def open(self) -> None:
         """The simulated supply retains its last programming voltage."""
 
+    def resolve_profile(self) -> MagnetProfile:
+        """Return the simulator's validated profile."""
+        return self.profile
+
     def close(self) -> None:
         """Retain the simulated programming voltage on disconnect."""
 
@@ -115,14 +124,124 @@ class SimulatedMagnetBackend:
             yield index, started, np.asarray([self.read()], dtype=float)
 
 
+class _MagnetChannels:
+    """Read NI MAX channel definitions without starting or committing their tasks."""
+
+    def __init__(self, system, task_factory, scale_factory, stack: ExitStack) -> None:
+        self._system = system
+        self._task_factory = task_factory
+        self._scale_factory = scale_factory
+        self._stack = stack
+        self._saved_tasks = {}
+
+    def resolve(self, source, family: str):
+        """Return the physical channel, attached scale and AI terminal mode."""
+        if not (source.global_channel or source.task):
+            return source.name, None, None
+        if source.global_channel:
+            task = self._stack.enter_context(self._task_factory())
+            task.add_global_channels([self._system.global_channels[source.global_channel]])
+            selector = ""
+        else:
+            if source.task not in self._saved_tasks:
+                self._saved_tasks[source.task] = self._stack.enter_context(
+                    self._system.tasks[source.task].load()
+                )
+            task = self._saved_tasks[source.task]
+            selector = source.task_channel
+        # DAQmx channel collections enumerate the whole task. Filter by each
+        # channel's direction before interpreting its voltage properties.
+        channel_type = "ANALOG_INPUT" if family == "ai" else "ANALOG_OUTPUT"
+        matches = [
+            channel for channel in task.ai_channels
+            if channel.chan_type.name == channel_type and (not selector or channel.name == selector)
+        ]
+        if len(matches) != 1:
+            raise ValueError(
+                f"Select exactly one {family.upper()} channel for NI MAX resource {source.name!r}."
+            )
+        channel = matches[0]
+        kind = channel.ai_meas_type if family == "ai" else channel.ao_output_type
+        if kind.name != "VOLTAGE":
+            raise ValueError(f"NI MAX channel {source.name!r} must be a voltage channel.")
+        if family == "ai":
+            units = channel.ai_voltage_units
+            terminal = channel.ai_term_cfg.name
+        else:
+            units = channel.ao_voltage_units
+            terminal = None
+        if units.name not in {"VOLTS", "FROM_CUSTOM_SCALE"}:
+            raise ValueError(f"NI MAX channel {source.name!r} must use volts or a custom scale.")
+        attached = None
+        if units.name == "FROM_CUSTOM_SCALE":
+            attached = channel.ai_custom_scale if family == "ai" else channel.ao_custom_scale
+        return channel.physical_channel.name.strip("/"), attached, terminal
+
+    def scale(self, name: str, attached=None) -> MagnetScale | None:
+        source = self._scale_factory(name) if name else attached
+        return MagnetScale.from_ni(source) if source is not None else None
+
+    def input(self, item: AnalogueInput | None, unit: str) -> AnalogueInput | None:
+        if item is None:
+            return None
+        physical, attached, terminal = self.resolve(item.source, "ai")
+        scale = self.scale(item.source.scale, attached)
+        if scale:
+            if scale.input_unit != "V" or scale.output_unit != unit:
+                raise ValueError(f"NI input scale {scale.name!r} must convert DAQ volts to {unit}.")
+            if item.gain != 1.0 or item.offset != 0.0:
+                raise ValueError(
+                    f"Remove gain and offset when using NI input scale {scale.name!r}."
+                )
+            scale.bounds(item.limits)
+        return replace(item, channel=physical, scale=scale, terminal=item.terminal or terminal)
+
+
+def resolve_magnet_profile(profile, system, task_factory, scale_factory) -> MagnetProfile:
+    """Resolve configured voltage sources and validate the complete calibration."""
+    with ExitStack() as stack:
+        channels = _MagnetChannels(system, task_factory, scale_factory, stack)
+        output, attached, _terminal = channels.resolve(profile.output_source, "ao")
+        supply_field = channels.scale(profile.supply_field_scale_name)
+        if supply_field and supply_field.output_unit != "T":
+            raise ValueError("The NI supply field scale must convert supply amps or volts to T.")
+        resolved = replace(
+            profile,
+            output=output,
+            output_scale=channels.scale(profile.output_source.scale, attached),
+            supply_field_scale=supply_field,
+            feedback=channels.input(profile.feedback, "V"),
+            field=channels.input(profile.field, "T"),
+            current=channels.input(profile.current, "A"),
+            voltage=channels.input(profile.voltage, "V"),
+        )
+    resolved.validate()
+    return resolved
+
+
+_TERMINAL_NAMES = {"DIFFERENTIAL": "DIFF", "PSEUDODIFFERENTIAL": "PSEUDO_DIFF"}
+
+
 class NidaqmxMagnetBackend:
     """Own finite AO-master and clocked AI tasks for a verified NI profile."""
 
     def __init__(self, profile: MagnetProfile) -> None:
+        self._configured_profile = profile
         self.profile = profile
         self._input = None
         self._digital_input = None
         self._stack = ExitStack()
+
+    def resolve_profile(self) -> MagnetProfile:
+        """Resolve the current NI MAX definitions before acquiring channels."""
+        import nidaqmx
+        from nidaqmx.scale import Scale
+        from nidaqmx.system import System
+
+        self.profile = resolve_magnet_profile(
+            self._configured_profile, System.local(), nidaqmx.Task, Scale
+        )
+        return self.profile
 
     def open(self) -> None:
         """Open passive readback tasks without writing an output."""
@@ -157,11 +276,12 @@ class NidaqmxMagnetBackend:
         with ExitStack() as stack:
             task = stack.enter_context(self._ni.Task())
             for item in self.profile.inputs:
+                terminal = _TERMINAL_NAMES.get(item.terminal, item.terminal)
                 task.ai_channels.add_ai_voltage_chan(
                     item.channel,
                     min_val=item.limits[0],
                     max_val=item.limits[1],
-                    terminal_config=getattr(self._constants.TerminalConfiguration, item.terminal),
+                    terminal_config=getattr(self._constants.TerminalConfiguration, terminal),
                 )
             stack.pop_all()
         return task

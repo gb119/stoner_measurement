@@ -68,6 +68,8 @@ class DaqmxNamedResource:
     name: str
     task_kind: DaqmxTaskKind | None = None
     channel_family: DaqmxChannelFamily | None = None
+    analog_inputs: tuple[str, ...] = ()
+    analog_outputs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -312,9 +314,14 @@ def _discover_from_system(
     for task_name in _names(getattr(system, "tasks"), "task_names"):
         task_kind = None
         channel_family = None
+        analog_inputs = ()
+        analog_outputs = ()
         task = None
         try:
             task = system.tasks[task_name].load()
+            pairs = [(channel.chan_type.name, channel.name) for channel in getattr(task, "ai_channels", ())]
+            analog_inputs = tuple(name for direction, name in pairs if direction == "ANALOG_INPUT")
+            analog_outputs = tuple(name for direction, name in pairs if direction == "ANALOG_OUTPUT")
             task_kind = _task_kind_from_channel_type(task.channels.chan_type)
             channel_family = _channel_family_from_channel_type(task.channels.chan_type)
         except Exception as exc:
@@ -322,7 +329,9 @@ def _discover_from_system(
         finally:
             if task is not None:
                 task.close()
-        saved_tasks.append(DaqmxNamedResource(task_name, task_kind, channel_family))
+        saved_tasks.append(DaqmxNamedResource(
+            task_name, task_kind, channel_family, analog_inputs, analog_outputs
+        ))
 
     return DaqmxSystemInfo(
         devices=tuple(devices),
