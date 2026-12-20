@@ -2,10 +2,12 @@ Controllers
 ===========
 
 Controllers maintain the rig's temperature, magnetic field, motor position,
-pressure/flow and X-ray diffractometer state alongside a measurement sequence.
-Each subsystem has a background engine, an operator panel and sequence steps
-that share its service. Use this page for the common workflow, then choose the
-reference for the controller you are operating.
+pressure, mass flow and X-ray diffractometer state alongside a measurement
+sequence. Each subsystem has a background engine, an operator panel and
+sequence steps that share its service. Temperature and magnet controllers are
+included in the core application. Motor, pressure and mass-flow, X-ray
+diffractometer and DAQ magnet controllers are
+:ref:`optional-controller-extensions`.
 
 .. toctree::
    :maxdepth: 1
@@ -27,8 +29,9 @@ that state. Related set, scan, sweep and monitor plugins borrow the shared
 service; they do not own or close its sessions during sequence cleanup.
 
 Open a panel with its toolbar button or the appropriate **Engines** submenu:
-Temperature, Magnet, Motor, Pressure or X-ray. Preferences controls whether
-that feature, its status indicator and its sequence plugins are visible.
+Temperature, Magnet, Motor, Pressure, X-ray or DAQ magnet. The feature setting
+in Preferences controls the visibility of the panel action, status indicator
+and sequence plugins.
 Closing a panel or pressing **Hide** leaves the engine running. Stopping a
 measurement sequence is also separate from disconnecting a shared controller.
 

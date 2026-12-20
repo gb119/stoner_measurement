@@ -38,6 +38,8 @@ amongst other things:
   (x, y) data points
 - saving data to tab-delimited text files or NeXus HDF5 files
 
+Rotational-angle scans and sweeps use the [motor controller extension](#optional-controller-extensions).
+
 Saved data files retain the measurement sequence and its configuration, so you
 can reconstruct the entire sequence in the graphical editor to inspect, modify,
 and rerun it. Keeping the procedure with the results supports repeatability and
@@ -199,7 +201,47 @@ procedure manually.
 
 ## Installation
 
-### Requirements
+### Install with Conda (recommended)
+
+Conda creates an environment with Python 3.14, Stoner Measurement and its Qt dependencies.
+
+```bash
+conda create -n stoner_measurement -c conda-forge -c phygbu stoner_measurement python=3.14
+conda run -n stoner_measurement stoner-measurement
+```
+
+On Windows, you can also launch **Stoner Measurement (stoner_measurement)** from the Start menu
+when Conda shortcuts are enabled.
+
+### Optional controller extensions
+
+Install the controller packages your rig needs from the companion
+[Stoner Measurement extensions repository][controller-extensions].
+
+- **Motor control** (`stoner_measurement_motor`) adds a panel, position commands, angle scans and sweeps, and a monitor.
+- **Pressure and mass flow** (`stoner_measurement_pressure`) adds a panel, gauge and flow drivers,
+  and vacuum-system steps.
+- **X-ray diffractometer** (`stoner_measurement_xray`) adds a panel, the Wharfedale driver,
+  and angle set, read and scan steps.
+- **DAQ magnet control** (`stoner_measurement_daq_magnet`) adds a panel and field set, scan, sweep and monitor steps
+  for NI-DAQmx or simulation.
+
+For example, add motor control to the existing Conda environment with the following command.
+Use the corresponding package name for each other controller you need.
+
+```bash
+conda install -n stoner_measurement -c conda-forge -c phygbu stoner_measurement_motor
+```
+
+Restart Stoner Measurement after installing an extension. If needed, enable its controller in
+**Preferences → Features** and restart again. Open the controller from
+**Engines** and find its packaged operator guide under **Help → Extension Guides**.
+See the [installation guide](docs/installation.rst#optional-controller-extensions)
+for package names, minimum core versions and installation instructions.
+
+[controller-extensions]: https://github.com/gb119/stoner_measurement_extensions
+
+### Install from PyPI
 
 - Python 3.12 or newer
 - A working Qt environment via one of the supported bindings
@@ -207,8 +249,6 @@ procedure manually.
   included in the project dependencies and supplied Conda environments)
 - Instrument-specific dependencies if you want to use hardware drivers beyond
   the basic application install
-
-### Install from PyPI
 
 ```bash
 pip install stoner_measurement

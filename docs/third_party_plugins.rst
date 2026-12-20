@@ -62,9 +62,12 @@ extension and register it in ``pyproject.toml``.
 
 Use a stable, namespaced entry-point name. The value points to a non-empty
 string, such as ``GUIDE_TITLE = "Microscope Control"``, in a lightweight
-package. Bundle a self-contained UTF-8 ``guide.html`` in that same package.
-Embed any styles and images the guide needs offline. Stoner Measurement
-caches the file locally and opens it in the default browser.
+package. Bundle ``guide.chm`` in that package for the Windows HTML Help viewer.
+Use the operator guide as the opening topic and include the extension's sequence
+command reference in the contents. Bundle a self-contained UTF-8 ``guide.html``
+for browser viewing on other platforms and for builds without compiled help.
+Embed the styles and images needed by that HTML page. Stoner Measurement caches
+the selected file locally before opening it.
 
 Guide discovery imports that package to read the title. Keep its imports
 independent of controller and driver setup. The menu includes the guide

@@ -15,7 +15,8 @@ a complete scan, filtering, fitting, plotting and saving walkthrough.
 
 **Experienced users:** use the measurement reference for execution order,
 expressions, data tables, display choices, local configuration and rig controls.
-These pages explain how to operate and compose existing features.
+See :ref:`optional-controller-extensions` to add motor, pressure and mass-flow,
+X-ray diffractometer or DAQ magnet control.
 
 **Developers:** use the extension guides for sequence plugins or display
 factories, the data/protocol references for integration contracts, and

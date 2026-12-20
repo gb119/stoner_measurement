@@ -18,20 +18,25 @@ from platformdirs import user_cache_path
 HELP_FILENAME = "stoner_measurement.chm"
 EXTENSION_GUIDE_GROUP = "stoner_measurement.user_guides"
 EXTENSION_GUIDE_FILENAME = "guide.html"
+EXTENSION_COMPILED_GUIDE_FILENAME = "guide.chm"
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class ExtensionGuide:
-    """An installed extension's menu title and self-contained HTML resource."""
+    """An installed extension's menu title and offline guide resource."""
 
     guide_id: str
     title: str
     resource: Traversable
 
     def open(self) -> None:
-        """Launch the local guide in the default browser, or raise OSError."""
+        """Launch the local guide in its viewer, or raise OSError."""
+        if self.resource.name == EXTENSION_COMPILED_GUIDE_FILENAME:
+            target = _cache_guide(self.resource, EXTENSION_COMPILED_GUIDE_FILENAME)
+            os.startfile(str(target))  # nosec B606 - fixed packaged resource
+            return
         target = _cache_guide(self.resource, EXTENSION_GUIDE_FILENAME)
         if not webbrowser.open(target.as_uri()):
             raise OSError(f"No browser could open {self.title}.")
@@ -42,7 +47,8 @@ def discover_extension_guides() -> tuple[ExtensionGuide, ...]:
 
     The entry-point name is a stable ID. The value names a lightweight
     package and a string attribute containing the menu title. The package
-    must contain a self-contained `guide.html` resource.
+    can bundle a `guide.chm` resource for Windows and a self-contained
+    `guide.html` resource for browser viewing.
     """
     guides: dict[str, ExtensionGuide] = {}
     for entry in importlib.metadata.entry_points(group=EXTENSION_GUIDE_GROUP):
@@ -53,9 +59,14 @@ def discover_extension_guides() -> tuple[ExtensionGuide, ...]:
             title = entry.load()
             if not isinstance(title, str) or not title.strip():
                 raise ValueError("The guide title must be a non-empty string.")
-            resource = importlib.resources.files(entry.module).joinpath(EXTENSION_GUIDE_FILENAME)
+            package = importlib.resources.files(entry.module)
+            resource = package.joinpath(EXTENSION_GUIDE_FILENAME)
+            if sys.platform == "win32":
+                compiled = package.joinpath(EXTENSION_COMPILED_GUIDE_FILENAME)
+                if compiled.is_file():
+                    resource = compiled
             if not resource.is_file():
-                raise FileNotFoundError(EXTENSION_GUIDE_FILENAME)
+                raise FileNotFoundError(resource.name)
         except Exception as exc:  # noqa: BLE001 - one broken extension must not block the Help menu
             logger.warning("Unable to register extension guide %s: %s", entry.name, exc)
             continue

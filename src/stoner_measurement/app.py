@@ -2171,7 +2171,7 @@ class MeasurementApp(QMainWindow):
             QMessageBox.warning(self, "User Guide", str(exc))
 
     def _on_extension_guide(self, guide: ExtensionGuide) -> None:
-        """Open a packaged extension guide in the default browser."""
+        """Open a packaged extension guide in its viewer."""
         try:
             guide.open()
         except OSError as exc:
