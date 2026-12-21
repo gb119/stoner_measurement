@@ -415,7 +415,6 @@ class TestSequenceSerializer:
         assert data["steps"][0]["sub_steps"][0]["plugin"]["instance_name"] == "inner"
 
     def test_tdi_data_file_reconstructs_sequence_json(self, tmp_path):
-        import json
         from math import inf, isnan
 
         from stoner_measurement.core.sequence_metadata import sequence_json_from_data_file
