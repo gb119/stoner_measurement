@@ -321,17 +321,38 @@ class TestSaveCommand:
         assert restored[1].instance_name == "sibling"
 
     def test_execute_tdi_values_in_metadata(self, qapp, engine, tmp_path):
+        import numpy as np
+        import pandas as pd
+
+        from stoner_measurement.core.sequence_metadata import metadata_from_flattened
+
         cmd = SaveCommand()
         engine.add_plugin("save", cmd)
-        # Set a fake scalar value *after* add_plugin so _rebuild_data_catalogs
-        # does not overwrite it.
-        engine._namespace["_values"] = {"test:reading": "42.0"}  # noqa: SLF001
+        # Populate the outputs after add_plugin rebuilds the value catalogue.
+        engine._namespace.update(
+            matrix=np.array([[1.25, np.nan], [np.inf, -np.inf]]),
+            single=np.array([3.0]),
+            empty=np.empty((2, 0)),
+            missing=pd.NA,
+            _values={
+                "test:reading": "42.0",
+                "matrix": "matrix",
+                "single": "single",
+                "empty": "empty",
+                "missing": "missing",
+            },
+        )
         out_file = tmp_path / "out.txt"
         cmd.path_expr = repr(str(out_file))
         cmd.execute()
 
-        text = out_file.read_text()
+        text = out_file.read_text(encoding="utf-8")
         assert "outputs.test:reading{float}=42.0" in text
+        metadata = metadata_from_flattened(line.split("\t", 1)[0] for line in text.splitlines()[1:])
+        np.testing.assert_equal(metadata["outputs"]["matrix"], [[1.25, np.nan], [np.inf, -np.inf]])
+        assert metadata["outputs"]["single"] == 3.0
+        assert metadata["outputs"]["empty"] == [[], []]
+        assert metadata["outputs"]["missing"] is pd.NA
 
     def test_execute_tdi_numerical_data_rows(self, qapp, engine, tmp_path):
         from stoner_measurement.plugins.trace import DummyPlugin
@@ -387,6 +408,35 @@ class TestSaveCommand:
             "source:IV:Voltage (V)",
             "source:IV:Resistance (Ω)",
         ]
+
+    @pytest.mark.parametrize("incremental", [False, True])
+    def test_tdi_keeps_columns_with_nonnumeric_cells(self, qapp, engine, tmp_path, incremental):
+        import numpy as np
+        import pandas as pd
+
+        from stoner_measurement.core import TraceData
+
+        trace = TraceData(
+            pd.DataFrame(
+                {"x": [0, 1, 2], "voltage": ["1.25", "invalid", pd.NA], "resistance": [10, 20, 30]}
+            )
+        )
+        cmd = SaveCommand()
+        engine.add_plugin("save", cmd)
+        engine._namespace.update(trace=trace, _traces={"source:IV": "trace"})
+        cmd.incremental_save = incremental
+        out_file = tmp_path / "out.txt"
+        cmd.path_expr = repr(str(out_file))
+        cmd.execute()
+
+        table = pd.read_csv(out_file, sep="\t", nrows=3)
+        assert list(table.columns[1:]) == [
+            "source:IV:x ()",
+            "source:IV:voltage ()",
+            "source:IV:resistance ()",
+        ]
+        np.testing.assert_equal(table.iloc[:, 2].to_numpy(), [1.25, np.nan, np.nan])
+        np.testing.assert_equal(table.iloc[:, 3].to_numpy(), [10, 20, 30])
 
     def test_execute_creates_parent_dirs(self, qapp, engine, tmp_path):
         cmd = SaveCommand()
@@ -865,6 +915,59 @@ class TestSaveCommand:
         assert second_lines[: len(first_lines)] == first_lines
         assert len(second_lines) == len(first_lines) + 3
         assert [line.split("\t")[1] for line in second_lines[-3:]] == ["40.0", "41.0", "42.0"]
+
+    @pytest.mark.parametrize("initial_rows", [2, 40])
+    def test_incremental_tdi_backfills_new_columns(self, qapp, engine, tmp_path, initial_rows):
+        import pandas as pd
+
+        from stoner_measurement.core import TraceData
+        from stoner_measurement.plugins.trace import DummyPlugin
+
+        dummy = DummyPlugin()
+        cmd = SaveCommand()
+        engine.add_plugin("dummy", dummy)
+        engine.add_plugin("save", cmd)
+        engine.update_step_plugin_catalog([dummy, cmd])
+        cmd.incremental_save = True
+        path = tmp_path / "growing.txt"
+        cmd.path_expr = repr(str(path))
+
+        def save(columns):
+            trace = TraceData(pd.DataFrame(columns), names={"x": "Time\tstep"})
+            dummy.data = {"Dummy": trace}
+            cmd.execute()
+            return [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()]
+
+        initial_header, *initial_data = save({"x": range(initial_rows), "y": [10] * initial_rows})
+        assert initial_header == [
+            "TDI Format 2.0",
+            r"dummy:Dummy:Time\tstep ()",
+            "dummy:Dummy:y ()",
+        ]
+
+        # A new column arrives before both old columns, and the live trace has replaced old values.
+        next_rows = initial_rows + 1
+        header, *data = save(
+            {"new": [30] * next_rows, "y": [20] * next_rows, "x": [99] * next_rows}
+        )
+        assert header == [*initial_header, "dummy:Dummy:new ()"]
+        assert all(len(row) == len(header) for row in data)
+        assert [row[:3] for row in data[:initial_rows]] == initial_data[:initial_rows]
+        assert all(isnan(float(row[3])) for row in data[:initial_rows])
+        assert data[initial_rows][1:] == ["99.0", "20.0", "30.0"]
+        assert [row[0] for row in data[: len(initial_data)]] == [row[0] for row in initial_data]
+        assert all(row[1:] == ["", "", ""] for row in data[next_rows:])
+
+        # An absent column leaves a NaN on the next row without shifting the other readings.
+        final_header, *final_data = save(
+            {"new": [40] * (next_rows + 1), "x": [100] * (next_rows + 1)}
+        )
+        assert final_header == header
+        assert final_data[:next_rows] == data[:next_rows]
+        assert all(len(row) == len(header) for row in final_data)
+        assert final_data[next_rows][1] == "100.0"
+        assert isnan(float(final_data[next_rows][2]))
+        assert final_data[next_rows][3] == "40.0"
 
     @pytest.mark.parametrize("save_format", ["tdi", "nexus"])
     @pytest.mark.parametrize("starts_empty", [False, True])

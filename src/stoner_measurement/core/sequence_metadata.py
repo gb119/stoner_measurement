@@ -5,8 +5,11 @@ from __future__ import annotations
 import ast
 import pathlib
 import re
+import warnings
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
+
+import pandas as pd
 
 if TYPE_CHECKING:
     from stoner_measurement.plugins.base_plugin import BasePlugin
@@ -47,7 +50,7 @@ def sequence_json_from_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
     Dotted paths must be in depth-first order and may only descend one level
     at a time.  Thus ``["a", "a.b", "a.b.c"]`` is valid, while
     ``["a", "a.b.c"]`` is rejected because the ``a.b`` parent is absent.
-    Existing flat sequence lists remain valid.
+    Existing flat sequence lists remain valid. Pandas missing values become JSON nulls.
     """
     from stoner_measurement import __version__
 
@@ -82,7 +85,7 @@ def sequence_json_from_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
         plugin_json = metadata.get(instance_name)
         if not isinstance(plugin_json, dict):
             raise ValueError(f"Missing plugin configuration for sequence step {instance_name!r}")
-        node: dict[str, Any] = {"plugin": plugin_json}
+        node: dict[str, Any] = {"plugin": _sequence_json_value(plugin_json)}
         if depth:
             stack[-1][1].setdefault("sub_steps", []).append(node)
         else:
@@ -91,10 +94,23 @@ def sequence_json_from_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
         seen.add(path)
 
     return {
-        "version": metadata.get("version", __version__),
-        "display_plugin": metadata.get("display_plugin", "cartesian"),
+        "version": _sequence_json_value(metadata.get("version", __version__)),
+        "display_plugin": _sequence_json_value(metadata.get("display_plugin", "cartesian")),
         "steps": roots,
     }
+
+
+def _sequence_json_value(value: Any) -> Any:
+    """Translate pandas' missing marker into a JSON-serializable value."""
+    if value is pd.NA:
+        return None
+    if isinstance(value, dict):
+        return {key: _sequence_json_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_sequence_json_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_sequence_json_value(item) for item in value)
+    return value
 
 
 def metadata_from_flattened(entries: Iterable[str]) -> dict[str, Any]:
@@ -104,8 +120,9 @@ def metadata_from_flattened(entries: Iterable[str]) -> dict[str, Any]:
         match = _METADATA_ENTRY_RE.match(entry)
         if match is None:
             continue
-        tokens = _metadata_path_tokens(match.group("path"))
-        value = _metadata_value(match.group("type"), match.group("value"))
+        path, type_name, representation = match.groups()
+        tokens = _metadata_path_tokens(path)
+        value = _metadata_value(path, type_name, representation)
         _assign_metadata_value(result, tokens, value)
     return result
 
@@ -134,16 +151,29 @@ def _metadata_path_tokens(path: str) -> list[str | int]:
     return tokens
 
 
-def _metadata_value(type_name: str, representation: str) -> Any:
-    """Parse the safe literal representation stored in a metadata leaf."""
+class _NonFiniteLiterals(ast.NodeTransformer):
+    """Recognise the names used by repr() for non-finite floats."""
+
+    def visit_Name(self, node: ast.Name) -> ast.expr:  # pylint: disable=invalid-name
+        """Allow non-finite values inside literal containers as well as on their own."""
+        if node.id in {"nan", "inf"}:
+            return ast.copy_location(ast.Constant(float(node.id)), node)
+        return node
+
+
+def _metadata_value(path: str, type_name: str, representation: str) -> Any:
+    """Read metadata literals and preserve unfamiliar representations as text."""
+    if representation == "<NA>":
+        return pd.NA
     try:
-        return ast.literal_eval(representation)
-    except (SyntaxError, ValueError):
-        if type_name == "float" and representation in {"nan", "inf", "-inf"}:
-            return float(representation)
-        raise ValueError(
-            f"Invalid {type_name} value in flattened metadata: {representation!r}"
-        ) from None
+        literal = ast.parse(representation.lstrip(" \t"), mode="eval")
+        return ast.literal_eval(_NonFiniteLiterals().visit(literal))
+    except (SyntaxError, TypeError, ValueError):
+        warnings.warn(
+            f"Unrecognised metadata value at {path!r} ({type_name}). Preserving it as text.",
+            stacklevel=3,
+        )
+        return representation
 
 
 def _assign_metadata_value(root: dict[str, Any], tokens: list[str | int], value: Any) -> None:

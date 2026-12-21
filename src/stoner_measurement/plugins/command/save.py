@@ -12,9 +12,12 @@ import ast
 import importlib
 import pathlib
 import re
+from collections import defaultdict, deque
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import partial
+from itertools import islice
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
@@ -45,6 +48,7 @@ from stoner_measurement.ui.widgets import WrappingLabel
 
 #: Regex matching the start of a Python string literal (with optional prefix).
 _STRING_EXPR_RE = re.compile(r'^(?P<leading>\s*)(?P<prefix>[fFrRbBuU]*)(?P<quote>["\'])')
+_TDI_CELL_ESCAPES = str.maketrans({"\t": r"\t", "\r": r"\r", "\n": r"\n"})
 
 
 @dataclass(frozen=True)
@@ -134,37 +138,87 @@ class TdiSaveWriter(BaseSaveWriter):
         start: int,
         stop: int,
     ) -> None:
-        dest.parent.mkdir(parents=True, exist_ok=True)
         if stop <= start:
             return
+        with dest.open(encoding="utf-8") as handle:
+            marker, *saved_headers = handle.readline().rstrip("\n").split("\t")
+        if marker != self.label:
+            raise ValueError(f"{dest} does not have a {self.label} header")
+
+        headers, values = self._align_columns(saved_headers, payload.columns)
         columns = [
-            _incremental_values(values, start - payload.row_offset, stop - payload.row_offset)
-            for _, values in payload.columns
+            _incremental_values(column, start - payload.row_offset, stop - payload.row_offset)
+            for column in values
         ]
         metadata = payload.metadata
         lines = []
         for index, row in enumerate(zip(*columns, strict=True), start):
             meta_cell = metadata[index] if index < len(metadata) else ""
-            lines.append("\t".join([meta_cell, *map(str, row)]))
-        if start < len(metadata):
-            # Fill the data cells beside the existing metadata without replacing saved readings.
-            existing = dest.read_text(encoding="utf-8").splitlines()
-            lines = existing[: start + 1] + lines + existing[stop + 1 :]
-            dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            return
-        with dest.open("a", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + "\n")
+            lines.append("\t".join([meta_cell.translate(_TDI_CELL_ESCAPES), *map(str, row)]) + "\n")
+        added_columns = len(headers) - len(saved_headers)
+        if added_columns or start < len(metadata):
+            self._rewrite_rows(dest, headers, added_columns, lines, start, stop)
+        else:
+            with dest.open("a", encoding="utf-8") as handle:
+                handle.writelines(lines)
+
+    @staticmethod
+    def _align_columns(
+        saved_headers: list[str], columns: list[tuple[str, np.ndarray]]
+    ) -> tuple[list[str], list[np.ndarray]]:
+        """Keep saved columns in place and append any newly available columns."""
+        slots: dict[str, deque[int]] = defaultdict(deque)
+        for index, header in enumerate(saved_headers):
+            slots[header].append(index)
+        headers = saved_headers.copy()
+        aligned = [np.empty(0)] * len(headers)
+        for label, values in columns:
+            header = label.translate(_TDI_CELL_ESCAPES)
+            if slots[header]:
+                aligned[slots[header].popleft()] = values
+            else:
+                headers.append(header)
+                aligned.append(values)
+        return headers, aligned
+
+    def _rewrite_rows(
+        self,
+        dest: pathlib.Path,
+        headers: list[str],
+        added_columns: int,
+        lines: list[str],
+        start: int,
+        stop: int,
+    ) -> None:
+        """Extend saved rows and fill the new rows alongside the original metadata."""
+        with TemporaryDirectory(dir=dest.parent) as directory:
+            replacement = pathlib.Path(directory) / dest.name
+            with (
+                dest.open(encoding="utf-8") as existing,
+                replacement.open("w", encoding="utf-8") as output,
+            ):
+                next(existing)  # Replace the old header.
+                output.write("\t".join([self.label, *headers]) + "\n")
+                for line in islice(existing, start):
+                    output.write(line.removesuffix("\n") + "\tnan" * added_columns + "\n")
+                output.writelines(lines)
+                # Unused metadata rows still need a cell for each data column.
+                for line in islice(existing, stop - start, None):
+                    output.write(line.removesuffix("\n") + "\t" * added_columns + "\n")
+            replacement.replace(dest)
 
     def build_rows(self, *, payload: SavePayload) -> list[list[str]]:
         """Build row-wise TDI table data from metadata and numeric columns."""
-        header_row = ["TDI Format 2.0"] + [col[0] for col in payload.columns]
+        header_row = [self.label] + [
+            label.translate(_TDI_CELL_ESCAPES) for label, _ in payload.columns
+        ]
         max_data_len = max((len(col[1]) for col in payload.columns), default=0)
         n_rows = max(len(payload.metadata), max_data_len)
         rows: list[list[str]] = [header_row]
         for i in range(n_rows):
             meta_cell = payload.metadata[i] if i < len(payload.metadata) else ""
             data_cells = [str(col[1][i]) if i < len(col[1]) else "" for col in payload.columns]
-            rows.append([meta_cell] + data_cells)
+            rows.append([meta_cell.translate(_TDI_CELL_ESCAPES)] + data_cells)
         return rows
 
 
@@ -354,9 +408,9 @@ def _flatten_to_metadata(obj: Any, prefix: str = "") -> list[str]:
 
     Each leaf value is formatted as ``{prefix}{typename}={repr(value)}``.
     Nested dict keys are joined to the prefix with a ``.`` separator; list
-    indices use ``[{index}]`` notation.  Any object with an ``.item()`` method
-    (e.g. a numpy scalar) is converted to its Python native equivalent before
-    formatting so that type names and ``repr`` output are clean.
+    indices use ``[{index}]`` notation. Arrays use the same indexed notation
+    as lists, with single-element arrays retaining their scalar representation.
+    Scalar objects with an ``.item()`` method are converted to Python values.
 
     Args:
         obj (Any):
@@ -382,6 +436,12 @@ def _flatten_to_metadata(obj: Any, prefix: str = "") -> list[str]:
         >>> _flatten_to_metadata("hello", "s")
         ["s{str}='hello'"]
     """
+    if isinstance(obj, np.ndarray) and obj.size != 1:
+        values = obj.tolist()
+        if obj.size == 0:
+            return [f"{prefix}{{list}}={values!r}"]
+        obj = values
+
     entries: list[str] = []
     if isinstance(obj, dict):
         for k in sorted(obj, key=str):
@@ -404,8 +464,16 @@ def _to_float_or_nan(value: Any) -> float:
     """Return *value* as float, or NaN when it cannot be converted."""
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return float("nan")
+
+
+def _numeric_column(values: pd.Series) -> np.ndarray:
+    """Copy a column as floats, using NaN for cells that cannot be converted."""
+    try:
+        return values.to_numpy(dtype=float, copy=True, na_value=np.nan)
+    except (TypeError, ValueError, OverflowError):
+        return np.fromiter(map(_to_float_or_nan, values), dtype=float, count=len(values))
 
 
 class SaveCommand(CommandPlugin):
@@ -437,20 +505,24 @@ class SaveCommand(CommandPlugin):
     Earlier points without a captured sample get NaN in those columns.
     For other incremental exports the longest selected table determines the
     range, and shorter tables carry their last available value forward.
+    Incremental TDI files retain their column order and add newly discovered
+    columns at the end, filling previously saved rows with NaN in those columns.
 
     The default **TDI Format 2.0** text file is structured as follows:
 
     * The top-left cell (row 0, column 0) contains ``"TDI Format 2.0"``.
     * The remaining cells of row 0 are trace column headers with the form
       ``"{channel_name}:{axis_label} ({axis_units})"``.
+      Tabs and line breaks in headers are written as escape sequences.
     * The remaining cells of column 0 (rows 1 onwards) hold a flattened
       metadata snapshot. ``sequence`` is the depth-first list of dotted
       instance paths; each path's final component names a top-level serialised
-      configuration item, alongside evaluated ``outputs`` scalar readings.
+      configuration item, alongside evaluated ``outputs`` readings.
       Nested dicts are flattened using ``.`` separators; list items use
       ``[{index}]`` notation.
     * The remaining cells (rows 1 onwards, columns 1 onwards) contain the
-      numerical data from each column.
+      numerical data from each column. Cells that cannot be converted to
+      numbers are written as NaN.
 
     If a parent directory does not exist it is created automatically.  When
     :attr:`no_overwrite` is ``True`` (the default) and the resolved path
@@ -800,17 +872,10 @@ class SaveCommand(CommandPlugin):
         self, *, ns: dict[str, Any], trace_keys: set[str] | None
     ) -> list[tuple[str, np.ndarray]]:
         """Copy the selected columns for a complete snapshot."""
-        columns = []
-        failed = set()
-        for key, header, values in self._trace_columns(self._selected_traces(ns, trace_keys)):
-            if key in failed:
-                continue
-            try:
-                columns.append((header, values.to_numpy(dtype=float, copy=True)))
-            except (TypeError, ValueError) as exc:
-                failed.add(key)
-                self.log.debug("Failed to convert trace %r: %s", key, exc)
-        return columns
+        return [
+            (header, _numeric_column(values))
+            for _, header, values in self._trace_columns(self._selected_traces(ns, trace_keys))
+        ]
 
     def _save_incrementally(
         self, trace_keys: set[str] | None, writer: BaseSaveWriter, no_overwrite: bool
@@ -871,10 +936,7 @@ class SaveCommand(CommandPlugin):
             for header, values in live_columns.get(key, []):
                 # Include the last available value if a shorter trace ends before this slice.
                 window = values.iloc[min(start, max(0, len(values) - 1)) : stop]
-                try:
-                    data = window.to_numpy(dtype=float, copy=True)
-                except (TypeError, ValueError):
-                    data = np.fromiter((_to_float_or_nan(value) for value in window), dtype=float)
+                data = _numeric_column(window)
                 columns.append((header, _incremental_values(data, 0, stop - start)))
             for header, value in point_values.get(key, []):
                 data = np.full(stop - start, np.nan)

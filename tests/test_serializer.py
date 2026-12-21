@@ -415,6 +415,9 @@ class TestSequenceSerializer:
         assert data["steps"][0]["sub_steps"][0]["plugin"]["instance_name"] == "inner"
 
     def test_tdi_data_file_reconstructs_sequence_json(self, tmp_path):
+        import json
+        from math import inf, isnan
+
         from stoner_measurement.core.sequence_metadata import sequence_json_from_data_file
 
         path = tmp_path / "measurement.txt"
@@ -422,20 +425,28 @@ class TestSequenceSerializer:
             "TDI Format 2.0\tTrace (V)\n"
             "outer.class{str}='some.module.Outer'\t1.0\n"
             "outer.instance_name{str}='outer'\t2.0\n"
-            "sequence[0]{str}='outer'\t3.0\n",
+            "sequence[0]{str}='outer'\t3.0\n"
+            "outputs.reading{NAType}=<NA>\t\n"
+            "outputs.unknown{identifier}=unrecognised\t\n"
+            "outer.optional_settings[0]{NAType}=<NA>\t\n"
+            "outer.label{str}='<NA>'\t\n"
+            "outer.levels{list}=[[nan, inf], [-inf, 1.0]]\t\n",
             encoding="utf-8",
         )
 
-        data = sequence_json_from_data_file(path)
+        with pytest.warns(UserWarning, match=r"outputs\.unknown.*identifier") as warnings:
+            data = sequence_json_from_data_file(path)
+        assert len(warnings) == 1
 
-        assert data["steps"] == [
-            {
-                "plugin": {
-                    "class": "some.module.Outer",
-                    "instance_name": "outer",
-                }
-            }
-        ]
+        (step,) = json.loads(json.dumps(data))["steps"]
+        plugin = step["plugin"]
+        assert plugin["class"] == "some.module.Outer"
+        assert plugin["instance_name"] == "outer"
+        assert plugin["optional_settings"] == [None]
+        assert plugin["label"] == "<NA>"
+        assert isnan(plugin["levels"][0][0])
+        assert plugin["levels"][0][1] == inf
+        assert plugin["levels"][1] == [-inf, 1.0]
 
     def test_sequence_from_json_renames_reserved_instance_and_references(self, qapp):
         from stoner_measurement.core.serializer import (
