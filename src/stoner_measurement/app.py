@@ -53,7 +53,7 @@ from stoner_measurement.builtin_controllers import (
 from stoner_measurement.core.controller_providers import ControllerRegistry
 from stoner_measurement.core.plugin_manager import PluginManager
 from stoner_measurement.core.sequence_engine import ScriptFailure, SequenceEngine
-from stoner_measurement.core.sequence_view import SequenceView as SequenceView
+from stoner_measurement.core.sequence_view import SequenceView as _SequenceView
 from stoner_measurement.qt_compat import pyqtSlot
 from stoner_measurement.resources import (
     find_predefined_sequence,
@@ -90,6 +90,9 @@ from stoner_measurement.ui.value_watch import ValueWatchWindow
 from stoner_measurement.user_guide import ExtensionGuide, discover_extension_guides, open_user_guide
 
 logger = logging.getLogger(__name__)
+
+# Keep the original import path for callers of stoner_measurement.app.SequenceView.
+SequenceView = _SequenceView
 
 _RECENT_SEQUENCES_KEY = "recentFiles/sequences"
 _RECENT_SCRIPTS_KEY = "recentFiles/scripts"
