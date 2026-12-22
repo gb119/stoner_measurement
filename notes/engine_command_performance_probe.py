@@ -16,17 +16,14 @@ from qtpy.QtWidgets import QApplication
 
 from stoner_measurement.core.controller_polling import ControllerTimer, ControllerUpdates
 from stoner_measurement.core.sequence_engine import SequenceEngine
-from stoner_measurement.instruments.xray import SimulatedXrayDiffractometer
-from stoner_measurement.motor_control.engine import MotorControllerEngine
-from stoner_measurement.plugins.command import (
-    SetDiffractometerCommand,
-    SetFieldCommand,
-    SetPositionCommand,
-    SetTemperatureCommand,
-)
-from stoner_measurement.plugins.state_scan import MotorControllerScanPlugin
-from stoner_measurement.pressure_control.engine import PressureControllerEngine
-from stoner_measurement.xray_control import XrayControllerEngine, XrayMotionMode
+from stoner_measurement.plugins.command import SetFieldCommand, SetTemperatureCommand
+from stoner_measurement_motor.controller import MotorControllerEngine
+from stoner_measurement_motor.plugins.scan import MotorControllerScanPlugin
+from stoner_measurement_motor.plugins.set_position import SetPositionCommand
+from stoner_measurement_pressure.controller import PressureControllerEngine
+from stoner_measurement_xray.controller import XrayControllerEngine, XrayMotionMode
+from stoner_measurement_xray.instruments import SimulatedXrayDiffractometer
+from stoner_measurement_xray.plugins.set_angle import SetDiffractometerCommand
 
 
 class SimulatedController:

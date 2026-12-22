@@ -21,6 +21,14 @@ def test_builtin_command_exports_resolve_without_pressure():
         assert getattr(command, name) is not None
 
 
+@pytest.mark.parametrize("package", ["motor_control", "pressure_control", "xray_control", "daq_magnet_control"])
+def test_retired_controller_packages_are_absent_from_core(package):
+    spec = find_spec(f"stoner_measurement.{package}")
+
+    # Editable checkouts can retain an empty namespace if an old bytecode cache remains.
+    assert spec is None or spec.origin is None
+
+
 @pytest.mark.parametrize(("feature", "provider"), [("xray", "xray"), ("pressure", "pressure"), ("motor_position", "motor")])
 @pytest.mark.parametrize("enabled", [True, False])
 def test_explicit_profile_overrides_the_legacy_feature(feature, provider, enabled):

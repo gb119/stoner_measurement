@@ -2466,3 +2466,7 @@ enough evidence to remove distinct branch, error-path, or lifecycle contracts.
 - The four installed extension suites passed on both bindings (333 tests per
   binding), including loading historical sequences and running generated scripts
   that refer to their old plugin class paths.
+- After removing the four former controller packages, fresh core wheels omit
+  their namespaces. The developer probe imports the controller implementations
+  from the extensions. All 33 aliases still resolve, and the focused core
+  checks passed on PyQt5 and PyQt6 (22 tests per binding).
