@@ -22,7 +22,7 @@ from stoner_measurement.temperature_control import (
     TemperaturePublisher,
 )
 
-__version__ = "0.10.0rc3"
+__version__ = "0.10.0rc4"
 __author__ = "Gavin Burnell"
 
 __all__ = [
