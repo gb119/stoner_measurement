@@ -50,12 +50,9 @@ laboratory instruments:
 * :class:`~stoner_measurement.instruments.srs.SRS830` — concrete lock-in amplifier driver
 * :class:`~stoner_measurement.instruments.lakeshore.LakeshoreM81LockIn` —
   concrete lock-in amplifier driver
-* :class:`~stoner_measurement.instruments.thorlabs.ThorlabsHDR50` — concrete motor driver
 * :class:`~stoner_measurement.instruments.simulated.SimulatedTemperatureController` —
   concrete simulated temperature controller
 * :class:`~stoner_measurement.instruments.simulated.SimulatedMagnetController` — concrete simulated magnet controller
-* :class:`~stoner_measurement.instruments.simulated.SimulatedMotorController` — concrete simulated motor controller
-* :class:`~stoner_measurement.instruments.thorlabs.ThorlabsKDC101KPRMTE` — concrete motor driver
 * :class:`~stoner_measurement.instruments.agilent.AgilentE5062A` — concrete ENA driver
 * :class:`~stoner_measurement.instruments.agilent.AgilentN5222A` — concrete PNA driver
 """
@@ -135,7 +132,6 @@ from stoner_measurement.instruments.network_analyser import (
 )
 from stoner_measurement.instruments.simulated import (
     SimulatedMagnetController,
-    SimulatedMotorController,
     SimulatedTemperatureController,
 )
 from stoner_measurement.instruments.source_meter import (
@@ -162,7 +158,6 @@ from stoner_measurement.instruments.temperature_controller import (
     TemperatureStatus,
     ZoneEntry,
 )
-from stoner_measurement.instruments.thorlabs import ThorlabsHDR50, ThorlabsKDC101KPRMTE
 
 __all__ = [
     "AgilentE5062A",
@@ -229,7 +224,6 @@ __all__ = [
     "SensorStatus",
     "SourceMeter",
     "SimulatedMagnetController",
-    "SimulatedMotorController",
     "SimulatedTemperatureController",
     "SourceMeterCapabilities",
     "SourceMode",
@@ -237,8 +231,6 @@ __all__ = [
     "SweepConfiguration",
     "SweepSpacing",
     "SweepType",
-    "ThorlabsHDR50",
-    "ThorlabsKDC101KPRMTE",
     "TemperatureController",
     "TemperatureReading",
     "TemperatureStatus",
@@ -247,6 +239,13 @@ __all__ = [
     "TriggerSource",
     "ZoneEntry",
 ]
+
+
+_MOTOR_EXPORTS = {
+    "SimulatedMotorController": "instruments.simulated",
+    "ThorlabsHDR50": "instruments.thorlabs",
+    "ThorlabsKDC101KPRMTE": "instruments.thorlabs",
+}
 
 
 _XRAY_EXPORTS = {
@@ -279,6 +278,10 @@ _PRESSURE_EXPORTS = {
 
 
 def __getattr__(name: str):
+    if name in _MOTOR_EXPORTS:
+        from stoner_measurement.core.externalised_controllers import motor_compat_attr
+
+        return motor_compat_attr(_MOTOR_EXPORTS[name], name)
     if name in _PRESSURE_EXPORTS:
         from stoner_measurement.core.externalised_controllers import extension_compat_attr
 

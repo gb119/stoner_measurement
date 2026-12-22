@@ -2,7 +2,6 @@
 
 from stoner_measurement.instruments import (
     SimulatedMagnetController,
-    SimulatedMotorController,
     SimulatedTemperatureController,
 )
 from stoner_measurement.magnet_control import (
@@ -33,7 +32,6 @@ __all__ = [
     "LoopSettings",
     "MagnetControllerEngine",
     "SimulatedMagnetController",
-    "SimulatedMotorController",
     "SimulatedTemperatureController",
     "MagnetEngineState",
     "MagnetEngineStatus",
@@ -66,6 +64,7 @@ _MOTOR_EXPORTS = {
     "MotorPublisher": "controller",
     "MotorReading": "controller",
     "MotorStabilityConfig": "controller",
+    "SimulatedMotorController": "instruments.simulated",
 }
 
 

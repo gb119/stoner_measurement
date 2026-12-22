@@ -2439,3 +2439,18 @@ enough evidence to remove distinct branch, error-path, or lifecycle contracts.
 - The application integration, UI widget, serializer and resource suites
   passed with 250 passed and 6 skipped under offscreen PyQt5. Full pytest
   collection found 5,199 tests.
+
+## Controller extension ownership audit
+
+- Moved the Thorlabs driver, simulated motor and APT selector tests to the
+  motor extension. Core retains the motor contract and motion planning tests
+  in `tests/unit/instruments/contracts/test_motor_controller.py`.
+- The motor provider workflow checks that instrument entry points preserve the
+  three saved driver names. The core discovery test checks that none of those
+  names is registered without extension entry points.
+- `pytest --collect-only -q` collected 5,166 core tests. Against a clean core
+  wheel and an independently installed test provider, the focused core suites
+  passed on PyQt5 (531 passed, 1 skipped) and PyQt6 (55 passed).
+- The normal extension builds produced wheels with both guide formats. All four
+  extension suites passed against the installed wheels under each Qt binding
+  (333 passed per binding).

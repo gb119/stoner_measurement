@@ -16,7 +16,6 @@ dependencies:
   - python-build
   - twine
   - check-manifest
-  - pyft232>=0.12
   - setuptools>=77
   # Runtime dependencies
   - asteval>=1.0
@@ -37,7 +36,6 @@ dependencies:
   - scipy>=1.17.1
   # Instrument communication
   - nidaqmx-python>=1.0
-  - pylablib>=1.4
   - pyserial>=3.5
   - pyvisa>=1.13
   # Testing

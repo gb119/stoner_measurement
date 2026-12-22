@@ -1,6 +1,7 @@
-"""Thorlabs instrument drivers."""
+"""Compatibility imports for Thorlabs drivers in the motor extension."""
 
-from stoner_measurement.instruments.thorlabs.hdr50 import ThorlabsHDR50
-from stoner_measurement.instruments.thorlabs.kdc101_kprmte import ThorlabsKDC101KPRMTE
+from functools import partial
 
-__all__ = ["ThorlabsHDR50", "ThorlabsKDC101KPRMTE"]
+from stoner_measurement.core.externalised_controllers import motor_compat_attr
+
+__getattr__ = partial(motor_compat_attr, "instruments.thorlabs")

@@ -54,7 +54,8 @@ The controller reports realistic operational states:
 Motor Controller
 ~~~~~~~~~~~~~~~~
 
-``SimulatedMotorController`` provides angular position and target readback,
+The :doc:`motor_controllers` extension supplies ``SimulatedMotorController``.
+It provides angular position and target readback,
 velocity and acceleration settings, absolute/relative moves, home positioning
 and moving/at-target status. Motion progresses with elapsed time as readings
 are requested. It is useful for exercising motor scan and monitor workflows,

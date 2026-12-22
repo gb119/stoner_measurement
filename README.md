@@ -154,7 +154,8 @@ without building a full GUI measurement sequence.
 For motor control, a simulated driver is available for testing:
 
 ```python
-from stoner_measurement import MotorControllerEngine, SimulatedMotorController
+from stoner_measurement_motor.controller import MotorControllerEngine
+from stoner_measurement_motor.instruments.simulated import SimulatedMotorController
 
 driver = SimulatedMotorController()
 engine = MotorControllerEngine()

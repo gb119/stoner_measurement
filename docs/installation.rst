@@ -22,8 +22,6 @@ you uninstall the package.
 
 To select a Qt binding explicitly, replace ``stoner_measurement`` in the package
 list with ``"stoner_measurement=*=pyqt5_*"`` or ``"stoner_measurement=*=pyqt6_*"``.
-Use the PyQt5 build for the Thorlabs KDC101/KPRMTE driver. It includes
-``pylablib``, whose Conda package depends on PyQt5.
 
 Install any :ref:`optional-controller-extensions` your rig needs into the same
 environment.
@@ -133,6 +131,9 @@ install the other controllers.
 .. code-block:: powershell
 
    conda install -n stoner_measurement -c conda-forge -c phygbu stoner_measurement_motor
+
+For the Thorlabs KDC101/KPRMTE driver, see the Kinesis dependencies in
+:doc:`motor_controllers`.
 
 For development builds, see the `extension repository's Conda instructions
 <https://github.com/gb119/stoner_measurement_extensions#conda-packages>`_.

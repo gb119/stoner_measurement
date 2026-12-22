@@ -182,7 +182,6 @@ retried, since the setting may already have been applied.
    network_analyser.SweepType
    network_analyser.TraceFormat
    simulated.SimulatedMagnetController
-   simulated.SimulatedMotorController
    simulated.SimulatedTemperatureController
    source_meter.MeasureFunction
    source_meter.SourceMeter
@@ -204,8 +203,6 @@ retried, since the setting may already have been applied.
    temperature_controller.TemperatureReading
    temperature_controller.TemperatureStatus
    temperature_controller.ZoneEntry
-   thorlabs.hdr50.ThorlabsHDR50
-   thorlabs.kdc101_kprmte.ThorlabsKDC101KPRMTE
 
 .. automodule:: stoner_measurement.instruments.keithley
 
