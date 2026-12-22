@@ -66,6 +66,7 @@ from stoner_measurement.core.run_operations import (
     activate_run,
     finish_current_operations,
 )
+from stoner_measurement.core.sequence_view import SequenceView
 from stoner_measurement.core.trace_data import TraceData
 from stoner_measurement.core.validation import sequence_step_context
 from stoner_measurement.qt_compat import pyqtSignal
@@ -73,6 +74,7 @@ from stoner_measurement.qt_compat import pyqtSignal
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from stoner_measurement.core.sequence_metadata import SequenceStep
     from stoner_measurement.plugins.base_plugin import BasePlugin
     from stoner_measurement.plugins.state.base import StatePlugin
 
@@ -815,6 +817,7 @@ class SequenceEngine(QObject):
         root_logger.addHandler(self._log_handler)
 
         self._namespace = self._make_namespace()
+        self._sequence_view = SequenceView()
         self._chart_traces: dict[str, ChartTrace] = {}
         self._chart_trace_keys: dict[str, ChartTrace] = {}
         self._namespace["_chart_traces"] = self._chart_traces
@@ -1316,6 +1319,34 @@ class SequenceEngine(QObject):
             charts[key] = chart
         self._chart_trace_keys = charts
         return traces, schemas
+
+    def update_sequence_tree(self, steps: list[SequenceStep]) -> None:
+        """Publish the editor's step structure and refresh the plugin catalogues.
+
+        The application supplies the tree from the GUI thread. The script
+        namespace receives a copy of its structure with the same plugin
+        instances, so edits to their parameters remain visible during a run.
+        """
+        from stoner_measurement.plugins.base_plugin import BasePlugin
+
+        plugins: list[BasePlugin] = []
+
+        def collect(items: list[SequenceStep]) -> None:
+            for step in items:
+                if isinstance(step, tuple):
+                    plugin, children = step
+                    collect(children)
+                else:
+                    plugin = step
+                if isinstance(plugin, BasePlugin):
+                    if plugin.sequence_engine is None:
+                        plugin.sequence_engine = self
+                    plugins.append(plugin)
+
+        collect(steps)
+        self._sequence_view.set_steps(steps)
+        self._namespace["sequence"] = self._sequence_view
+        self.update_step_plugin_catalog(plugins)
 
     def update_step_plugin_catalog(self, plugins: list[BasePlugin]) -> None:
         """Update the engine's step-plugin catalog and rebuild ``_traces``/``_values``.

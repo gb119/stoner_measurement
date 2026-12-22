@@ -53,6 +53,7 @@ from stoner_measurement.builtin_controllers import (
 from stoner_measurement.core.controller_providers import ControllerRegistry
 from stoner_measurement.core.plugin_manager import PluginManager
 from stoner_measurement.core.sequence_engine import ScriptFailure, SequenceEngine
+from stoner_measurement.core.sequence_view import SequenceView as SequenceView
 from stoner_measurement.qt_compat import pyqtSlot
 from stoner_measurement.resources import (
     find_predefined_sequence,
@@ -106,50 +107,6 @@ _STATUS_BACKGROUND_DEFAULT_COLOR = colour("status_default")
 _STATUS_BACKGROUND_RUNNING_COLOR = colour("status_running")
 _STATUS_BACKGROUND_PAUSED_COLOR = colour("status_paused")
 _STATUS_BACKGROUND_ERROR_COLOR = colour("status_error")
-
-
-class SequenceView:
-    """Live view of the current sequence tree exposed in the console namespace."""
-
-    def __init__(self, steps_provider) -> None:
-        self._steps_provider = steps_provider
-
-    @property
-    def steps(self):
-        """Return the current nested sequence-step structure."""
-        return self._steps_provider()
-
-    @property
-    def top_level_plugins(self) -> list:
-        """Return the plugin instance from each top-level sequence step."""
-        result = []
-        for step in self.steps:
-            plugin_or_name = step[0] if isinstance(step, tuple) else step
-            result.append(plugin_or_name)
-        return result
-
-    @property
-    def plugins(self) -> list:
-        """Return all plugin instances in the sequence tree."""
-        result = []
-
-        def visit(plugin):
-            result.append(plugin)
-            members = getattr(plugin, "member_plugins", None)
-            if callable(members):
-                for child in members():
-                    visit(child)
-
-        for plugin in self.top_level_plugins:
-            visit(plugin)
-        return result
-
-    def full_refresh(self) -> None:
-        """Recursively refresh all plugins in the current sequence."""
-        for plugin in self.top_level_plugins:
-            refresh = getattr(plugin, "full_refresh", None)
-            if callable(refresh):
-                refresh()
 
 
 @dataclass
@@ -469,52 +426,8 @@ class MeasurementApp(QMainWindow):
         self._update_disable_action(plugin)
 
     def _sync_sequence_steps_to_engine(self) -> None:
-        """Inject sequence-step plugins into the engine namespace and rebuild catalogs.
-
-        Traverses every step in the current sequence (including nested sub-steps)
-        and, for each plugin instance that is not yet attached to the engine,
-        sets its :attr:`~stoner_measurement.plugins.base_plugin.BasePlugin.sequence_engine`
-        to this application's engine.  The ``_traces`` and ``_values`` entries
-        in the engine namespace are then rebuilt from both the base plugins
-        (registered via :meth:`~stoner_measurement.core.sequence_engine.SequenceEngine.add_plugin`)
-        and the step plugins discovered here.
-
-        This makes the trace catalogue available to configuration widgets (e.g.
-        :class:`~stoner_measurement.plugins.command.PlotTraceCommand`) which
-        read ``engine_namespace["_traces"]`` to populate their dropdowns.
-
-        Notes:
-            Step plugins are attached to the engine so that
-            ``engine_namespace`` becomes functional in their configuration
-            widgets.  The catalog is rebuilt by
-            :meth:`~stoner_measurement.core.sequence_engine.SequenceEngine.update_step_plugin_catalog`,
-            which includes contributions from both base plugins and the
-            step plugins passed here.
-        """
-        from stoner_measurement.plugins.base_plugin import BasePlugin
-
-        step_plugins: list[BasePlugin] = []
-
-        def _process(steps: list) -> None:
-            """Recursively collect step plugins and attach them to the engine."""
-            for step in steps:
-                if isinstance(step, tuple):
-                    step_plugin, sub_steps = step
-                    _process(sub_steps)
-                else:
-                    step_plugin = step
-                if isinstance(step_plugin, BasePlugin):
-                    if step_plugin.sequence_engine is None:
-                        step_plugin.sequence_engine = self._engine
-                    step_plugins.append(step_plugin)
-
-        _process(self._main_window.dock_panel.sequence_steps)
-
-        self._engine._namespace["sequence"] = SequenceView(  # noqa: SLF001
-            lambda: self._main_window.dock_panel.sequence_steps
-        )
-
-        self._engine.update_step_plugin_catalog(step_plugins)
+        """Capture the GUI's sequence tree and publish it to the engine."""
+        self._engine.update_sequence_tree(self._main_window.dock_panel.sequence_steps)
 
     def _on_plugins_changed(self) -> None:
         """Synchronise the engine namespace with the current plugins."""
