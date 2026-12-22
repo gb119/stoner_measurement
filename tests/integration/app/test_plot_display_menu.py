@@ -25,6 +25,7 @@ class MenuWindow(QMainWindow):
         self._engine = SimpleNamespace(preferred_display_plugin="cartesian")
         self._provider_controls = {}
         self.stored = 0
+        self._sequence_controller = SimpleNamespace(store_active=self._store_active_sequence)
 
     def _store_active_sequence(self):
         self.stored += 1

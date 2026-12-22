@@ -218,10 +218,11 @@ def main() -> int:
         (session / "sequences").mkdir(exist_ok=True)
         shutil.copyfile(example_path, session / "sequences/scan_fit_save.json")
     window._main_window.dock_panel.load_sequence(steps)  # noqa: SLF001
-    document = window._active_sequence_document  # noqa: SLF001
+    documents = window._sequence_controller  # noqa: SLF001
+    document = documents.active_document
     document.display_name = "Scan, fit and save" if args.workflow else "Simulated I-V"
     document.path = example_path
-    window._mark_measurement_clean()  # noqa: SLF001
+    documents.mark_active_clean()
     window.resize(1500, 960)
     window.show()
     window._main_window._splitter.setSizes([360, 570, 540] if args.workflow else [360, 680, 430])  # noqa: SLF001

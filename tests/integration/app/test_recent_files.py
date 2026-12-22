@@ -47,10 +47,10 @@ def test_recent_sequences_track_open_and_save_and_focus_the_existing_tab(
     assert import_sequence.isVisible() and import_sequence.isEnabled()
 
     original = tmp_path / "source & sample.json"
-    original.write_text(json.dumps(app._active_sequence_document.data), encoding="utf-8")
+    original.write_text(json.dumps(app._sequence_controller.active_document.data), encoding="utf-8")
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(original), ""))
     app._act_open.trigger()
-    opened_document = app._active_sequence_document
+    opened_document = app._sequence_controller.active_document
     assert opened_document.path == original
 
     app._act_new.trigger()
@@ -77,7 +77,7 @@ def test_recent_sequences_track_open_and_save_and_focus_the_existing_tab(
     original_action.trigger()
     assert app._main_window.tabs.currentIndex() == app._TAB_MEASUREMENT
     assert app._main_window.sequence_tabs.count() == tab_count
-    assert app._active_sequence_document is opened_document
+    assert app._sequence_controller.active_document is opened_document
     assert _recent_paths(app, "Recent Sequences") == [original, saved]
 
     app._main_window.sequence_tabs.setCurrentIndex(tab_count - 1)

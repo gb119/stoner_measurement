@@ -8,8 +8,8 @@ from stoner_measurement.plugins.command.details import DetailsCommand
 @pytest.mark.parametrize("generated", [False, True])
 def test_executed_details_update_title(managed_measurement_app, qtbot, tmp_path, generated):
     app = managed_measurement_app()
-    document = app._active_sequence_document
-    assert app._save_sequence_document_to(document, tmp_path / "measurement.json")
+    document = app._sequence_controller.active_document
+    assert app._sequence_controller.save_document(document, tmp_path / "measurement.json")
     original_title = app.windowTitle()
     command = DetailsCommand()
     command.user = " Alice "

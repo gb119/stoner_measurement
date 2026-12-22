@@ -931,11 +931,11 @@ class TestMeasurementApp:
         monkeypatch.setattr("stoner_measurement.resources.user_config_root", lambda: cfg_root)
         app = MeasurementApp()
         try:
-            app._current_measurement_path = Path("dummy.json")
+            app._sequence_controller.active_document.path = Path("dummy.json")
             initial_count = app._main_window.sequence_tabs.count()
-            app._load_predefined_sequence("test-sequence.json")
+            app._sequence_controller.open_predefined("test-sequence.json")
 
-            assert app._current_measurement_path is None
+            assert app._sequence_controller.active_document.path is None
             assert app._main_window.sequence_tabs.count() == initial_count + 1
             assert "Untitled" in app.windowTitle()
             assert len(app._main_window.dock_panel.sequence_steps) > 0

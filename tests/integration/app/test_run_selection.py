@@ -46,7 +46,7 @@ def test_selection_runs_complete_subtrees_once_in_tree_order(
     original = script_tab.current_pane()
     original.editor.set_text("# existing user script")
     original_text = original.editor.text()
-    sequence_before = app._current_sequence_data()
+    sequence_before = app._sequence_controller.current_data()
     errors = []
     app._engine.error_output.connect(errors.append)
     with qtbot.waitSignal(
@@ -63,7 +63,7 @@ def test_selection_runs_complete_subtrees_once_in_tree_order(
     assert script_tab.current_pane() is original
     assert original.editor.text() == original_text
     assert original.dirty
-    assert app._current_sequence_data() == sequence_before
+    assert app._sequence_controller.current_data() == sequence_before
     assert app._main_window.tabs.currentIndex() == app._TAB_MEASUREMENT
 
 

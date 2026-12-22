@@ -1,130 +1,117 @@
-"""Tests for guarding destructive sequence operations."""
+"""Exercise sequence saving, closing and importing through the window actions."""
 
-from __future__ import annotations
-
-from pathlib import Path
-from types import SimpleNamespace
+import json
+from unittest.mock import Mock
 
 import pytest
 from qtpy.QtWidgets import QFileDialog, QMessageBox
 
-from stoner_measurement.app import MeasurementApp
+from stoner_measurement.core.serializer import sequence_to_json
+from stoner_measurement.plugins.trace import DummyPlugin
 
 
-def _fake_app(*, current_digest: str, clean_digest: str, save_result: bool = True):
-    commits: list[bool] = []
-    saves: list[bool] = []
-    config_panel = SimpleNamespace(commit_pending_changes=lambda: commits.append(True))
-    fake = SimpleNamespace(
-        _main_window=SimpleNamespace(config_panel=config_panel),
-        _measurement_clean_digest=clean_digest,
-        _measurement_digest=lambda: current_digest,
-        _on_save_as_measurement=lambda: saves.append(True) or save_result,
-    )
-    return fake, commits, saves
-
-
-def test_unchanged_sequence_continues_without_prompt(monkeypatch):
-    fake, commits, saves = _fake_app(current_digest="same", clean_digest="same")
+def test_closing_last_clean_sequence_creates_a_new_tab(managed_measurement_app, monkeypatch):
+    app = managed_measurement_app()
+    documents = app._sequence_controller
+    previous = documents.active_document
     monkeypatch.setattr(
-        QMessageBox,
-        "question",
-        lambda *_args: pytest.fail("unchanged sequence should not prompt"),
+        QMessageBox, "question", lambda *_: pytest.fail("A clean sequence should close quietly")
     )
 
-    assert MeasurementApp._confirm_discard_measurement_changes(fake) is True
-    assert commits == [True]
-    assert saves == []
+    app._act_close_tab.trigger()
+
+    assert app._main_window.sequence_tabs.count() == 1
+    assert documents.active_document is not previous
+    assert documents.active_document.path is None
+    assert not documents.is_dirty(documents.active_document)
 
 
 @pytest.mark.parametrize(
-    ("answer", "expected", "save_result", "expected_saves"),
+    ("answer", "destination", "closed"),
     [
-        (QMessageBox.StandardButton.No, True, True, []),
-        (QMessageBox.StandardButton.Cancel, False, True, []),
-        (QMessageBox.StandardButton.Yes, True, True, [True]),
-        (QMessageBox.StandardButton.Yes, False, False, [True]),
+        (QMessageBox.StandardButton.No, None, True),
+        (QMessageBox.StandardButton.Cancel, None, False),
+        (QMessageBox.StandardButton.Yes, "saved", True),
+        (QMessageBox.StandardButton.Yes, None, False),
+        (QMessageBox.StandardButton.Yes, "missing/saved", False),
     ],
 )
-def test_changed_sequence_honours_prompt_choice(
-    monkeypatch, answer, expected, save_result, expected_saves
+def test_dirty_tab_close_honours_prompt_and_save_result(
+    managed_measurement_app, monkeypatch, tmp_path, answer, destination, closed
 ):
-    fake, commits, saves = _fake_app(
-        current_digest="changed", clean_digest="original", save_result=save_result
-    )
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: answer)
+    app = managed_measurement_app()
+    documents = app._sequence_controller
+    original = documents.active_document
+    dock = app._main_window.dock_panel
+    dock.load_sequence([DummyPlugin()])
+    question = Mock(return_value=answer)
+    monkeypatch.setattr(QMessageBox, "question", question)
+    save_dialog = Mock(return_value=(str(tmp_path / destination) if destination else "", ""))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_dialog)
 
-    assert MeasurementApp._confirm_discard_measurement_changes(fake) is expected
-    assert commits == [True]
-    assert saves == expected_saves
+    app._act_close_tab.trigger()
 
-
-@pytest.mark.parametrize(
-    ("migrated", "expected_calls"),
-    [
-        (False, ["clean"]),
-        (True, ["dirty"]),
-    ],
-)
-def test_loaded_sequence_migration_controls_clean_baseline(migrated, expected_calls):
-    calls: list[str] = []
-    fake = SimpleNamespace(
-        _mark_measurement_clean=lambda: calls.append("clean"),
-        _mark_measurement_dirty=lambda: calls.append("dirty"),
-    )
-
-    MeasurementApp._set_loaded_measurement_baseline(fake, migrated=migrated)
-
-    assert calls == expected_calls
+    question.assert_called_once()
+    assert (documents.active_document is not original) is closed
+    assert save_dialog.call_count == int(answer == QMessageBox.StandardButton.Yes)
+    if destination == "saved":
+        saved = tmp_path / "saved.json"
+        assert json.loads(saved.read_text(encoding="utf-8")) == original.data
+        assert original.path == saved
+        assert not documents.is_dirty(original)
+    if not closed:
+        assert original.path is None
+        assert [type(step) for step in dock.sequence_steps] == [DummyPlugin]
+        assert documents.is_dirty(original)
 
 
-def test_mark_measurement_dirty_clears_saved_digest():
-    title_updates: list[bool] = []
-    fake = SimpleNamespace(
-        _measurement_clean_digest="saved-sha256",
-        _update_window_title=lambda: title_updates.append(True),
-    )
+@pytest.mark.parametrize(("name", "migrated"), [("reading", False), ("filter", True)])
+def test_open_sequence_marks_migrated_documents_dirty(
+    managed_measurement_app, monkeypatch, tmp_path, name, migrated
+):
+    app = managed_measurement_app()
+    data = sequence_to_json([DummyPlugin()])
+    data["steps"][0]["plugin"]["instance_name"] = name
+    path = tmp_path / "sequence.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(path), ""))
 
-    MeasurementApp._mark_measurement_dirty(fake)
+    app._act_open.trigger()
 
-    assert fake._measurement_clean_digest == ""
-    assert title_updates == [True]
+    documents = app._sequence_controller
+    document = documents.active_document
+    assert document.path == path
+    assert documents.is_dirty(document) is migrated
+    assert app._main_window.sequence_tabs.tabText(1) == f"sequence.json{' *' if migrated else ''}"
 
 
-def test_import_data_loads_reconstructed_sequence_and_marks_it_dirty(monkeypatch, tmp_path):
-    import stoner_measurement.core.sequence_metadata as sequence_metadata_module
-
+def test_import_data_activates_a_new_unsaved_sequence(
+    managed_measurement_app, monkeypatch, tmp_path
+):
+    app = managed_measurement_app()
+    documents = app._sequence_controller
+    previous = documents.active_document
+    app._main_window.dock_panel.load_sequence([DummyPlugin()])
+    outgoing_data = documents.current_data()
     data_path = tmp_path / "measurement.txt"
-    reconstructed = {"version": "test", "steps": [{"plugin": {"instance_name": "step"}}]}
-    events: list[object] = []
-    document = object()
-    fake = SimpleNamespace(
-        _current_measurement_path=Path("previous.json"),
-        _app_config={},
-        _sequence_steps_from_json=lambda data: ([object()], False)
-        if data is reconstructed
-        else None,
-        _store_active_sequence=lambda: events.append("store"),
-        _new_sequence_document=lambda data, dirty: document
-        if data is reconstructed and dirty
-        else None,
-        _add_sequence_document=lambda added: events.append(("add", added)),
-        _engine=SimpleNamespace(is_running=False),
-    )
+    imported = DummyPlugin()
+    imported.instance_name = "from_data"
+    read_metadata = Mock(return_value=sequence_to_json([imported]))
     monkeypatch.setattr(
-        QFileDialog,
-        "getOpenFileName",
-        lambda *_args: (str(data_path), "Saved Data"),
+        "stoner_measurement.core.sequence_metadata.sequence_json_from_data_file", read_metadata
     )
-    monkeypatch.setattr(
-        sequence_metadata_module,
-        "sequence_json_from_data_file",
-        lambda path: reconstructed if path == data_path else None,
-    )
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(data_path), ""))
 
-    MeasurementApp._on_import_sequence_from_data(fake)
+    app._act_import_data.trigger()
 
-    assert events == ["store", ("add", document)]
+    read_metadata.assert_called_once_with(data_path)
+    assert previous.data == outgoing_data
+    assert documents.active_document is not previous
+    assert documents.active_document.path is None
+    assert documents.is_dirty(documents.active_document)
+    assert [step.instance_name for step in app._main_window.dock_panel.sequence_steps] == [
+        "from_data"
+    ]
 
 
 if __name__ == "__main__":

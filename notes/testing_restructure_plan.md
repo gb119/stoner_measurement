@@ -2429,3 +2429,13 @@ enough evidence to remove distinct branch, error-path, or lifecycle contracts.
   sequence paths, the toolbar, Make Safe and profile selection.
 - The 112 motor tests passed against the installed wheels with Python 3.14 and
   offscreen PyQt5.
+
+## 2026-12-22 Sequence document controller
+
+- Replaced tests of the former single-document helpers with application action
+  tests for closing dirty tabs, cancelled or failed saves, migrated sequences,
+  and data-file import. The multi-sequence suite checks tab rollback, close
+  order after reordering, and restoration into the shared editor and engine.
+- The application integration, UI widget, serializer and resource suites
+  passed with 250 passed and 6 skipped under offscreen PyQt5. Full pytest
+  collection found 5,199 tests.

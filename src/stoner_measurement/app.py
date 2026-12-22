@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib.resources
-import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
 from functools import partial
 from os.path import abspath
 from pathlib import Path
 from traceback import format_exception_only
-from typing import Any
-from uuid import uuid4
 
 from qtpy.QtCore import QSettings, QSize, Qt
 from qtpy.QtGui import QAction, QIcon, QKeySequence, QPixmap
@@ -56,8 +51,6 @@ from stoner_measurement.core.sequence_engine import ScriptFailure, SequenceEngin
 from stoner_measurement.core.sequence_view import SequenceView as _SequenceView
 from stoner_measurement.qt_compat import pyqtSlot
 from stoner_measurement.resources import (
-    find_predefined_sequence,
-    find_sequence_template,
     find_toolbar_icon,
     load_toolbar_config,
 )
@@ -79,6 +72,8 @@ from stoner_measurement.ui.icons import (
 from stoner_measurement.ui.log_viewer import LogViewerWindow
 from stoner_measurement.ui.main_window import MainWindow
 from stoner_measurement.ui.script_error_dialog import ScriptErrorDialog
+from stoner_measurement.ui.sequence_documents import SequenceDocument as _SequenceDocument
+from stoner_measurement.ui.sequence_documents import SequenceDocumentController
 from stoner_measurement.ui.settings_dialog import SettingsDialog
 from stoner_measurement.ui.theme import (
     apply_application_font,
@@ -91,8 +86,9 @@ from stoner_measurement.user_guide import ExtensionGuide, discover_extension_gui
 
 logger = logging.getLogger(__name__)
 
-# Keep the original import path for callers of stoner_measurement.app.SequenceView.
+# Keep the original import paths for the sequence types formerly defined here.
 SequenceView = _SequenceView
+SequenceDocument = _SequenceDocument
 
 _RECENT_SEQUENCES_KEY = "recentFiles/sequences"
 _RECENT_SCRIPTS_KEY = "recentFiles/scripts"
@@ -110,17 +106,6 @@ _STATUS_BACKGROUND_DEFAULT_COLOR = colour("status_default")
 _STATUS_BACKGROUND_RUNNING_COLOR = colour("status_running")
 _STATUS_BACKGROUND_PAUSED_COLOR = colour("status_paused")
 _STATUS_BACKGROUND_ERROR_COLOR = colour("status_error")
-
-
-@dataclass
-class SequenceDocument:
-    """Serialized state and file metadata for one open measurement sequence."""
-
-    document_id: str
-    display_name: str
-    data: dict[str, Any]
-    path: Path | None = None
-    clean_digest: str = ""
 
 
 class MeasurementApp(QMainWindow):
@@ -164,13 +149,6 @@ class MeasurementApp(QMainWindow):
         # Tracks which plugins have been wired to the engine / plot so they can
         # be cleanly removed when the plugin list changes.
         self._engine_plugins: dict[str, object] = {}
-
-        # Open measurement sequences share one live editor. Inactive documents
-        # are retained as serialized sequence dictionaries.
-        self._sequence_documents: dict[str, SequenceDocument] = {}
-        self._active_sequence_id: str | None = None
-        self._untitled_sequence_counter = 0
-        self._sequence_switching = False
 
         # Central widget -------------------------------------------------------
         self._main_window = MainWindow(
@@ -235,9 +213,18 @@ class MeasurementApp(QMainWindow):
         self._main_window.dock_panel.sequence_structure_changed.connect(
             self._sync_sequence_steps_to_engine
         )
-        self._main_window.sequence_tabs.currentChanged.connect(self._on_sequence_tab_changed)
-        self._main_window.sequence_tabs.tabCloseRequested.connect(self._close_sequence_tab)
-        self._main_window.sequence_tabs.tabMoved.connect(self._on_sequence_tab_moved)
+        self._sequence_controller = SequenceDocumentController(
+            self._main_window,
+            self._engine,
+            default_directory=default_data_directory(config=self._app_config),
+        )
+        self._sequence_controller.document_changed.connect(self._update_window_title)
+        self._sequence_controller.file_opened.connect(
+            partial(self._main_window.tabs.setCurrentIndex, self._TAB_MEASUREMENT)
+        )
+        self._sequence_controller.recent_file_used.connect(
+            partial(self._remember_recent_file, _RECENT_SEQUENCES_KEY)
+        )
 
         # Build the UI before discovering plugins (so signals are in place) ---
         self._build_actions()
@@ -260,18 +247,7 @@ class MeasurementApp(QMainWindow):
         # Discover plugins (emits plugins_changed → _on_plugins_changed) ------
         self._plugin_manager.discover()
 
-        # Load the template sequence (or empty sequence if none configured) ----
-        template_migrated = self._load_template_sequence()
-        data = self._current_sequence_data()
-        document = self._new_sequence_document(
-            data,
-            migrated=template_migrated,
-        )
-        self._add_sequence_document(document, activate=False)
-        self._active_sequence_id = document.document_id
-        self._main_window.sequence_tabs.setCurrentIndex(0)
-        self._refresh_sequence_tab_titles()
-        self._update_window_title()
+        self._sequence_controller.new()
 
     @property
     def controller_registry(self) -> ControllerRegistry:
@@ -430,7 +406,7 @@ class MeasurementApp(QMainWindow):
 
     def _sync_sequence_steps_to_engine(self) -> None:
         """Capture the GUI's sequence tree and publish it to the engine."""
-        self._engine.update_sequence_tree(self._main_window.dock_panel.sequence_steps)
+        self._sequence_controller.sync_steps()
 
     def _on_plugins_changed(self) -> None:
         """Synchronise the engine namespace with the current plugins."""
@@ -579,7 +555,7 @@ class MeasurementApp(QMainWindow):
         self._act_import_data.setStatusTip(
             "Reconstruct a measurement sequence from metadata in a saved data file"
         )
-        self._act_import_data.triggered.connect(self._on_import_sequence_from_data)
+        self._act_import_data.triggered.connect(self._sequence_controller.import_from_data)
 
         self._act_save = QAction(
             style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton),
@@ -755,7 +731,7 @@ class MeasurementApp(QMainWindow):
         file_menu.addAction(self._act_new)
         file_menu.addAction(self._act_open)
         self._act_recent_sequences = self._add_recent_files_menu(
-            file_menu, "Recent Sequences", _RECENT_SEQUENCES_KEY, self._open_measurement_file
+            file_menu, "Recent Sequences", _RECENT_SEQUENCES_KEY, self._sequence_controller.open_file
         )
         self._act_recent_scripts = self._add_recent_files_menu(
             file_menu, "Recent Scripts", _RECENT_SCRIPTS_KEY, self._open_script_file
@@ -880,7 +856,7 @@ class MeasurementApp(QMainWindow):
 
         if host.factory_id == factory_id:
             self._engine.preferred_display_plugin = factory_id
-            self._store_active_sequence()
+            self._sequence_controller.store_active()
             self._update_window_title()
 
     def _refresh_plot_display_menu(self) -> None:
@@ -952,12 +928,6 @@ class MeasurementApp(QMainWindow):
         path = find_toolbar_icon(name)
         return QIcon(str(path)) if path is not None else QIcon()
 
-    def _find_predefined_sequence(self, name: str) -> Path | None:
-        return find_predefined_sequence(name)
-
-    def _find_sequence_template(self) -> Path | None:
-        return find_sequence_template()
-
     def _add_configured_toolbar_buttons(self) -> None:
         config = self._load_toolbar_configuration()
         buttons = config.get("buttons", [])
@@ -980,7 +950,7 @@ class MeasurementApp(QMainWindow):
                 action.setToolTip(button["tooltip"])
                 action.setStatusTip(button["tooltip"])
             action.triggered.connect(
-                lambda checked=False, seq=sequence: self._load_predefined_sequence(seq)
+                lambda checked=False, seq=sequence: self._sequence_controller.open_predefined(seq)
             )
             self._toolbar.addAction(action)
             self._configured_toolbar_items.append(action)
@@ -994,25 +964,6 @@ class MeasurementApp(QMainWindow):
                 self._toolbar.removeAction(item)
         self._configured_toolbar_items = []
         self._add_configured_toolbar_buttons()
-
-    def _load_predefined_sequence(self, sequence_name: str) -> None:
-        path = self._find_predefined_sequence(sequence_name)
-        if path is None:
-            QMessageBox.warning(
-                self, "Load Sequence", f"Could not locate predefined sequence '{sequence_name}'."
-            )
-            return
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            _steps, migrated = self._sequence_steps_from_json(data)
-        except (OSError, json.JSONDecodeError, KeyError, ImportError, AttributeError) as exc:
-            QMessageBox.critical(self, "Load Sequence", f"Could not load sequence:\n{exc}")
-            return
-        if self._engine.is_running:
-            return
-        self._store_active_sequence()
-        document = self._new_sequence_document(data, migrated=migrated)
-        self._add_sequence_document(document)
 
     # ------------------------------------------------------------------
     # Tab-change handler — keeps action labels/tips in sync
@@ -1083,14 +1034,14 @@ class MeasurementApp(QMainWindow):
     def _on_new(self) -> None:
         """Dispatch the New action to the appropriate handler for the active tab."""
         if self._main_window.tabs.currentIndex() == self._TAB_MEASUREMENT:
-            self._on_new_measurement()
+            self._sequence_controller.new()
         elif self._main_window.tabs.currentIndex() == self._TAB_EDITOR:
             self._on_new_script()
 
     def _on_open(self) -> None:
         """Dispatch the Open action to the appropriate handler for the active tab."""
         if self._main_window.tabs.currentIndex() == self._TAB_MEASUREMENT:
-            self._on_open_measurement()
+            self._sequence_controller.open()
         elif self._main_window.tabs.currentIndex() == self._TAB_EDITOR:
             self._on_open_script()
 
@@ -1098,7 +1049,7 @@ class MeasurementApp(QMainWindow):
         """Dispatch the Save action to the appropriate handler for the active tab."""
         self._main_window.config_panel.commit_pending_changes()
         if self._main_window.tabs.currentIndex() == self._TAB_MEASUREMENT:
-            self._on_save_measurement()
+            self._sequence_controller.save()
         elif self._main_window.tabs.currentIndex() == self._TAB_EDITOR:
             self._on_save_script()
 
@@ -1106,14 +1057,14 @@ class MeasurementApp(QMainWindow):
         """Dispatch the Save As action to the appropriate handler for the active tab."""
         self._main_window.config_panel.commit_pending_changes()
         if self._main_window.tabs.currentIndex() == self._TAB_MEASUREMENT:
-            self._on_save_as_measurement()
+            self._sequence_controller.save_as()
         elif self._main_window.tabs.currentIndex() == self._TAB_EDITOR:
             self._on_save_as_script()
 
     def _on_close_tab(self) -> None:
         """Close the active sequence or script tab according to the main page."""
         if self._main_window.tabs.currentIndex() == self._TAB_MEASUREMENT:
-            self._close_sequence_tab(self._main_window.sequence_tabs.currentIndex())
+            self._sequence_controller.close_tab(self._main_window.sequence_tabs.currentIndex())
         elif self._main_window.tabs.currentIndex() == self._TAB_EDITOR:
             self._main_window.script_tab.close_current_tab()
 
@@ -1163,633 +1114,6 @@ class MeasurementApp(QMainWindow):
             paste = getattr(widget, "paste", None)
             if callable(paste):
                 paste()
-
-    # ------------------------------------------------------------------
-    # Measurement-tab actions
-    # ------------------------------------------------------------------
-
-    @property
-    def _active_sequence_document(self) -> SequenceDocument | None:
-        """Return the active sequence document, if one has been created."""
-        if self._active_sequence_id is None:
-            return None
-        return self._sequence_documents.get(self._active_sequence_id)
-
-    @property
-    def _current_measurement_path(self) -> Path | None:
-        """Compatibility view of the active sequence document's file path."""
-        document = self._active_sequence_document
-        return document.path if document is not None else None
-
-    @_current_measurement_path.setter
-    def _current_measurement_path(self, value: Path | None) -> None:
-        document = self._active_sequence_document
-        if document is not None:
-            document.path = value
-            if value is not None:
-                document.display_name = value.name
-
-    @property
-    def _measurement_clean_digest(self) -> str:
-        """Compatibility view of the active document's clean digest."""
-        document = self._active_sequence_document
-        return document.clean_digest if document is not None else ""
-
-    @_measurement_clean_digest.setter
-    def _measurement_clean_digest(self, value: str) -> None:
-        document = self._active_sequence_document
-        if document is not None:
-            document.clean_digest = value
-
-    @staticmethod
-    def _sequence_data_digest(data: dict[str, Any]) -> str:
-        """Return the SHA-256 digest of canonical sequence JSON data."""
-        canonical = json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
-        return hashlib.sha256(canonical).hexdigest()
-
-    def _current_sequence_data(self) -> dict[str, Any]:
-        """Serialize the sequence currently displayed in the shared editor."""
-        from stoner_measurement.core.serializer import sequence_to_json
-
-        return sequence_to_json(
-            self._main_window.dock_panel.sequence_steps,
-            display_plugin=self._engine.preferred_display_plugin,
-        )
-
-    def _new_sequence_document(
-        self,
-        data: dict[str, Any],
-        *,
-        path: Path | None = None,
-        migrated: bool = False,
-        dirty: bool = False,
-    ) -> SequenceDocument:
-        """Create a sequence document with a stable identity and tab name."""
-        data = dict(data)
-        data.setdefault("display_plugin", "cartesian")
-        if path is None:
-            self._untitled_sequence_counter += 1
-            display_name = f"Untitled {self._untitled_sequence_counter}"
-        else:
-            display_name = path.name
-        clean_digest = "" if migrated or dirty else self._sequence_data_digest(data)
-        return SequenceDocument(
-            document_id=uuid4().hex,
-            display_name=display_name,
-            data=data,
-            path=path,
-            clean_digest=clean_digest,
-        )
-
-    def _add_sequence_document(
-        self,
-        document: SequenceDocument,
-        *,
-        activate: bool = True,
-    ) -> int:
-        """Add *document* to the backing store and sequence tab bar."""
-        self._sequence_documents[document.document_id] = document
-        tabs = self._main_window.sequence_tabs
-        self._sequence_switching = True
-        try:
-            index = tabs.addTab(document.display_name)
-            tabs.setTabData(index, document.document_id)
-            if activate:
-                tabs.setCurrentIndex(index)
-        finally:
-            self._sequence_switching = False
-        if activate:
-            if not self._activate_sequence_document(document.document_id):
-                previous_index = (
-                    self._sequence_tab_index(self._active_sequence_id)
-                    if self._active_sequence_id is not None
-                    else -1
-                )
-                self._sequence_switching = True
-                try:
-                    tabs.setCurrentIndex(previous_index)
-                finally:
-                    self._sequence_switching = False
-        else:
-            self._refresh_sequence_tab_titles()
-        return index
-
-    def _sequence_document_at(self, index: int) -> SequenceDocument | None:
-        """Return the document represented by sequence-tab *index*."""
-        if index < 0:
-            return None
-        document_id = self._main_window.sequence_tabs.tabData(index)
-        return self._sequence_documents.get(document_id)
-
-    def _sequence_tab_index(self, document_id: str) -> int:
-        """Return the tab index for *document_id*, or ``-1``."""
-        tabs = self._main_window.sequence_tabs
-        for index in range(tabs.count()):
-            if tabs.tabData(index) == document_id:
-                return index
-        return -1
-
-    def _store_active_sequence(self) -> None:
-        """Commit the live editor and store it in the active document."""
-        document = self._active_sequence_document
-        if document is None:
-            return
-        self._main_window.config_panel.commit_pending_changes()
-        document.data = self._current_sequence_data()
-        self._refresh_sequence_tab_titles()
-
-    def _activate_sequence_document(self, document_id: str) -> bool:
-        """Load one stored sequence into the shared measurement editor."""
-        document = self._sequence_documents.get(document_id)
-        if document is None:
-            return False
-        if document_id == self._active_sequence_id:
-            self._refresh_sequence_tab_titles()
-            return True
-        try:
-            steps, migrated = self._sequence_steps_from_json(document.data)
-            self._resolve_sequence_display(document)
-        except (KeyError, ImportError, AttributeError, ValueError, TypeError, RuntimeError) as exc:
-            QMessageBox.critical(
-                self,
-                "Switch Sequence",
-                f"Could not restore sequence {document.display_name!r}:\n{exc}",
-            )
-            return False
-        self._main_window.config_panel.show_plugin(None)
-        self._main_window.dock_panel.load_sequence(steps)
-        self._active_sequence_id = document_id
-        if migrated:
-            document.data = self._current_sequence_data()
-            document.clean_digest = ""
-        self._sync_sequence_steps_to_engine()
-        self._refresh_sequence_tab_titles()
-        self._update_window_title()
-        return True
-
-    def _resolve_sequence_display(self, document: SequenceDocument) -> None:
-        """Let the user reconcile an incoming sequence's display preference."""
-        requested = document.data["display_plugin"]
-        host = self._main_window.plot_display_host
-        current = host.factory_id
-        if requested == current:
-            self._engine.preferred_display_plugin = requested
-            return
-        factories = host.registry.factories
-        requested_name = getattr(factories.get(requested), "name", requested)
-        current_name = getattr(factories.get(current), "name", current)
-        dialog = QMessageBox(self)
-        dialog.setWindowTitle("Sequence display")
-        dialog.setIcon(QMessageBox.Icon.Question)
-        dialog.setText(
-            f"Sequence {document.display_name!r} requests {requested_name!r}, "
-            f"but the current display is {current_name!r}."
-        )
-        dialog.setInformativeText(
-            "Use the current display for this sequence, switch to its requested "
-            "display, or ignore the difference. Switching displays clears plotted "
-            "state and retains acquired data. If you ignore the difference, the "
-            "generated script will still select the sequence's requested display."
-        )
-        use_current = dialog.addButton(
-            "Use current display for sequence", QMessageBox.ButtonRole.AcceptRole
-        )
-        switch = dialog.addButton("Switch to sequence display", QMessageBox.ButtonRole.ActionRole)
-        ignore = dialog.addButton("Ignore", QMessageBox.ButtonRole.RejectRole)
-        dialog.setDefaultButton(switch)
-        dialog.setEscapeButton(ignore)
-        dialog.exec()
-        if dialog.clickedButton() is use_current:
-            document.data["display_plugin"] = current
-            self._engine.preferred_display_plugin = current
-        elif dialog.clickedButton() is switch:
-            self._engine.select_display_plugin(requested)
-        else:
-            self._engine.preferred_display_plugin = requested
-
-    def _on_sequence_tab_changed(self, index: int) -> None:
-        """Snapshot the outgoing sequence and restore the selected document."""
-        if self._sequence_switching:
-            return
-        target = self._sequence_document_at(index)
-        if target is None or target.document_id == self._active_sequence_id:
-            return
-        previous_id = self._active_sequence_id
-        if self._engine.is_running:
-            previous_index = self._sequence_tab_index(previous_id) if previous_id else -1
-            self._sequence_switching = True
-            try:
-                self._main_window.sequence_tabs.setCurrentIndex(previous_index)
-            finally:
-                self._sequence_switching = False
-            return
-        self._store_active_sequence()
-        if not self._activate_sequence_document(target.document_id):
-            previous_index = self._sequence_tab_index(previous_id) if previous_id else -1
-            self._sequence_switching = True
-            try:
-                self._main_window.sequence_tabs.setCurrentIndex(previous_index)
-            finally:
-                self._sequence_switching = False
-
-    def _on_sequence_tab_moved(self, _from: int, _to: int) -> None:
-        """Keep backing-store iteration order aligned with visual tab order."""
-        tabs = self._main_window.sequence_tabs
-        ordered_ids = [tabs.tabData(index) for index in range(tabs.count())]
-        self._sequence_documents = {
-            document_id: self._sequence_documents[document_id]
-            for document_id in ordered_ids
-            if document_id in self._sequence_documents
-        }
-
-    def _document_is_dirty(self, document: SequenceDocument) -> bool:
-        """Return whether *document* differs from its clean baseline."""
-        return self._sequence_data_digest(document.data) != document.clean_digest
-
-    def _refresh_sequence_tab_titles(self) -> None:
-        """Refresh sequence tab names and dirty markers from document state."""
-        tabs = self._main_window.sequence_tabs
-        for index in range(tabs.count()):
-            document = self._sequence_document_at(index)
-            if document is None:
-                continue
-            suffix = " *" if self._document_is_dirty(document) else ""
-            tabs.setTabText(index, f"{document.display_name}{suffix}")
-
-    def _measurement_digest(self) -> str:
-        """Return a digest of the current sequence's canonical JSON."""
-        return self._sequence_data_digest(self._current_sequence_data())
-
-    def _mark_measurement_clean(self) -> None:
-        """Set the current sequence as the saved/loaded clean baseline."""
-        document = self._active_sequence_document
-        if document is not None:
-            document.data = self._current_sequence_data()
-            document.clean_digest = self._sequence_data_digest(document.data)
-        self._refresh_sequence_tab_titles()
-        self._update_window_title()
-
-    def _mark_measurement_dirty(self) -> None:
-        """Clear the saved baseline so the current sequence requires saving."""
-        self._measurement_clean_digest = ""
-        store_active = getattr(self, "_store_active_sequence", None)
-        if callable(store_active):
-            store_active()
-        self._update_window_title()
-
-    def _set_loaded_measurement_baseline(self, *, migrated: bool) -> None:
-        """Mark a loaded sequence dirty only when deserialisation migrated it."""
-        if migrated:
-            self._mark_measurement_dirty()
-        else:
-            self._mark_measurement_clean()
-
-    @staticmethod
-    def _sequence_steps_from_json(data: dict) -> tuple[list, bool]:
-        """Deserialize sequence JSON and report whether reserved names changed."""
-        from stoner_measurement.core.serializer import sequence_from_json
-
-        renamed_instances: list[tuple[str, str]] = []
-        steps = sequence_from_json(
-            data,
-            on_reserved_name_renamed=lambda old, new: renamed_instances.append((old, new)),
-        )
-        return steps, bool(renamed_instances)
-
-    def _confirm_discard_measurement_changes(self) -> bool:
-        """Offer to save a changed sequence before replacing or closing it."""
-        self._main_window.config_panel.commit_pending_changes()
-        if self._measurement_digest() == self._measurement_clean_digest:
-            return True
-        answer = QMessageBox.question(
-            self,
-            "Unsaved Sequence Changes",
-            "The measurement sequence has unsaved changes. Save them before continuing?",
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No
-            | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Yes,
-        )
-        if answer == QMessageBox.StandardButton.Cancel:
-            return False
-        if answer == QMessageBox.StandardButton.Yes:
-            return self._on_save_as_measurement()
-        return True
-
-    def _load_template_sequence(self) -> bool:
-        """Load the default sequence template, or an empty sequence if none is found.
-
-        The template is loaded from ``sequence_template.json`` using the same
-        lookup order as predefined toolbar sequences:
-
-        * ``<user-config-dir>/sequences/sequence_template.json``
-        * bundled ``stoner_measurement.conf/sequences/sequence_template.json``
-
-        If no template is found, or the file cannot be parsed, an empty
-        sequence is loaded instead.
-
-        Returns:
-            (bool):
-                ``True`` when reserved instance names were migrated while
-                loading the template, otherwise ``False``.
-        """
-        template_path = self._find_sequence_template()
-        if template_path is not None:
-            try:
-                data = json.loads(template_path.read_text(encoding="utf-8"))
-                steps, migrated = self._sequence_steps_from_json(data)
-                self._engine.select_display_plugin(data.get("display_plugin", "cartesian"))
-                self._main_window.dock_panel.load_sequence(steps)
-                return migrated
-            except (
-                OSError,
-                json.JSONDecodeError,
-                KeyError,
-                ImportError,
-                AttributeError,
-                RuntimeError,
-            ):
-                pass
-        self._main_window.dock_panel.load_sequence([])
-        return False
-
-    def _on_new_measurement(self) -> None:
-        """Open a new sequence document populated from the default template."""
-        if self._engine.is_running:
-            return
-        self._store_active_sequence()
-        template_migrated = self._load_template_sequence()
-        document = self._new_sequence_document(
-            self._current_sequence_data(),
-            migrated=template_migrated,
-        )
-        self._add_sequence_document(document, activate=False)
-        self._active_sequence_id = document.document_id
-        index = self._sequence_tab_index(document.document_id)
-        self._sequence_switching = True
-        try:
-            self._main_window.sequence_tabs.setCurrentIndex(index)
-        finally:
-            self._sequence_switching = False
-        self._sync_sequence_steps_to_engine()
-        self._refresh_sequence_tab_titles()
-        self._update_window_title()
-
-    def _on_open_measurement(self) -> None:
-        """Open a saved measurement sequence from a JSON file.
-
-        Prompts the user to select a ``.json`` file, loads it, deserialises
-        the sequence, and populates the sequence tree.  Displays an error
-        message if the file cannot be parsed.
-        """
-        start_dir = (
-            str(self._current_measurement_path.parent)
-            if self._current_measurement_path
-            else default_data_directory(config=self._app_config)
-        )
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Open Sequence",
-            start_dir,
-            "JSON Files (*.json);;All Files (*)",
-        )
-        if path:
-            self._open_measurement_file(Path(path))
-
-    def _open_measurement_file(self, file_path: Path) -> None:
-        """Open a sequence from disk or switch to its existing tab."""
-        if self._engine.is_running:
-            return
-        try:
-            data = json.loads(file_path.read_text(encoding="utf-8"))
-            _steps, migrated = self._sequence_steps_from_json(data)
-        except (OSError, ValueError, KeyError, ImportError, AttributeError) as exc:
-            QMessageBox.critical(
-                self,
-                "Open Sequence",
-                f"Could not load sequence from {file_path.name!r}:\n{exc}",
-            )
-            return
-        resolved_path = file_path.resolve()
-        for document in self._sequence_documents.values():
-            if document.path is not None and document.path.resolve() == resolved_path:
-                self._main_window.sequence_tabs.setCurrentIndex(
-                    self._sequence_tab_index(document.document_id)
-                )
-                break
-        else:
-            self._store_active_sequence()
-            document = self._new_sequence_document(data, path=file_path, migrated=migrated)
-            self._add_sequence_document(document)
-        if self._active_sequence_id == document.document_id:
-            self._main_window.tabs.setCurrentIndex(self._TAB_MEASUREMENT)
-            self._remember_recent_file(_RECENT_SEQUENCES_KEY, file_path)
-
-    def _on_import_sequence_from_data(self) -> None:
-        """Reconstruct a measurement sequence from saved data-file metadata."""
-        from stoner_measurement.core.sequence_metadata import sequence_json_from_data_file
-
-        start_dir = (
-            str(self._current_measurement_path.parent)
-            if self._current_measurement_path
-            else default_data_directory(config=self._app_config)
-        )
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Import Sequence from Data",
-            start_dir,
-            "Saved Data (*.txt *.nxs *.h5 *.hdf5);;TDI Text Files (*.txt);;"
-            "NeXus Files (*.nxs *.h5 *.hdf5);;All Files (*)",
-        )
-        if not path:
-            return
-        file_path = Path(path)
-        try:
-            data = sequence_json_from_data_file(file_path)
-            _steps, _migrated = self._sequence_steps_from_json(data)
-        except (
-            OSError,
-            ValueError,
-            KeyError,
-            ImportError,
-            RuntimeError,
-            AttributeError,
-        ) as exc:
-            QMessageBox.critical(
-                self,
-                "Import Sequence from Data",
-                f"Could not reconstruct a sequence from {file_path.name!r}:\n{exc}",
-            )
-            return
-        if self._engine.is_running:
-            return
-        self._store_active_sequence()
-        document = self._new_sequence_document(data, dirty=True)
-        self._add_sequence_document(document)
-
-    def _on_save_measurement(self) -> None:
-        """Save the current measurement sequence to the last-used file.
-
-        Falls back to :meth:`_on_save_as_measurement` when no file has been
-        chosen yet.
-        """
-        document = self._active_sequence_document
-        if document is None:
-            return
-        self._store_active_sequence()
-        if document.path is None:
-            self._on_save_as_measurement()
-            return
-        self._save_sequence_document_to(document, document.path)
-
-    def _on_save_as_measurement(self) -> bool:
-        """Prompt the user for a file path and save the measurement sequence.
-
-        Displays a save-file dialog restricted to ``.json`` files.  On
-        success the chosen path becomes the new :attr:`_current_measurement_path`
-        so that subsequent *Save* operations write to the same file.
-        """
-        document = self._active_sequence_document
-        if document is None:
-            return False
-        self._store_active_sequence()
-        return self._save_sequence_document_as(document)
-
-    def _save_sequence_document_as(self, document: SequenceDocument) -> bool:
-        """Prompt for a path and save one sequence document."""
-        start_dir = (
-            str(document.path.parent)
-            if document.path
-            else default_data_directory(config=self._app_config)
-        )
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Save Sequence",
-            start_dir,
-            "JSON Files (*.json);;All Files (*)",
-        )
-        if not path:
-            return False
-        file_path = Path(path)
-        if file_path.suffix.lower() != ".json":
-            file_path = file_path.with_suffix(".json")
-        return self._save_sequence_document_to(document, file_path)
-
-    def _save_sequence_document_to(
-        self,
-        document: SequenceDocument,
-        path: Path,
-    ) -> bool:
-        """Write a stored sequence document to *path*."""
-        try:
-            path.write_text(json.dumps(document.data, indent=2), encoding="utf-8")
-        except (OSError, TypeError, ValueError) as exc:
-            QMessageBox.critical(
-                self,
-                "Save Sequence",
-                f"Could not save sequence to {path.name!r}:\n{exc}",
-            )
-            return False
-        document.path = path
-        document.display_name = path.name
-        document.clean_digest = self._sequence_data_digest(document.data)
-        self._refresh_sequence_tab_titles()
-        self._update_window_title()
-        self._remember_recent_file(_RECENT_SEQUENCES_KEY, path)
-        return True
-
-    def _save_measurement_to(self, path: Path) -> bool:
-        """Serialise the current sequence tree and write it to *path*.
-
-        Args:
-            path (Path):
-                Destination file path.
-
-        Returns:
-            (bool):
-                ``True`` on success, ``False`` if an error occurred (an error
-                message box is shown to the user in that case).
-        """
-        document = self._active_sequence_document
-        if document is None:
-            return False
-        self._store_active_sequence()
-        return self._save_sequence_document_to(document, path)
-
-    def _confirm_close_sequence(self, document: SequenceDocument) -> bool:
-        """Resolve unsaved changes before closing one sequence document."""
-        if not self._document_is_dirty(document):
-            return True
-        answer = QMessageBox.question(
-            self,
-            "Unsaved Sequence Changes",
-            f"Sequence {document.display_name!r} has unsaved changes. Save them before closing?",
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No
-            | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Yes,
-        )
-        if answer == QMessageBox.StandardButton.Cancel:
-            return False
-        if answer == QMessageBox.StandardButton.No:
-            return True
-        if document.path is None:
-            return self._save_sequence_document_as(document)
-        return self._save_sequence_document_to(document, document.path)
-
-    def _close_sequence_tab(self, index: int) -> None:
-        """Close one sequence tab after resolving its dirty state."""
-        if self._engine.is_running:
-            return
-        document = self._sequence_document_at(index)
-        if document is None:
-            return
-        if document.document_id == self._active_sequence_id:
-            self._store_active_sequence()
-        if not self._confirm_close_sequence(document):
-            return
-
-        tabs = self._main_window.sequence_tabs
-        closing_active = document.document_id == self._active_sequence_id
-        next_document_id: str | None = None
-        if closing_active and tabs.count() > 1:
-            next_index = index + 1 if index + 1 < tabs.count() else index - 1
-            next_document = self._sequence_document_at(next_index)
-            next_document_id = next_document.document_id if next_document is not None else None
-
-        self._sequence_switching = True
-        try:
-            tabs.removeTab(index)
-        finally:
-            self._sequence_switching = False
-        del self._sequence_documents[document.document_id]
-
-        if not closing_active:
-            self._refresh_sequence_tab_titles()
-            return
-
-        self._active_sequence_id = None
-        if next_document_id is None:
-            self._on_new_measurement()
-            return
-        self._activate_sequence_document(next_document_id)
-        next_index = self._sequence_tab_index(next_document_id)
-        self._sequence_switching = True
-        try:
-            tabs.setCurrentIndex(next_index)
-        finally:
-            self._sequence_switching = False
-
-    def _confirm_close_all_sequences(self) -> bool:
-        """Resolve dirty state for every sequence tab before application exit."""
-        self._store_active_sequence()
-        tabs = self._main_window.sequence_tabs
-        documents = [
-            document
-            for index in range(tabs.count())
-            if (document := self._sequence_document_at(index)) is not None
-        ]
-        return all(self._confirm_close_sequence(document) for document in documents)
 
     # ------------------------------------------------------------------
     # Sequence-editor (script) action handlers
@@ -2167,6 +1491,9 @@ class MeasurementApp(QMainWindow):
             self._main_window.dock_panel.refresh_plugins()
         if accepted:
             self._app_config = load_app_config()
+            self._sequence_controller.default_directory = default_data_directory(
+                config=self._app_config
+            )
             self._apply_app_config()
             self._main_window.dock_panel.refresh_selected_plugin()
             new_theme = theme_setting(config=self._app_config)
@@ -2212,11 +1539,9 @@ class MeasurementApp(QMainWindow):
         title = "Stoner Measurement"
         tab_idx = self._main_window.tabs.currentIndex()
         if tab_idx == self._TAB_MEASUREMENT:
-            document = self._active_sequence_document
-            if document is not None:
-                dirty = self._measurement_digest() != document.clean_digest
-                suffix = " *" if dirty else ""
-                title += f" — {document.display_name}{suffix}"
+            sequence_title = self._sequence_controller.active_title
+            if sequence_title is not None:
+                title += f" — {sequence_title}"
         else:
             pane = self._main_window.script_tab.current_pane()
             if pane is not None and pane.path is not None:
@@ -2284,7 +1609,7 @@ class MeasurementApp(QMainWindow):
 
     def closeEvent(self, event) -> None:  # type: ignore[override]
         """Save window geometry and cleanly shut down engines on close."""
-        if not self._confirm_close_all_sequences():
+        if not self._sequence_controller.confirm_close_all():
             event.ignore()
             return
         self.shutdown()
