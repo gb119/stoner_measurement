@@ -50,11 +50,6 @@ def xray_compat_attr(module: str, name: str):
     return extension_compat_attr(f"stoner_measurement_xray.{module}", name)
 
 
-def daq_magnet_compat_attr(module: str, name: str):
-    """Resolve a historical DAQ magnet import only when requested."""
-    return extension_compat_attr(f"stoner_measurement_daq_magnet.{module}", name)
-
-
 def motor_compat_attr(module: str, name: str):
     """Resolve a historical motor controller import only when requested."""
     return extension_compat_attr(f"stoner_measurement_motor.{module}", name)

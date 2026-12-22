@@ -2470,3 +2470,8 @@ enough evidence to remove distinct branch, error-path, or lifecycle contracts.
   their namespaces. The developer probe imports the controller implementations
   from the extensions. All 33 aliases still resolve, and the focused core
   checks passed on PyQt5 and PyQt6 (22 tests per binding).
+- Removed the instrument forwarding modules for pressure and mass flow,
+  X-ray, Thorlabs and DAQ magnet. Fresh core wheels omit all twelve former
+  instrument module and package paths. All 33 saved step aliases
+  still resolve. The focused core and driver suites (73 tests) and all four
+  installed extension suites (333 tests) passed on each Qt binding.

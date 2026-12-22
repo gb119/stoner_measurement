@@ -21,9 +21,26 @@ def test_builtin_command_exports_resolve_without_pressure():
         assert getattr(command, name) is not None
 
 
-@pytest.mark.parametrize("package", ["motor_control", "pressure_control", "xray_control", "daq_magnet_control"])
-def test_retired_controller_packages_are_absent_from_core(package):
-    spec = find_spec(f"stoner_measurement.{package}")
+@pytest.mark.parametrize("module", [
+    "motor_control",
+    "pressure_control",
+    "xray_control",
+    "daq_magnet_control",
+    "instruments.daq_magnet_backend",
+    "instruments.daq_magnet_profile",
+    "instruments.daq_magnet_scale",
+    "instruments.leybold",
+    "instruments.mass_flow_controller",
+    "instruments.mks",
+    "instruments.pressure_controller",
+    "instruments.protocol.leybold",
+    "instruments.protocol.mks",
+    "instruments.thorlabs",
+    "instruments.xray",
+    "instruments.xray_diffractometer",
+])
+def test_retired_extension_modules_are_absent_from_core(module):
+    spec = find_spec(f"stoner_measurement.{module}")
 
     # Editable checkouts can retain an empty namespace if an old bytecode cache remains.
     assert spec is None or spec.origin is None
