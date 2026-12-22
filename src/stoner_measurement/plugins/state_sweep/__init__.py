@@ -15,11 +15,3 @@ __all__ = [
     "SweepTimePlugin",
     "TemperatureControllerSweepPlugin",
 ]
-
-
-def __getattr__(name: str):
-    if name == "MotorControllerSweepPlugin":
-        from stoner_measurement.core.externalised_controllers import motor_compat_attr
-
-        return motor_compat_attr("plugins.sweep", name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

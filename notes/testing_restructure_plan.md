@@ -2454,3 +2454,15 @@ enough evidence to remove distinct branch, error-path, or lifecycle contracts.
 - The normal extension builds produced wheels with both guide formats. All four
   extension suites passed against the installed wheels under each Qt binding
   (333 passed per binding).
+
+## Extension-owned sequence class aliases
+
+- Core-only tests load sequence JSON with unavailable legacy and current
+  step identifiers and verify that the error includes the affected step.
+  The alias tests check canonical re-saving and conflicting registrations.
+- Tested all 33 alias registrations from installed extension wheels on PyQt5
+  and PyQt6. Each restored the expected class and wrote its current identifier.
+  The focused core suites passed on both bindings (112 tests per binding).
+- The four installed extension suites passed on both bindings (333 tests per
+  binding), including loading historical sequences and running generated scripts
+  that refer to their old plugin class paths.

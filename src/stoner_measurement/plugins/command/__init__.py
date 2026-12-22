@@ -91,37 +91,3 @@ __all__ = [
     "WaitCommand",
     "WaitUntilCommand",
 ]
-
-
-_XRAY_EXPORTS = {
-    "ReadDiffractometerCommand": "plugins.read",
-    "SetDiffractometerCommand": "plugins.set_angle",
-}
-
-
-_PRESSURE_EXPORTS = {
-    "PressureGaugeChannelCommand": "stoner_measurement_pressure.plugins.gauge_channel",
-    "PressureSetFlowCommand": "stoner_measurement_pressure.plugins.set_flow",
-    "SetFlowCommand": "stoner_measurement_pressure.plugins.set_flow",
-}
-
-
-_MOTOR_EXPORTS = {
-    "SetPositionCommand": "plugins.set_position",
-}
-
-
-def __getattr__(name: str):
-    if name in _MOTOR_EXPORTS:
-        from stoner_measurement.core.externalised_controllers import motor_compat_attr
-
-        return motor_compat_attr(_MOTOR_EXPORTS[name], name)
-    if name in _PRESSURE_EXPORTS:
-        from stoner_measurement.core.externalised_controllers import extension_compat_attr
-
-        return extension_compat_attr(_PRESSURE_EXPORTS[name], name)
-    if name in _XRAY_EXPORTS:
-        from stoner_measurement.core.externalised_controllers import xray_compat_attr
-
-        return xray_compat_attr(_XRAY_EXPORTS[name], name)
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

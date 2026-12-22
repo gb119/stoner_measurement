@@ -25,7 +25,7 @@ def missing_provider_message(provider_id: str) -> str:
 
 
 def import_with_extension_hint(module: str):
-    """Load a module and name the extension when a saved plugin needs it."""
+    """Load a historical module and name the extension if it is missing."""
     try:
         return import_module(module)
     except ModuleNotFoundError as exc:

@@ -11,8 +11,8 @@ from stoner_measurement.core.controller_providers import (
     ControllerRegistry,
     ControllerUnavailable,
 )
+from stoner_measurement.core.serializer import sequence_from_json
 from stoner_measurement.plugins import command
-from stoner_measurement.plugins.base_plugin import BasePlugin
 from stoner_measurement.ui.settings_dialog import SettingsDialog
 
 
@@ -64,7 +64,7 @@ def test_explicit_profile_overrides_the_legacy_feature(feature, provider, enable
         "plugins.set_position", "SetPositionCommand",
     ),
 ])
-def test_core_only_startup_and_legacy_sequence_installation_hint(
+def test_core_only_startup_and_missing_extension_diagnostic(
     managed_measurement_app, managed_qt_widget, feature, entry, old_module, new_module, class_name
 ):
     provider_id = f"stoner_measurement.{feature}"
@@ -85,8 +85,12 @@ def test_core_only_startup_and_legacy_sequence_installation_hint(
         f"stoner_measurement.{old_module}",
         f"{package}.{new_module}",
     ):
-        with pytest.raises(ModuleNotFoundError, match=f"Install {distribution}"):
-            BasePlugin.from_json({"class": f"{module}:{class_name}"})
+        class_path = f"{module}:{class_name}"
+        sequence = {"steps": [{"plugin": {"class": class_path, "instance_name": "optional_step"}}]}
+        with pytest.raises(ImportError, match="extension providing this plugin is installed") as error:
+            sequence_from_json(sequence)
+        assert class_path in str(error.value)
+        assert "'optional_step'" in str(error.value)
 
     registry = ControllerRegistry()
     registry.start((ControllerInstance(instance_id, provider_id),))

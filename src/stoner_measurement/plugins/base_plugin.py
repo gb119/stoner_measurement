@@ -38,7 +38,7 @@ import asteval
 from qtpy.QtCore import QObject
 from qtpy.QtWidgets import QFormLayout, QLineEdit, QTextBrowser, QWidget
 
-from stoner_measurement.core.externalised_controllers import import_with_extension_hint
+from stoner_measurement.core.plugin_aliases import load_saved_plugin_class
 from stoner_measurement.core.plugin_outputs import (
     PluginOutputs,
     legacy_output_hook,
@@ -1080,8 +1080,9 @@ class BasePlugin(ABC):
     def from_json(cls, data: dict[str, Any], parent: QObject | None = None) -> BasePlugin:
         """Reconstruct a plugin from a serialised dict produced by :meth:`to_json`.
 
-        Uses the ``"class"`` field to import the concrete plugin class, creates
-        a new instance, restores :attr:`instance_name`, and calls
+        Resolves any extension alias for the ``"class"`` field and imports the
+        concrete plugin class. It creates a new instance, restores
+        :attr:`instance_name`, and calls
         :meth:`_restore_from_json` so that subclasses can restore additional
         state such as the active scan generator.
 
@@ -1101,10 +1102,7 @@ class BasePlugin(ABC):
             KeyError:
                 If ``data`` does not contain a ``"class"`` key.
             ImportError:
-                If the module specified in ``"class"`` cannot be imported.
-            AttributeError:
-                If the class name specified in ``"class"`` is not found in the
-                module.
+                If the saved plugin class is unavailable or has conflicting aliases.
 
         Examples:
             >>> from qtpy.QtWidgets import QApplication
@@ -1118,10 +1116,7 @@ class BasePlugin(ABC):
             >>> type(restored).__name__
             'DummyPlugin'
         """
-        class_path = data["class"]
-        module_name, class_name = class_path.rsplit(":", 1)
-        module = import_with_extension_hint(module_name)
-        plugin_cls = getattr(module, class_name)
+        plugin_cls = load_saved_plugin_class(data["class"], data.get("instance_name"))
         try:
             instance: BasePlugin = plugin_cls(parent=parent)
         except TypeError:

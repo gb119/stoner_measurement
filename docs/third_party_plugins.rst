@@ -41,13 +41,40 @@ The sequence editor creates separate instances for individual steps. Therefore:
   ``instance_name`` for the identity of a particular step and its namespace
   variable. Let the shared setter/editor validate identifiers and reserved
   names; do not assign the private backing attribute.
-* Keep public module/class paths importable across releases. Saved sequences
-  contain those paths, independently of the entry-point name.
+* Keep saved module/class identifiers stable or register an alias when moving
+  a class. Saved sequences store those identifiers independently of the plugin
+  entry-point name.
 
 Restart the application after installing or changing entry-point metadata.
 Editable installs expose source edits, but an already running process retains
 its imported classes. Discovery failures are logged and isolated from other
 entry points.
+
+.. _legacy-plugin-identifiers:
+
+Moving saved plugin classes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When a plugin moves into an extension or changes its module or class name, add
+an entry in the extension's ``pyproject.toml`` for each old saved identifier.
+The entry-point name is the old fully qualified class name with dots. Its
+value is the current ``module:ClassName``.
+
+.. code-block:: toml
+
+   [project.entry-points."stoner_measurement.plugin_aliases"]
+   "stoner_measurement.plugins.command.old_module.OldCommand" = "my_measurement_extras.record_value:RecordValueCommand"
+
+``BasePlugin.from_json()`` consults the installed aliases before importing
+the class. This applies when opening a sequence and when a generated script
+reconstructs a step. Save the restored sequence to write the current class
+identifier. Keep aliases pointing directly at the current class if it moves
+again. Aliases apply to saved step identifiers. Handwritten Python imports use
+the current module path.
+
+With the extension absent, the sequence loader reports the affected step and
+the unresolved identifier. Test this case as well as successful loading and
+execution with the extension installed.
 
 Offline extension guides
 ------------------------
@@ -573,9 +600,8 @@ readiness/deferred-setup flags out of the configuration payload.
 
 Round-trip expressions as strings, selected output identities and roles as
 configuration, and generator settings through their existing serializers.
-Use ``BasePlugin.from_json`` for reconstruction; overriding that loader is
-rarely necessary. Renaming a public class/module requires a compatibility
-import or migration for previously saved sequences.
+Use ``BasePlugin.from_json`` for reconstruction. For a renamed or relocated
+class, register an alias for :ref:`legacy-plugin-identifiers`.
 
 ``monitor_widget(parent=None)`` optionally exposes a monitoring panel. Its
 widget follows GUI ownership rules; it must not acquire an unmanaged second

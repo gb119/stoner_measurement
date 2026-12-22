@@ -31,25 +31,3 @@ __all__ = [
     "StateScanPlugin",
     "TemperatureControllerScanPlugin",
 ]
-
-
-_XRAY_EXPORTS = {
-    "XrayDiffractometerScanPlugin": "plugins.scan",
-}
-
-
-_MOTOR_EXPORTS = {
-    "MotorControllerScanPlugin": "plugins.scan",
-}
-
-
-def __getattr__(name: str):
-    if name in _MOTOR_EXPORTS:
-        from stoner_measurement.core.externalised_controllers import motor_compat_attr
-
-        return motor_compat_attr(_MOTOR_EXPORTS[name], name)
-    if name in _XRAY_EXPORTS:
-        from stoner_measurement.core.externalised_controllers import xray_compat_attr
-
-        return xray_compat_attr(_XRAY_EXPORTS[name], name)
-    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
